@@ -21,6 +21,7 @@ data class SettingsPreferences(
     val keepMediaPeriod: String = "forever",
     val pinnedFeedTopics: List<String> = emptyList(),
     val feedTopicsCustomized: Boolean = false,
+    val aiAutoSortFeedTabs: Boolean = true,
 )
 
 interface SettingsPreferenceStore {
@@ -54,6 +55,7 @@ class ProtoSettingsPreferenceStore(
                 .clearPinnedFeedTopics()
                 .addAllPinnedFeedTopics(next.pinnedFeedTopics)
                 .setFeedTopicsCustomized(next.feedTopicsCustomized)
+                .setDisableAiFeedTabAutosort(!next.aiAutoSortFeedTabs)
                 .build()
         }
     }
@@ -75,4 +77,5 @@ internal fun AppPreferences.toSettingsPreferences() = SettingsPreferences(
     keepMediaPeriod = keepMediaPeriod.ifBlank { "forever" },
     pinnedFeedTopics = pinnedFeedTopicsList.map(String::trim).filter(String::isNotEmpty),
     feedTopicsCustomized = feedTopicsCustomized,
+    aiAutoSortFeedTabs = !disableAiFeedTabAutosort,
 )

@@ -47,3 +47,15 @@ data class PostSearchPage(
     val hasMore: Boolean,
     val nextCursor: String?,
 )
+
+data class SearchExploreTopic(
+    val key: String,
+    val title: String,
+    val icon: String = "",
+    val kind: String = "topic",
+    val accentHex: String = "",
+    val badgeText: String = "",
+    val isChallenge: Boolean = false,
+    val aiReason: String = "",
+    val tags: List<String> = emptyList(),
+)

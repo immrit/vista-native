@@ -43,7 +43,12 @@ interface SearchApi {
     suspend fun getExploreGrid(
         @Query("limit") limit: Int = 30,
         @Query("offset") offset: Int = 0,
+        @Query("topic") topic: String? = null,
     ): Response<SearchPostsResponseDto>
+
+    @GET("v1/feed/topics")
+    suspend fun getExploreTopics(): Response<SearchExploreTopicsResponseDto> =
+        Response.success(SearchExploreTopicsResponseDto())
 
     @POST("v1/behavior/events")
     suspend fun trackBehaviorEvents(

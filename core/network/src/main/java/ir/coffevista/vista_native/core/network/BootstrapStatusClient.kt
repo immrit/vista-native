@@ -179,6 +179,13 @@ data class RemoteFeedTopic(
     val pinnedByDefault: Boolean = true,
     val sortOrder: Int = 0,
     val accentHex: String = "",
+    val badgeText: String = "",
+    val isChallenge: Boolean = false,
+    val startsAt: String = "",
+    val endsAt: String = "",
+    val aiDescription: String = "",
+    val aiBoost: Double = 1.0,
+    val autoSortLocked: Boolean = false,
 )
 
 data class RemoteConfigSnapshot(
@@ -680,6 +687,13 @@ internal fun parseRemoteConfigSnapshot(obj: JsonObject): RemoteConfigSnapshot {
             pinnedByDefault = (t["pinned_by_default"] as? JsonPrimitive)?.booleanOrNull ?: true,
             sortOrder = (t["sort_order"] as? JsonPrimitive)?.intOrNull ?: 0,
             accentHex = (t["accent_hex"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+            badgeText = (t["badge_text"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+            isChallenge = (t["is_challenge"] as? JsonPrimitive)?.booleanOrNull ?: false,
+            startsAt = (t["starts_at"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+            endsAt = (t["ends_at"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+            aiDescription = (t["ai_description"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+            aiBoost = (t["ai_boost"] as? JsonPrimitive)?.doubleOrNull ?: 1.0,
+            autoSortLocked = (t["auto_sort_locked"] as? JsonPrimitive)?.booleanOrNull ?: false,
         )
     }.orEmpty()
 

@@ -135,7 +135,6 @@ class OfflineFirstFeedRepository @Inject constructor(
     override suspend fun fetchRemoteFeedTopics(): List<FeedTab> = runCatching {
         feedApi.getFeedTopics().topics
             .filter { it.enabled }
-            .sortedBy { it.sortOrder }
             .map { dto ->
                 FeedTab(
                     id = dto.key,
@@ -146,6 +145,16 @@ class OfflineFirstFeedRepository @Inject constructor(
                     tags = dto.tags,
                     pinnedByDefault = dto.pinnedByDefault,
                     accentHex = dto.accentHex,
+                    sortOrder = dto.sortOrder,
+                    badgeText = dto.badgeText,
+                    isChallenge = dto.isChallenge,
+                    startsAt = dto.startsAt,
+                    endsAt = dto.endsAt,
+                    aiDescription = dto.aiDescription,
+                    aiBoost = dto.aiBoost,
+                    autoSortLocked = dto.autoSortLocked,
+                    aiScore = dto.aiScore,
+                    aiReason = dto.aiReason,
                 )
             }
     }.getOrDefault(emptyList())

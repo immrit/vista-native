@@ -31,4 +31,5 @@ message AppPreferences {
   string privacy_cache_inactive_account_ttl = 25;
   repeated string pinned_feed_topics = 26;
   bool feed_topics_customized = 27;
+  bool disable_ai_feed_tab_autosort = 28;
 }

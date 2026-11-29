@@ -1,6 +1,7 @@
 package ir.coffevista.vista_native.features.search.ui
 
 import ir.coffevista.vista_native.features.search.data.HashtagSuggestion
+import ir.coffevista.vista_native.features.search.data.SearchExploreTopic
 import ir.coffevista.vista_native.features.search.data.SearchHistoryItem
 import ir.coffevista.vista_native.features.search.data.SearchPost
 import ir.coffevista.vista_native.features.search.data.SearchUser
@@ -50,6 +51,8 @@ data class SearchUiState(
     val explorePosts: List<SearchPost> = emptyList(),
     val isLoadingExplore: Boolean = false,
     val hasMoreExplore: Boolean = true,
+    val exploreTopics: List<SearchExploreTopic> = emptyList(),
+    val selectedExploreTopicKey: String? = null,
 ) {
     val hasQuery: Boolean
         get() = query.trim().isNotEmpty()
@@ -74,6 +77,7 @@ internal object SearchTestTags {
     const val PostGrid = "search-post-grid"
     const val AppendLoading = "search-append-loading"
     const val AppendError = "search-append-error"
+    const val ExploreTopics = "search-explore-topics"
 
     fun user(id: String) = "search-user-$id"
     fun post(id: String) = "search-post-$id"

@@ -44,6 +44,7 @@ class SearchViewModel @Inject constructor(
     private var requestGeneration = 0L
     private var lastExecutedQuery: String? = null
     private var restoredQueryPending = mutableState.value.query.isNotBlank()
+    private var exploreJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -81,6 +82,7 @@ class SearchViewModel @Inject constructor(
                         }
                     }
                     launch { loadTrending() }
+                    launch { loadExploreTopics() }
                     launch { loadExploreGrid() }
                     if (restoredQueryPending) {
                         restoredQueryPending = false
@@ -319,22 +321,65 @@ class SearchViewModel @Inject constructor(
     fun refreshTrending() {
         viewModelScope.launch {
             loadTrending()
+            loadExploreTopics()
             loadExploreGrid(force = true)
+        }
+    }
+
+    fun selectExploreTopic(topicKey: String?) {
+        val normalized = topicKey?.trim()?.takeIf(String::isNotEmpty)
+        val current = mutableState.value
+        if (current.selectedExploreTopicKey == normalized && current.explorePosts.isNotEmpty()) {
+            return
+        }
+        mutableState.update {
+            it.copy(
+                selectedExploreTopicKey = normalized,
+                explorePosts = emptyList(),
+                hasMoreExplore = true,
+            )
+        }
+        if (normalized != null) {
+            val matched = current.exploreTopics.firstOrNull { it.key == normalized }
+            viewModelScope.launch {
+                repository.trackSearchBehavior(
+                    eventType = "topic_tab_open",
+                    targetType = "feed_topic",
+                    targetId = normalized,
+                    tags = matched?.tags.orEmpty(),
+                )
+            }
+        }
+        loadExploreGrid(force = true)
+    }
+
+    private fun loadExploreTopics() {
+        viewModelScope.launch {
+            val topics = runCatching { repository.getExploreTopics() }.getOrDefault(emptyList())
+            mutableState.update { it.copy(exploreTopics = topics) }
         }
     }
 
     fun loadExploreGrid(force: Boolean = false) {
         if (!force && mutableState.value.explorePosts.isNotEmpty()) return
-        if (mutableState.value.isLoadingExplore) return
-        viewModelScope.launch {
+        if (!force && mutableState.value.isLoadingExplore) return
+        exploreJob?.cancel()
+        val topic = mutableState.value.selectedExploreTopicKey
+        exploreJob = viewModelScope.launch {
             mutableState.update { it.copy(isLoadingExplore = true) }
-            val posts = runCatching { repository.getExploreGrid(limit = 30, offset = 0) }.getOrDefault(emptyList())
+            val posts = runCatching {
+                repository.getExploreGridByTopic(limit = 30, offset = 0, topic = topic)
+            }.getOrDefault(emptyList())
             mutableState.update {
-                it.copy(
-                    explorePosts = posts,
-                    isLoadingExplore = false,
-                    hasMoreExplore = posts.size >= 30,
-                )
+                if (it.selectedExploreTopicKey != topic) {
+                    it
+                } else {
+                    it.copy(
+                        explorePosts = posts,
+                        isLoadingExplore = false,
+                        hasMoreExplore = posts.size >= 30,
+                    )
+                }
             }
         }
     }
@@ -342,17 +387,26 @@ class SearchViewModel @Inject constructor(
     fun loadMoreExplore() {
         val current = mutableState.value
         if (current.isLoadingExplore || !current.hasMoreExplore) return
-        viewModelScope.launch {
+        val topic = current.selectedExploreTopicKey
+        exploreJob = viewModelScope.launch {
             mutableState.update { it.copy(isLoadingExplore = true) }
             val next = runCatching {
-                repository.getExploreGrid(limit = 30, offset = current.explorePosts.size)
+                repository.getExploreGridByTopic(
+                    limit = 30,
+                    offset = current.explorePosts.size,
+                    topic = topic,
+                )
             }.getOrDefault(emptyList())
             mutableState.update {
-                it.copy(
-                    explorePosts = (it.explorePosts + next).distinctBy { p -> p.id },
-                    isLoadingExplore = false,
-                    hasMoreExplore = next.size >= 30,
-                )
+                if (it.selectedExploreTopicKey != topic) {
+                    it
+                } else {
+                    it.copy(
+                        explorePosts = (it.explorePosts + next).distinctBy { p -> p.id },
+                        isLoadingExplore = false,
+                        hasMoreExplore = next.size >= 30,
+                    )
+                }
             }
         }
     }

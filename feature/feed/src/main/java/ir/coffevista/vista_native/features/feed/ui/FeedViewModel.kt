@@ -53,6 +53,7 @@ class FeedViewModel @Inject constructor(
         feedRepository: FeedRepository,
         storyRepository: ir.coffevista.vista_native.features.stories.data.StoryRepository,
         authStateProvider: AuthenticationStateProvider,
+        settingsStore: ir.coffevista.vista_native.core.datastore.SettingsPreferenceStore? = null,
     ) : this(
         feedRepository = feedRepository,
         storyRepository = storyRepository,
@@ -80,6 +81,7 @@ class FeedViewModel @Inject constructor(
         },
         authStateProvider = authStateProvider,
         ownProfileDao = null,
+        settingsStore = settingsStore,
     )
 
     val activeStoryUsers = storyRepository.activeStoryUsers
@@ -301,6 +303,7 @@ class FeedViewModel @Inject constructor(
         prefs: ir.coffevista.vista_native.core.datastore.SettingsPreferences,
     ): List<FeedTab> {
         val base = when {
+            endpointTopics.isNotEmpty() -> endpointTopics
             remoteConfig?.feedTopics?.isNotEmpty() == true -> {
                 remoteConfig.feedTopics
                     .filter { it.enabled }
@@ -315,14 +318,33 @@ class FeedViewModel @Inject constructor(
                             tags = t.tags,
                             pinnedByDefault = t.pinnedByDefault,
                             accentHex = t.accentHex,
+                            sortOrder = t.sortOrder,
+                            badgeText = t.badgeText,
+                            isChallenge = t.isChallenge,
+                            startsAt = t.startsAt,
+                            endsAt = t.endsAt,
+                            aiDescription = t.aiDescription,
+                            aiBoost = t.aiBoost,
+                            autoSortLocked = t.autoSortLocked,
                         )
                     }
             }
-            endpointTopics.isNotEmpty() -> endpointTopics
             else -> FeedTab.Defaults.All
         }
+        val orderedBase = if (prefs.aiAutoSortFeedTabs) {
+            base
+        } else {
+            val core = listOfNotNull(
+                base.firstOrNull { it.id == FeedTab.Defaults.ForYou.id },
+                base.firstOrNull { it.id == FeedTab.Defaults.Following.id },
+            )
+            val rest = base
+                .filter { it.id != FeedTab.Defaults.ForYou.id && it.id != FeedTab.Defaults.Following.id }
+                .sortedWith(compareByDescending<FeedTab> { it.autoSortLocked }.thenBy { it.sortOrder })
+            core + rest
+        }
         val copy = remoteConfig?.copyOverrides
-        val withCopy = base.map { tab ->
+        val withCopy = orderedBase.map { tab ->
             when {
                 tab.id == FeedTab.Defaults.ForYou.id && !copy?.feedForYouTab.isNullOrBlank() ->
                     tab.copy(title = copy!!.feedForYouTab.trim())
@@ -411,10 +433,20 @@ class FeedViewModel @Inject constructor(
         val tab = resolveTabById(tabId)
         val legacyKind = tab.toLegacyFeedKind()
         _selectedKind.value = legacyKind
-        if (_selectedTabId.value != tab.id) {
+        val tabChanged = _selectedTabId.value != tab.id
+        if (tabChanged) {
             _selectedTabId.value = tab.id
             _hasNewPostsBanner.value = false
             _uiState.value = _tabStates.value[tab.id] ?: FeedUiState.Loading
+            if (tab.id != FeedTab.Defaults.ForYou.id && tab.id != FeedTab.Defaults.Following.id) {
+                trackBehavior(
+                    eventType = "topic_tab_open",
+                    targetType = "feed_topic",
+                    targetId = tab.id,
+                    tags = tab.tags,
+                    sourceSurface = "feed",
+                )
+            }
         }
         ensureTabLoaded(tab.id)
     }
@@ -521,6 +553,15 @@ class FeedViewModel @Inject constructor(
 
     fun dismissNewPostsBanner() {
         _hasNewPostsBanner.value = false
+    }
+
+    fun setAiAutoSortFeedTabs(enabled: Boolean) {
+        val store = settingsStore ?: return
+        viewModelScope.launch {
+            store.update { prefs ->
+                prefs.copy(aiAutoSortFeedTabs = enabled)
+            }
+        }
     }
 
     fun toggleTopicPinned(tabId: String) {

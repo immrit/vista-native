@@ -80,5 +80,18 @@ class SettingsPreferenceStoreTest {
 
         assertTrue(actual.feedTopicsCustomized)
         assertEquals(listOf("for_you", "music", "video"), actual.pinnedFeedTopics)
+        assertTrue(actual.aiAutoSortFeedTabs)
+    }
+
+    @Test
+    fun disableAiFeedTabAutosortMapsToAiAutoSortFeedTabsFlag() {
+        val stored = AppPreferences.newBuilder()
+            .setSchemaVersion(CURRENT_SCHEMA_VERSION)
+            .setDisableAiFeedTabAutosort(true)
+            .build()
+
+        val actual = stored.toSettingsPreferences()
+
+        assertFalse(actual.aiAutoSortFeedTabs)
     }
 }

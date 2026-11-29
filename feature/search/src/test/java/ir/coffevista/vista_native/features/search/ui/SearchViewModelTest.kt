@@ -250,6 +250,31 @@ class SearchViewModelTest {
         assertTrue(repository.behaviorEvents.contains("profile_visit:u1"))
     }
 
+    @Test
+    fun selectExploreTopicLoadsFilteredPostsAndTracksBehavior() = runTest(dispatcher) {
+        repository.exploreTopics = listOf(
+            ir.coffevista.vista_native.features.search.data.SearchExploreTopic(
+                key = "cinema",
+                title = "سینما",
+                isChallenge = true,
+                badgeText = "چالش",
+                tags = listOf("فیلم"),
+            ),
+        )
+        repository.explorePostsByTopic["cinema"] = listOf(post("c1"))
+        val viewModel = create()
+        advanceUntilIdle()
+
+        assertEquals(listOf("cinema"), viewModel.uiState.value.exploreTopics.map { it.key })
+
+        viewModel.selectExploreTopic("cinema")
+        advanceUntilIdle()
+
+        assertEquals("cinema", viewModel.uiState.value.selectedExploreTopicKey)
+        assertEquals(listOf("c1"), viewModel.uiState.value.explorePosts.map(SearchPost::id))
+        assertTrue(repository.behaviorEvents.contains("topic_tab_open:cinema"))
+    }
+
     private fun create() = SearchViewModel(repository, auth, SavedStateHandle())
 
     private fun user(id: String) = SearchUser(
@@ -293,6 +318,8 @@ private class FakeSearchRepository : SearchRepository {
     }
     val historyActions = mutableListOf<String>()
     val behaviorEvents = mutableListOf<String>()
+    var exploreTopics: List<ir.coffevista.vista_native.features.search.data.SearchExploreTopic> = emptyList()
+    val explorePostsByTopic = mutableMapOf<String?, List<SearchPost>>()
     private val histories = mutableMapOf<String, MutableStateFlow<List<SearchHistoryItem>>>()
 
     override suspend fun searchUsers(query: String, offset: Int): UserSearchPage {
@@ -303,6 +330,9 @@ private class FakeSearchRepository : SearchRepository {
     override suspend fun searchPostsByHashtag(query: String): PostSearchPage = onPosts(query)
     override suspend fun searchHashtags(query: String): List<HashtagSuggestion> = emptyList()
     override suspend fun trendingHashtags(): List<HashtagSuggestion> = emptyList()
+    override suspend fun getExploreTopics(): List<ir.coffevista.vista_native.features.search.data.SearchExploreTopic> = exploreTopics
+    override suspend fun getExploreGridByTopic(limit: Int, offset: Int, topic: String?): List<SearchPost> =
+        explorePostsByTopic[topic].orEmpty()
 
     override fun observeHistory(accountId: String): Flow<List<SearchHistoryItem>> =
         histories.getOrPut(accountId) { MutableStateFlow(emptyList()) }

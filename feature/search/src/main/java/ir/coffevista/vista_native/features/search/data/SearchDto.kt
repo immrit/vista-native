@@ -103,6 +103,38 @@ data class SearchBehaviorBatchRequestDto(
     val events: List<SearchBehaviorEventDto>,
 )
 
+@Serializable
+data class SearchExploreTopicDto(
+    @SerialName("key")
+    val key: String,
+    @SerialName("title")
+    val title: String = "",
+    @SerialName("icon")
+    val icon: String = "",
+    @SerialName("kind")
+    val kind: String = "topic",
+    @SerialName("tags")
+    val tags: List<String> = emptyList(),
+    @SerialName("enabled")
+    val enabled: Boolean = true,
+    @SerialName("accent_hex")
+    val accentHex: String = "",
+    @SerialName("badge_text")
+    val badgeText: String = "",
+    @SerialName("is_challenge")
+    val isChallenge: Boolean = false,
+    @SerialName("ai_reason")
+    val aiReason: String = "",
+)
+
+@Serializable
+data class SearchExploreTopicsResponseDto(
+    @SerialName("topics")
+    val topics: List<SearchExploreTopicDto> = emptyList(),
+    @SerialName("auto_sorted")
+    val autoSorted: Boolean = false,
+)
+
 internal fun SearchUserDto.toDomainOrNull(): SearchUser? {
     val id = userId?.trim().orEmpty()
     if (id.isEmpty()) return null
@@ -157,5 +189,23 @@ internal fun HashtagSuggestionDto.toDomainOrNull(): HashtagSuggestion? {
     return HashtagSuggestion(
         tag = normalized,
         usageCount = usageCount.coerceAtLeast(0),
+    )
+}
+
+internal fun SearchExploreTopicDto.toExploreDomainOrNull(): SearchExploreTopic? {
+    val normalizedKey = key.trim()
+    if (!enabled || normalizedKey.isEmpty() || kind == "for_you" || kind == "following") {
+        return null
+    }
+    return SearchExploreTopic(
+        key = normalizedKey,
+        title = title.trim().ifEmpty { normalizedKey },
+        icon = icon.trim(),
+        kind = kind.trim().ifEmpty { "topic" },
+        accentHex = accentHex.trim(),
+        badgeText = badgeText.trim(),
+        isChallenge = isChallenge,
+        aiReason = aiReason.trim(),
+        tags = tags.mapNotNull { it.trim().removePrefix("#").takeIf(String::isNotEmpty) },
     )
 }

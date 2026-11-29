@@ -3,6 +3,8 @@ package ir.coffevista.vista_native.features.search.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -29,6 +31,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Tag
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -82,11 +85,15 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
+import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassState
 import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassTokens
 import ir.coffevista.vista_native.core.designsystem.glass.rememberVistaGlassState
 import ir.coffevista.vista_native.core.designsystem.glass.vistaGlass
 import ir.coffevista.vista_native.core.designsystem.glass.vistaGlassSource
+import ir.coffevista.vista_native.core.designsystem.motion.vistaPressScale
 import ir.coffevista.vista_native.core.designsystem.motion.vistaSharedBounds
+import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
+import ir.coffevista.vista_native.core.designsystem.theme.VistaFontFamily
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -105,6 +112,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import ir.coffevista.vista_native.features.search.data.HashtagSuggestion
+import ir.coffevista.vista_native.features.search.data.SearchExploreTopic
 import ir.coffevista.vista_native.features.search.data.SearchHistoryItem
 import ir.coffevista.vista_native.features.search.data.SearchHistoryType
 import ir.coffevista.vista_native.features.search.data.SearchPost
@@ -144,6 +152,9 @@ fun SearchLauncherScreen(
                 state = state,
                 listState = launcherListState,
                 topContentPadding = launcherTopPadding,
+                isDark = isDarkSearch,
+                glassState = searchGlassState,
+                onSelectExploreTopic = viewModel::selectExploreTopic,
                 onHashtag = {
                     viewModel.selectHashtag(it)
                     onOpenWorkspace()
@@ -554,6 +565,9 @@ private fun LauncherContent(
     state: SearchUiState,
     listState: LazyListState = rememberLazyListState(),
     topContentPadding: Dp = 76.dp,
+    isDark: Boolean = MaterialTheme.colorScheme.background.luminance() < 0.5f,
+    glassState: VistaGlassState = rememberVistaGlassState(),
+    onSelectExploreTopic: (String?) -> Unit = {},
     onHashtag: (String) -> Unit,
     onPost: (SearchPost) -> Unit,
     onLoadMoreExplore: () -> Unit,
@@ -612,6 +626,18 @@ private fun LauncherContent(
             item {
                 SectionHeader(title = "کاوش در ویستا")
             }
+            if (state.exploreTopics.isNotEmpty()) {
+                item(key = "explore-topics-row") {
+                    ExploreTopicChips(
+                        topics = state.exploreTopics,
+                        selectedKey = state.selectedExploreTopicKey,
+                        isDark = isDark,
+                        glassState = glassState,
+                        onSelect = onSelectExploreTopic,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
+            }
             if (state.explorePosts.isNotEmpty()) {
                 val rows = state.explorePosts.chunked(3)
                 items(rows.size) { rowIndex ->
@@ -668,6 +694,153 @@ private fun LauncherContent(
             }
         }
     }
+}
+
+@Composable
+private fun ExploreTopicChips(
+    topics: List<SearchExploreTopic>,
+    selectedKey: String?,
+    isDark: Boolean,
+    glassState: VistaGlassState,
+    onSelect: (String?) -> Unit,
+) {
+    LazyRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(SearchTestTags.ExploreTopics),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        item(key = "explore-topic-all") {
+            ExploreTopicPillChip(
+                title = "همه",
+                badgeText = "",
+                isChallenge = false,
+                selected = selectedKey == null,
+                accentColor = VistaBrandColors.ViuBlue,
+                isDark = isDark,
+                glassState = glassState,
+                leadingAiIcon = true,
+                onClick = { onSelect(null) },
+            )
+        }
+        items(topics, key = { it.key }) { topic ->
+            val accent = parseExploreTopicColor(topic.accentHex, VistaBrandColors.ViuBlue)
+            ExploreTopicPillChip(
+                title = topic.title,
+                badgeText = topic.badgeText,
+                isChallenge = topic.isChallenge,
+                selected = selectedKey == topic.key,
+                accentColor = accent,
+                isDark = isDark,
+                glassState = glassState,
+                leadingAiIcon = false,
+                onClick = { onSelect(if (selectedKey == topic.key) null else topic.key) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExploreTopicPillChip(
+    title: String,
+    badgeText: String,
+    isChallenge: Boolean,
+    selected: Boolean,
+    accentColor: Color,
+    isDark: Boolean,
+    glassState: VistaGlassState,
+    leadingAiIcon: Boolean,
+    onClick: () -> Unit,
+) {
+    val pillTint by animateColorAsState(
+        targetValue = when {
+            selected -> accentColor
+            isDark -> Color(0xFF171B22)
+            else -> Color.White
+        },
+        animationSpec = spring(stiffness = 520f, dampingRatio = 0.85f),
+        label = "explore-topic-pill",
+    )
+    val fgColor by animateColorAsState(
+        targetValue = when {
+            selected && isDark -> Color.White
+            selected -> accentColor
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        label = "explore-topic-fg",
+    )
+    Row(
+        modifier = Modifier
+            .vistaPressScale(pressedScale = 0.94f)
+            .vistaGlass(
+                state = glassState,
+                shape = CircleShape,
+                tint = pillTint,
+                isDark = isDark,
+                blurRadius = VistaGlassTokens.PillBlur,
+                tintAlphaOverride = if (selected) {
+                    if (isDark) 0.24f else 0.14f
+                } else {
+                    0.56f
+                },
+                rimWidth = if (selected) 1.dp else 0.55.dp,
+                shadowElevation = if (selected) 3.dp else 1.dp,
+            )
+            .border(
+                width = if (selected) 1.dp else 0.dp,
+                color = if (selected) accentColor.copy(alpha = if (isDark) 0.65f else 0.45f) else Color.Transparent,
+                shape = CircleShape,
+            )
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 13.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        if (leadingAiIcon) {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = fgColor,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+        Text(
+            text = title,
+            fontFamily = VistaFontFamily,
+            fontSize = 12.5.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = fgColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (isChallenge || badgeText.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(accentColor.copy(alpha = if (isDark) 0.28f else 0.16f))
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+            ) {
+                Text(
+                    text = badgeText.ifBlank { "چالش" },
+                    fontFamily = VistaFontFamily,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (selected && isDark) Color.White else accentColor,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+private fun parseExploreTopicColor(hex: String?, fallback: Color): Color {
+    val clean = hex?.trim()?.removePrefix("#").orEmpty()
+    if (clean.length != 6 && clean.length != 8) return fallback
+    val value = clean.toLongOrNull(16) ?: return fallback
+    val argb = if (clean.length == 6) (0xFF000000L or value) else value
+    return Color(argb.toInt())
 }
 
 @OptIn(ExperimentalLayoutApi::class)

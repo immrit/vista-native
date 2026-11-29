@@ -9,6 +9,9 @@ interface SearchRepository {
     suspend fun searchHashtags(query: String): List<HashtagSuggestion>
     suspend fun trendingHashtags(): List<HashtagSuggestion>
     suspend fun getExploreGrid(limit: Int = 30, offset: Int = 0): List<SearchPost> = emptyList()
+    suspend fun getExploreGridByTopic(limit: Int = 30, offset: Int = 0, topic: String? = null): List<SearchPost> =
+        getExploreGrid(limit = limit, offset = offset)
+    suspend fun getExploreTopics(): List<SearchExploreTopic> = emptyList()
 
     fun observeHistory(accountId: String): Flow<List<SearchHistoryItem>>
     suspend fun addHistory(

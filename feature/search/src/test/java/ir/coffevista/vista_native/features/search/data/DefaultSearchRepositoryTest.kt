@@ -199,6 +199,41 @@ class DefaultSearchRepositoryTest {
         assertEquals(1, repository.observeHistory("b").first().size)
     }
 
+    @Test
+    fun exploreTopicsFiltersCoreTabsAndPassesSelectedTopicToExploreGrid() = runTest {
+        val api = FakeSearchApi().apply {
+            exploreTopicsResponse = SearchExploreTopicsResponseDto(
+                topics = listOf(
+                    SearchExploreTopicDto(key = "for_you", title = "برای شما", kind = "for_you", enabled = true),
+                    SearchExploreTopicDto(key = "following", title = "دنبال‌شده‌ها", kind = "following", enabled = true),
+                    SearchExploreTopicDto(key = "disabled_topic", title = "خاموش", kind = "topic", enabled = false),
+                    SearchExploreTopicDto(
+                        key = "challenge_film",
+                        title = "چالش فیلم",
+                        kind = "topic",
+                        enabled = true,
+                        badgeText = "داغ",
+                        isChallenge = true,
+                        tags = listOf("#سینما"),
+                    ),
+                ),
+                autoSorted = true,
+            )
+            postsResponse = SearchPostsResponseDto(posts = listOf(SearchPostDto(id = "p1", imageUrl = "https://cdn/1.jpg")))
+        }
+        val repo = repository(api)
+
+        val topics = repo.getExploreTopics()
+        assertEquals(listOf("challenge_film"), topics.map(SearchExploreTopic::key))
+        assertTrue(topics.single().isChallenge)
+        assertEquals("داغ", topics.single().badgeText)
+        assertEquals(listOf("سینما"), topics.single().tags)
+
+        val posts = repo.getExploreGridByTopic(limit = 30, offset = 0, topic = "challenge_film")
+        assertEquals(listOf("p1"), posts.map(SearchPost::id))
+        assertEquals("challenge_film", api.exploreTopic)
+    }
+
     private fun repository(api: FakeSearchApi) =
         DefaultSearchRepository(api, FakeHistoryDao()) { 1L }
 }
@@ -209,6 +244,8 @@ private class FakeSearchApi : SearchApi {
     var postsResponse = SearchPostsResponseDto()
     var hashtagResponse = HashtagResponseDto()
     var trendingResponse = HashtagResponseDto()
+    var exploreTopicsResponse = SearchExploreTopicsResponseDto()
+    var exploreTopic: String? = null
     var profileError: Response<SearchProfilesResponseDto>? = null
     var profileSearchCalls = 0
     var exactCalls = 0
@@ -266,7 +303,14 @@ private class FakeSearchApi : SearchApi {
     override suspend fun getExploreGrid(
         limit: Int,
         offset: Int,
-    ): Response<SearchPostsResponseDto> = Response.success(postsResponse)
+        topic: String?,
+    ): Response<SearchPostsResponseDto> {
+        exploreTopic = topic
+        return Response.success(postsResponse)
+    }
+
+    override suspend fun getExploreTopics(): Response<SearchExploreTopicsResponseDto> =
+        Response.success(exploreTopicsResponse)
 
     override suspend fun trackBehaviorEvents(
         body: SearchBehaviorBatchRequestDto,

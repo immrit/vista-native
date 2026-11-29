@@ -17,6 +17,16 @@ data class FeedTab(
     val pinnedByDefault: Boolean = true,
     val accentHex: String = "",
     val isCustom: Boolean = false,
+    val sortOrder: Int = 0,
+    val badgeText: String = "",
+    val isChallenge: Boolean = false,
+    val startsAt: String = "",
+    val endsAt: String = "",
+    val aiDescription: String = "",
+    val aiBoost: Double = 1.0,
+    val autoSortLocked: Boolean = false,
+    val aiScore: Double = 0.0,
+    val aiReason: String = "",
 ) {
     fun toLegacyFeedKind(): FeedKind =
         if (kind == "following" || id == "following") FeedKind.Following else FeedKind.Explore

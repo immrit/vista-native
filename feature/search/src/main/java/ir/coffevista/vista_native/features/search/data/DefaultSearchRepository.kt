@@ -91,11 +91,22 @@ class DefaultSearchRepository(
             .mapNotNull(HashtagSuggestionDto::toDomainOrNull)
             .distinctBy { it.tag.lowercase() }
 
-    override suspend fun getExploreGrid(limit: Int, offset: Int): List<SearchPost> {
+    override suspend fun getExploreGrid(limit: Int, offset: Int): List<SearchPost> =
+        getExploreGridByTopic(limit = limit, offset = offset, topic = null)
+
+    override suspend fun getExploreGridByTopic(limit: Int, offset: Int, topic: String?): List<SearchPost> {
+        val cleanTopic = topic?.trim()?.takeIf(String::isNotEmpty)
         val response = runCatching {
-            api.getExploreGrid(limit, offset.coerceAtLeast(0))
+            api.getExploreGrid(limit, offset.coerceAtLeast(0), topic = cleanTopic)
         }.getOrNull()?.bodyOrThrow("explore_grid_empty") ?: return emptyList()
         return response.posts.mapNotNull { it.toDomainOrNull() }
+    }
+
+    override suspend fun getExploreTopics(): List<SearchExploreTopic> {
+        val response = runCatching {
+            api.getExploreTopics()
+        }.getOrNull()?.bodyOrThrow("explore_topics_empty") ?: return emptyList()
+        return response.topics.mapNotNull { it.toExploreDomainOrNull() }
     }
 
     override fun observeHistory(accountId: String): Flow<List<SearchHistoryItem>> =

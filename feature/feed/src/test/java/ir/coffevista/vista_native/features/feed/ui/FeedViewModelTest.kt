@@ -264,6 +264,77 @@ class FeedViewModelTest {
         assertTrue(viewModel.visibleTabs.value.any { it.id == "tag:پادکست" && it.title == "#پادکست" })
     }
 
+    @Test
+    fun personalizedEndpointTopicsRespectAiAutoSortToggleAndEmitTopicTabOpen() = runTest(dispatcher) {
+        val settingsStore = FakeSettingsPreferenceStore()
+        repository.remoteTopicsResult = listOf(
+            ir.coffevista.vista_native.features.feed.data.FeedTab(
+                id = "for_you",
+                title = "برای شما",
+                kind = "for_you",
+                sortOrder = 1,
+                autoSortLocked = true,
+            ),
+            ir.coffevista.vista_native.features.feed.data.FeedTab(
+                id = "following",
+                title = "دنبال‌شده‌ها",
+                kind = "following",
+                sortOrder = 2,
+                autoSortLocked = true,
+            ),
+            ir.coffevista.vista_native.features.feed.data.FeedTab(
+                id = "challenge_autumn",
+                title = "چالش پاییز",
+                kind = "topic",
+                sortOrder = 9,
+                badgeText = "ویژه",
+                isChallenge = true,
+                autoSortLocked = true,
+            ),
+            ir.coffevista.vista_native.features.feed.data.FeedTab(
+                id = "cinema",
+                title = "فیلم و سینما",
+                kind = "topic",
+                sortOrder = 5,
+                aiScore = 9.4,
+                aiReason = "بر اساس علاقه شما به سینما",
+            ),
+            ir.coffevista.vista_native.features.feed.data.FeedTab(
+                id = "music",
+                title = "موزیک",
+                kind = "media",
+                sortOrder = 3,
+                aiScore = 4.1,
+            ),
+        )
+        repository.emit("account-a", listOf(post("for-you-1")), hasMore = false)
+
+        val viewModel = FeedViewModel(repository, storyRepository, auth, settingsStore)
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf("for_you", "following", "challenge_autumn", "cinema", "music"),
+            viewModel.availableTopics.value.map { it.id },
+        )
+        assertTrue(viewModel.availableTopics.value.first { it.id == "challenge_autumn" }.isChallenge)
+
+        viewModel.selectTab("cinema")
+        advanceUntilIdle()
+        assertTrue(
+            repository.behaviorEvents.any {
+                it.eventType == "topic_tab_open" && it.targetId == "cinema" && it.sourceSurface == "feed"
+            },
+        )
+
+        viewModel.setAiAutoSortFeedTabs(false)
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf("for_you", "following", "challenge_autumn", "music", "cinema"),
+            viewModel.availableTopics.value.map { it.id },
+        )
+    }
+
     private fun signedIn() = AuthenticationState.SignedIn(
         AuthenticatedContext(
             userId = "account-a",
@@ -321,6 +392,10 @@ private class FakeFeedRepository : FeedRepository {
     val detailedEvents = mutableListOf<Pair<String, String>>()
     var lastDwellMs: Long? = null
     val behaviorEvents = mutableListOf<ir.coffevista.vista_native.features.feed.data.BehaviorEventDto>()
+    var remoteTopicsResult: List<ir.coffevista.vista_native.features.feed.data.FeedTab> = emptyList()
+
+    override suspend fun fetchRemoteFeedTopics(): List<ir.coffevista.vista_native.features.feed.data.FeedTab> =
+        remoteTopicsResult
 
     override fun observeFeed(accountId: String, kind: FeedKind): Flow<FeedSnapshot> =
         snapshots.getOrPut(accountId) {
@@ -415,5 +490,16 @@ private class FakeFeedRepository : FeedRepository {
             hasMore = hasMore,
             nextOffset = posts.size,
         )
+    }
+}
+
+private class FakeSettingsPreferenceStore : ir.coffevista.vista_native.core.datastore.SettingsPreferenceStore {
+    private val state = MutableStateFlow(ir.coffevista.vista_native.core.datastore.SettingsPreferences())
+    override val preferences: Flow<ir.coffevista.vista_native.core.datastore.SettingsPreferences> = state
+
+    override suspend fun update(
+        transform: (ir.coffevista.vista_native.core.datastore.SettingsPreferences) -> ir.coffevista.vista_native.core.datastore.SettingsPreferences,
+    ) {
+        state.value = transform(state.value)
     }
 }

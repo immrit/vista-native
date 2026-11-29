@@ -340,9 +340,19 @@ data class FeedTopicDto(
     @SerialName("pinned_by_default") val pinnedByDefault: Boolean = true,
     @SerialName("sort_order") val sortOrder: Int = 0,
     @SerialName("accent_hex") val accentHex: String = "",
+    @SerialName("badge_text") val badgeText: String = "",
+    @SerialName("is_challenge") val isChallenge: Boolean = false,
+    @SerialName("starts_at") val startsAt: String = "",
+    @SerialName("ends_at") val endsAt: String = "",
+    @SerialName("ai_description") val aiDescription: String = "",
+    @SerialName("ai_boost") val aiBoost: Double = 1.0,
+    @SerialName("auto_sort_locked") val autoSortLocked: Boolean = false,
+    @SerialName("ai_score") val aiScore: Double = 0.0,
+    @SerialName("ai_reason") val aiReason: String = "",
 )
 
 @Serializable
 data class FeedTopicsResponseDto(
     @SerialName("topics") val topics: List<FeedTopicDto> = emptyList(),
+    @SerialName("auto_sorted") val autoSorted: Boolean = false,
 )

@@ -325,6 +325,8 @@ fun FeedScreen(
         onToggleTopicPinned = viewModel::toggleTopicPinned,
         onAddCustomHashtagTopic = viewModel::addCustomHashtagTopic,
         onMovePinnedTopic = viewModel::movePinnedTopic,
+        aiAutoSortFeedTabs = preferences.aiAutoSortFeedTabs,
+        onToggleAiAutoSortFeedTabs = viewModel::setAiAutoSortFeedTabs,
         onDismissNewPostsBanner = viewModel::dismissNewPostsBanner,
         onScrolledPastTopChanged = viewModel::setScrolledPastTop,
         autoplayMedia = preferences.autoplayMedia,
@@ -577,6 +579,8 @@ internal fun FeedScreenContent(
     onToggleTopicPinned: (String) -> Unit = {},
     onAddCustomHashtagTopic: (String) -> Unit = {},
     onMovePinnedTopic: (String, Int) -> Unit = { _, _ -> },
+    aiAutoSortFeedTabs: Boolean = true,
+    onToggleAiAutoSortFeedTabs: (Boolean) -> Unit = {},
     onDismissNewPostsBanner: () -> Unit = {},
     onScrolledPastTopChanged: (Boolean) -> Unit = {},
     onBarsVisibilityChange: (Boolean) -> Unit = {},
@@ -1061,6 +1065,8 @@ internal fun FeedScreenContent(
             CustomizeFeedTopicsBottomSheet(
                 availableTopics = availableTopics,
                 visibleTabs = safeTabs,
+                aiAutoSortEnabled = aiAutoSortFeedTabs,
+                onToggleAiAutoSort = onToggleAiAutoSortFeedTabs,
                 onTogglePin = onToggleTopicPinned,
                 onMovePinned = onMovePinnedTopic,
                 onAddHashtag = onAddCustomHashtagTopic,
@@ -1232,6 +1238,24 @@ private fun FeedTopicsTabBar(
                     color = textColor,
                     maxLines = 1,
                 )
+                if (tab.isChallenge || tab.badgeText.isNotBlank()) {
+                    val badgeLabel = tab.badgeText.ifBlank { "چالش" }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = if (isDark) 0.28f else 0.16f))
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                    ) {
+                        Text(
+                            text = badgeLabel,
+                            fontFamily = VistaFontFamily,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected && isDark) Color.White else accent,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
         item(key = "customize-topics-chip") {
@@ -1342,6 +1366,8 @@ private fun FeedMusicTabPlaylistBar(
 private fun CustomizeFeedTopicsBottomSheet(
     availableTopics: List<FeedTab>,
     visibleTabs: List<FeedTab>,
+    aiAutoSortEnabled: Boolean = true,
+    onToggleAiAutoSort: (Boolean) -> Unit = {},
     onTogglePin: (String) -> Unit,
     onMovePinned: (String, Int) -> Unit,
     onAddHashtag: (String) -> Unit,
@@ -1386,6 +1412,55 @@ private fun CustomizeFeedTopicsBottomSheet(
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = VistaBrandColors.ViuBlue.copy(alpha = if (aiAutoSortEnabled) 0.10f else 0.04f),
+                border = androidx.compose.foundation.BorderStroke(
+                    0.8.dp,
+                    VistaBrandColors.ViuBlue.copy(alpha = if (aiAutoSortEnabled) 0.35f else 0.16f),
+                ),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(VistaBrandColors.ViuBlue.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = VistaBrandColors.ViuBlue,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "مرتب‌سازی هوشمند با Vista AI",
+                            fontFamily = VistaFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp,
+                        )
+                        Text(
+                            text = "چیدمان خودکار تب‌ها بر اساس علایق شما (چالش‌ها ثابت می‌مانند)",
+                            fontFamily = VistaFontFamily,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    VistaSwitch(
+                        checked = aiAutoSortEnabled,
+                        onCheckedChange = onToggleAiAutoSort,
+                    )
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1452,15 +1527,38 @@ private fun CustomizeFeedTopicsBottomSheet(
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = topic.title,
-                                    fontFamily = VistaFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp,
-                                )
-                                if (topic.tags.isNotEmpty()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
                                     Text(
-                                        text = topic.tags.take(3).joinToString(" • ") { "#$it" },
+                                        text = topic.title,
+                                        fontFamily = VistaFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                    )
+                                    if (topic.isChallenge || topic.badgeText.isNotBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(accent.copy(alpha = 0.18f))
+                                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                                        ) {
+                                            Text(
+                                                text = topic.badgeText.ifBlank { "چالش" },
+                                                fontFamily = VistaFontFamily,
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = accent,
+                                            )
+                                        }
+                                    }
+                                }
+                                val subtitle = topic.aiReason.takeIf { it.isNotBlank() }
+                                    ?: topic.tags.take(3).takeIf { it.isNotEmpty() }?.joinToString(" • ") { "#$it" }
+                                if (!subtitle.isNullOrBlank()) {
+                                    Text(
+                                        text = subtitle,
                                         fontFamily = VistaFontFamily,
                                         fontSize = 11.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
