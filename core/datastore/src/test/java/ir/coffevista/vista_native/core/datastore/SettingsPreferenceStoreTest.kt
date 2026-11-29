@@ -67,4 +67,18 @@ class SettingsPreferenceStoreTest {
         assertEquals("adaptive", actual.chatEntryMode)
         assertEquals("custom", actual.emojiStyle)
     }
+
+    @Test
+    fun pinnedFeedTopicsAreMappedAndBlankEntriesFiltered() {
+        val stored = AppPreferences.newBuilder()
+            .setSchemaVersion(CURRENT_SCHEMA_VERSION)
+            .addAllPinnedFeedTopics(listOf("for_you", "  music ", "", "video"))
+            .setFeedTopicsCustomized(true)
+            .build()
+
+        val actual = stored.toSettingsPreferences()
+
+        assertTrue(actual.feedTopicsCustomized)
+        assertEquals(listOf("for_you", "music", "video"), actual.pinnedFeedTopics)
+    }
 }

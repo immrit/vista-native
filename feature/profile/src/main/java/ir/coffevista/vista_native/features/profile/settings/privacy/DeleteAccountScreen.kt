@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,7 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Lock
@@ -39,7 +39,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,14 +47,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -80,6 +75,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ir.coffevista.vista_native.core.database.profile.OwnProfileEntity
+import ir.coffevista.vista_native.features.profile.settings.components.VistaSettingsGlassScaffold
 import kotlinx.coroutines.delay
 
 private data class DeletionReasonOption(
@@ -97,7 +93,6 @@ private val deletionReasons = listOf(
     DeletionReasonOption("other", "سایر موارد"),
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DeleteAccountScreen(
     profile: OwnProfileEntity?,
@@ -138,77 +133,35 @@ fun DeleteAccountScreen(
         }
     }
 
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        Scaffold(
-            modifier = modifier.fillMaxSize(),
-            containerColor = MaterialTheme.colorScheme.background,
-            topBar = {
-                TopAppBar(
-                    title = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = "حذف حساب کاربری",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.Bold,
-                                ),
-                            )
-                            Surface(
-                                color = if (step == 3) {
-                                    Color(0xFF10B981).copy(alpha = 0.14f)
-                                } else {
-                                    MaterialTheme.colorScheme.error.copy(alpha = 0.12f)
-                                },
-                                shape = RoundedCornerShape(999.dp),
-                            ) {
-                                Text(
-                                    text = when (step) {
-                                        1 -> "مرحله ۱ از ۲"
-                                        2 -> "مرحله ۲ از ۲"
-                                        else -> "ثبت شد"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = if (step == 3) Color(0xFF047857) else MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                )
-                            }
-                        }
-                    },
-                    navigationIcon = {
-                        if (step != 3) {
-                            IconButton(
-                                onClick = {
-                                    if (step == 2) {
-                                        inlineError = null
-                                        step = 1
-                                    } else {
-                                        onBack()
-                                    }
-                                },
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "بازگشت",
-                                )
-                            }
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background,
-                    ),
-                )
-            },
-        ) { innerPadding ->
-            AnimatedContent(
-                targetState = step,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                label = "delete_account_step",
-            ) { currentStep ->
+    VistaSettingsGlassScaffold(
+        title = "حذف حساب کاربری",
+        subtitle = when (step) {
+            1 -> "مرحله ۱ از ۲"
+            2 -> "مرحله ۲ از ۲"
+            else -> "ثبت شد"
+        },
+        onBack = if (step != 3) {
+            {
+                if (step == 2) {
+                    inlineError = null
+                    step = 1
+                } else {
+                    onBack()
+                }
+            }
+        } else {
+            null
+        },
+        layoutDirection = LayoutDirection.Rtl,
+        modifier = modifier,
+    ) { topPadding, bottomPadding, _ ->
+        AnimatedContent(
+            targetState = step,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = topPadding + 4.dp, bottom = bottomPadding),
+            label = "delete_account_step",
+        ) { currentStep ->
                 when (currentStep) {
                     1 -> DeleteAccountStepOne(
                         profile = profile,
@@ -318,7 +271,6 @@ fun DeleteAccountScreen(
                 }
             }
         }
-    }
 }
 
 @Composable

@@ -404,25 +404,56 @@ class OfflineFirstFeedRepositoryTest {
         nextCursor = null,
         lastRefreshEpochMillis = 123,
     )
+
+    @Test
+    fun refreshFeedTabIsolatesTopicCacheFromForYou() = runTest {
+        dao.insertPosts(listOf(entity(accountId = "account-a", id = "for-you-post")))
+        api.response = response("music-1", "music-2", hasMore = false)
+
+        val result = repository.refreshFeedTab("account-a", FeedTab.Defaults.Music)
+
+        assertEquals(2, result.itemCount)
+        assertEquals(listOf("for-you-post"), repository.observeFeedTab("account-a", FeedTab.Defaults.ForYou).first().posts.map(FeedPost::id))
+        assertEquals(listOf("music-1", "music-2"), repository.observeFeedTab("account-a", FeedTab.Defaults.Music).first().posts.map(FeedPost::id))
+        assertEquals(Triple<String?, String?, String?>("music", "music", null), api.filterCalls.last())
+    }
 }
 
 private class FakeFeedApi : FeedApi {
     var response = FeedResponseDto(emptyList(), hasMore = false)
+    var topicsResponse = FeedTopicsResponseDto(emptyList())
     var failure: IOException? = null
     var handler: (suspend (Int, Int) -> FeedResponseDto)? = null
     val calls = mutableListOf<Pair<Int, Int>>()
+    val filterCalls = mutableListOf<Triple<String?, String?, String?>>()
     val followingOffsets = mutableListOf<Int>()
     val recordedFeedEvents = mutableListOf<FeedEventRequestDto>()
     val recordedBehaviorBatches = mutableListOf<BehaviorEventsBatchRequestDto>()
 
-    override suspend fun getExploreFeed(limit: Int, offset: Int): FeedResponseDto {
+    override suspend fun getFeedTopics(): FeedTopicsResponseDto = topicsResponse
+
+    override suspend fun getExploreFeed(
+        limit: Int,
+        offset: Int,
+        mediaType: String?,
+        topic: String?,
+        tag: String?,
+    ): FeedResponseDto {
         calls += limit to offset
+        filterCalls += Triple(mediaType, topic, tag)
         failure?.let { throw it }
         return handler?.invoke(limit, offset) ?: response
     }
 
-    override suspend fun getPersonalizedFeed(limit: Int, offset: Int): FeedResponseDto {
+    override suspend fun getPersonalizedFeed(
+        limit: Int,
+        offset: Int,
+        mediaType: String?,
+        topic: String?,
+        tag: String?,
+    ): FeedResponseDto {
         calls += limit to offset
+        filterCalls += Triple(mediaType, topic, tag)
         failure?.let { throw it }
         return handler?.invoke(limit, offset) ?: response
     }
@@ -484,6 +515,8 @@ private class FakeFeedApi : FeedApi {
     override suspend fun createPost(request: CreatePostRequestDto): FeedPostDto = error("unused")
     override suspend fun follow(request: FollowActionRequestDto) = retrofit2.Response.success(FollowActionResponseDto("following"))
     override suspend fun unfollow(request: FollowActionRequestDto) = retrofit2.Response.success(FollowActionResponseDto("none"))
+    override suspend fun analyzePost(postId: String, request: SocialPostAnalyzeRequestDto): retrofit2.Response<SocialPostAnalysisDto> = error("unused")
+    override suspend fun summarizePostComments(postId: String): retrofit2.Response<SocialCommentsSummaryDto> = error("unused")
 }
 
 private class FakeFeedDao : FeedDao {

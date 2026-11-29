@@ -7,6 +7,107 @@ enum class FeedKind {
     Following,
 }
 
+data class FeedTab(
+    val id: String,
+    val title: String,
+    val icon: String = "",
+    val kind: String = "topic", // for_you | following | media | topic | tag
+    val mediaType: String = "",
+    val tags: List<String> = emptyList(),
+    val pinnedByDefault: Boolean = true,
+    val accentHex: String = "",
+    val isCustom: Boolean = false,
+) {
+    fun toLegacyFeedKind(): FeedKind =
+        if (kind == "following" || id == "following") FeedKind.Following else FeedKind.Explore
+
+    object Defaults {
+        val ForYou = FeedTab(
+            id = "for_you",
+            title = "برای شما",
+            icon = "sparkles",
+            kind = "for_you",
+            pinnedByDefault = true,
+            accentHex = "#38BDF8",
+        )
+        val Following = FeedTab(
+            id = "following",
+            title = "دنبال‌شده‌ها",
+            icon = "people",
+            kind = "following",
+            pinnedByDefault = true,
+            accentHex = "#60A5FA",
+        )
+        val Music = FeedTab(
+            id = "music",
+            title = "موزیک",
+            icon = "music_note",
+            kind = "media",
+            mediaType = "music",
+            tags = listOf("موزیک", "آهنگ", "موسیقی", "music"),
+            pinnedByDefault = true,
+            accentHex = "#A855F7",
+        )
+        val Video = FeedTab(
+            id = "video",
+            title = "ویدیو و کلیپ",
+            icon = "play_circle",
+            kind = "media",
+            mediaType = "video",
+            tags = listOf("ویدیو", "کلیپ", "فیلم", "video"),
+            pinnedByDefault = true,
+            accentHex = "#F43F5E",
+        )
+        val Cinema = FeedTab(
+            id = "cinema",
+            title = "سینما و فیلم",
+            icon = "movie",
+            kind = "topic",
+            tags = listOf("فیلم", "سینما", "سریال", "انیمه", "cinema", "movie"),
+            pinnedByDefault = true,
+            accentHex = "#FB923C",
+        )
+        val Tech = FeedTab(
+            id = "tech",
+            title = "تکنولوژی",
+            icon = "memory",
+            kind = "topic",
+            tags = listOf("تکنولوژی", "هوش_مصنوعی", "برنامه_نویسی", "موبایل", "tech", "ai"),
+            pinnedByDefault = false,
+            accentHex = "#22D3EE",
+        )
+        val Gaming = FeedTab(
+            id = "gaming",
+            title = "گیمینگ",
+            icon = "sports_esports",
+            kind = "topic",
+            tags = listOf("گیم", "بازی", "گیمینگ", "gaming", "game"),
+            pinnedByDefault = false,
+            accentHex = "#34D399",
+        )
+        val Sports = FeedTab(
+            id = "sports",
+            title = "ورزش",
+            icon = "sports_soccer",
+            kind = "topic",
+            tags = listOf("ورزش", "فوتبال", "بدنسازی", "sport", "football"),
+            pinnedByDefault = false,
+            accentHex = "#10B981",
+        )
+        val Art = FeedTab(
+            id = "art",
+            title = "هنر و طراحی",
+            icon = "palette",
+            kind = "topic",
+            tags = listOf("هنر", "طراحی", "عکاسی", "نقاشی", "art", "design"),
+            pinnedByDefault = false,
+            accentHex = "#EC4899",
+        )
+
+        val All = listOf(ForYou, Following, Music, Video, Cinema, Tech, Gaming, Sports, Art)
+    }
+}
+
 data class FeedSnapshot(
     val posts: List<FeedPost>,
     val hasMore: Boolean,
@@ -33,16 +134,35 @@ interface FeedRepository {
         accountId: String,
         kind: FeedKind = FeedKind.Explore,
     ): Flow<FeedSnapshot>
+
+    fun observeFeedTab(
+        accountId: String,
+        tab: FeedTab,
+    ): Flow<FeedSnapshot> = observeFeed(accountId, tab.toLegacyFeedKind())
+
     fun getPostById(accountId: String, postId: String): Flow<FeedPost?>
     fun observeUserPosts(accountId: String, userId: String): Flow<FeedSnapshot>
     suspend fun refreshFeed(
         accountId: String,
         kind: FeedKind = FeedKind.Explore,
     ): FeedRefreshResult
+
+    suspend fun refreshFeedTab(
+        accountId: String,
+        tab: FeedTab,
+    ): FeedRefreshResult = refreshFeed(accountId, tab.toLegacyFeedKind())
+
     suspend fun loadMoreFeed(
         accountId: String,
         kind: FeedKind = FeedKind.Explore,
     ): FeedAppendResult
+
+    suspend fun loadMoreFeedTab(
+        accountId: String,
+        tab: FeedTab,
+    ): FeedAppendResult = loadMoreFeed(accountId, tab.toLegacyFeedKind())
+
+    suspend fun fetchRemoteFeedTopics(): List<FeedTab> = emptyList()
     suspend fun refreshPost(accountId: String, postId: String): FeedPost
     suspend fun refreshUserPosts(accountId: String, userId: String): FeedRefreshResult
     suspend fun loadMoreUserPosts(accountId: String, userId: String): FeedAppendResult

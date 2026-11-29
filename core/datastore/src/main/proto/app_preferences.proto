@@ -29,4 +29,6 @@ message AppPreferences {
   bool auto_download_roaming = 23;
   string keep_media_period = 24;
   string privacy_cache_inactive_account_ttl = 25;
+  repeated string pinned_feed_topics = 26;
+  bool feed_topics_customized = 27;
 }

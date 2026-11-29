@@ -127,35 +127,35 @@ private data class TelegramDevicesPalette(
 
 @Composable
 private fun rememberTelegramDevicesPalette(): TelegramDevicesPalette {
-    val dark = isSystemInDarkTheme()
-    return remember(dark) {
-        if (dark) {
+    val vista = ir.coffevista.vista_native.core.designsystem.component.rememberVistaScreenColors(useGroupedCanvas = true)
+    return remember(vista) {
+        if (vista.isDark) {
             TelegramDevicesPalette(
-                screenBg = Color(0xFF090A0C),
-                cardBg = Color(0xFF121417),
-                cardBorder = Color(0xFF23272E),
-                sectionTitle = Color(0xFF1FB6E8),
+                screenBg = vista.canvas,
+                cardBg = vista.card,
+                cardBorder = vista.cardBorder,
+                sectionTitle = Color(0xFF38BDF8),
                 textPrimary = Color(0xFFF3F4F6),
-                textSecondary = Color(0xFF8A919C),
-                divider = Color(0xFF23272E),
-                ctaBlue = Color(0xFF1FB6E8),
+                textSecondary = Color(0xFF94A3B8),
+                divider = vista.divider,
+                ctaBlue = Color(0xFF38BDF8),
                 dangerRed = Color(0xFFF87171),
-                onlineBlue = Color(0xFF1FB6E8),
-                backButtonBg = Color(0xFF1B1E23),
+                onlineBlue = Color(0xFF38BDF8),
+                backButtonBg = vista.glassPillTint,
             )
         } else {
             TelegramDevicesPalette(
-                screenBg = Color(0xFFFAFAFA),
-                cardBg = Color(0xFFFFFFFF),
-                cardBorder = Color(0xFFE5E7EB),
-                sectionTitle = Color(0xFF0097C7),
-                textPrimary = Color(0xFF111215),
-                textSecondary = Color(0xFF656C76),
-                divider = Color(0xFFE5E7EB),
-                ctaBlue = Color(0xFF0097C7),
+                screenBg = vista.canvas,
+                cardBg = vista.card,
+                cardBorder = vista.cardBorder,
+                sectionTitle = Color(0xFF0284C7),
+                textPrimary = Color(0xFF0F172A),
+                textSecondary = Color(0xFF64748B),
+                divider = vista.divider,
+                ctaBlue = Color(0xFF0284C7),
                 dangerRed = Color(0xFFEF4444),
-                onlineBlue = Color(0xFF0097C7),
-                backButtonBg = Color(0xFFF0F2F4),
+                onlineBlue = Color(0xFF0284C7),
+                backButtonBg = vista.glassPillTint,
             )
         }
     }

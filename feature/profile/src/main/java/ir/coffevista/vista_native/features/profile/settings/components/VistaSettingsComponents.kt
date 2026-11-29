@@ -1,13 +1,16 @@
 package ir.coffevista.vista_native.features.profile.settings.components
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,20 +21,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,9 +45,48 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ir.coffevista.vista_native.core.designsystem.component.VistaGlassScreenScaffold
+import ir.coffevista.vista_native.core.designsystem.component.rememberVistaHaptics
+import ir.coffevista.vista_native.core.designsystem.component.rememberVistaScreenColors
+import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassState
+import ir.coffevista.vista_native.core.designsystem.motion.vistaPressScale
 
 /**
- * Reusable Section Header for Settings groups (matching VistaSettingsSection in Flutter)
+ * Shared Settings Glass Scaffold delegating to [VistaGlassScreenScaffold] with Telegram grouped canvas.
+ */
+@Composable
+fun VistaSettingsGlassScaffold(
+    title: String,
+    onBack: (() -> Unit)? = null,
+    subtitle: String? = null,
+    actions: (@Composable RowScope.(VistaGlassState, Boolean) -> Unit)? = null,
+    snackbarHostState: SnackbarHostState? = null,
+    bottomBar: (@Composable (VistaGlassState, Boolean) -> Unit)? = null,
+    showMiniPlayer: Boolean = false,
+    layoutDirection: LayoutDirection = LayoutDirection.Rtl,
+    scrollableState: ScrollableState? = null,
+    modifier: Modifier = Modifier,
+    content: @Composable (topContentPadding: Dp, bottomContentPadding: Dp, glassState: VistaGlassState) -> Unit,
+) {
+    VistaGlassScreenScaffold(
+        title = title,
+        onBack = onBack,
+        subtitle = subtitle,
+        actions = actions,
+        snackbarHostState = snackbarHostState,
+        bottomBar = bottomBar,
+        showMiniPlayer = showMiniPlayer,
+        hideShellBottomBar = true,
+        layoutDirection = layoutDirection,
+        scrollableState = scrollableState,
+        useGroupedCanvas = true,
+        modifier = modifier,
+        content = content,
+    )
+}
+
+/**
+ * Reusable Section Header for Settings groups (Telegram/iOS grouped list style).
  */
 @Composable
 fun VistaSettingsSection(
@@ -56,35 +97,34 @@ fun VistaSettingsSection(
     Text(
         text = title,
         style = MaterialTheme.typography.labelLarge.copy(
-            fontSize = 13.sp,
+            fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         ),
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 6.dp),
+            .padding(horizontal = 28.dp, vertical = 7.dp),
     )
 }
 
 /**
- * Reusable Group Container (matching VistaSettingsGroup in Flutter)
+ * Reusable Group Container matching AccountDetails / Telegram Passport cards.
  */
 @Composable
 fun VistaSettingsGroup(
     modifier: Modifier = Modifier,
-    backgroundColor: Color = MaterialTheme.colorScheme.surface,
-    cornerRadius: Dp = 16.dp,
+    backgroundColor: Color? = null,
+    cornerRadius: Dp = 20.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Card(
+    val screenColors = rememberVistaScreenColors()
+    Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
+            .padding(horizontal = 16.dp, vertical = 3.dp),
         shape = RoundedCornerShape(cornerRadius),
-        colors = CardDefaults.cardColors(
-            containerColor = backgroundColor,
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        color = backgroundColor ?: screenColors.card,
+        border = BorderStroke(0.6.dp, screenColors.cardBorder),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -94,7 +134,7 @@ fun VistaSettingsGroup(
 }
 
 /**
- * Reusable Settings Tile (matching VistaSettingsTile in Flutter)
+ * Reusable Settings Tile with Telegram press compression and crisp 36.dp tinted icon badge.
  */
 @Composable
 fun VistaSettingsTile(
@@ -103,44 +143,59 @@ fun VistaSettingsTile(
     subtitle: String? = null,
     icon: ImageVector? = null,
     iconColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    iconContainerColor: Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-    titleColor: Color = MaterialTheme.colorScheme.onSurface,
+    iconContainerColor: Color? = null,
+    titleColor: Color = MaterialTheme.colorScheme.onBackground,
     trailing: @Composable (() -> Unit)? = null,
     showChevron: Boolean = true,
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
 ) {
+    val screenColors = rememberVistaScreenColors()
+    val haptics = rememberVistaHaptics()
+    val interactionSource = remember { MutableInteractionSource() }
+    val resolvedIconBg = iconContainerColor
+        ?: iconColor.copy(alpha = if (screenColors.isDark) 0.14f else 0.10f)
+
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(enabled = enabled && onClick != null) { onClick?.invoke() }
+            .then(
+                if (enabled && onClick != null) {
+                    Modifier.vistaPressScale(0.985f, enabled = true, interactionSource = interactionSource)
+                } else {
+                    Modifier
+                },
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(bounded = true),
+                enabled = enabled && onClick != null,
+            ) {
+                haptics.tap()
+                onClick?.invoke()
+            }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Leading icon (at START = Right in RTL)
         if (icon != null) {
             Box(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(iconContainerColor),
+                    .background(resolvedIconBg),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = if (enabled) iconColor else iconColor.copy(alpha = 0.38f),
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(19.dp),
                 )
             }
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(13.dp))
         }
 
-        // Title and optional subtitle
-        Column(
-            modifier = Modifier.weight(1f),
-        ) {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge.copy(
@@ -155,7 +210,7 @@ fun VistaSettingsTile(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     ),
                 )
             }
@@ -163,22 +218,21 @@ fun VistaSettingsTile(
 
         Spacer(modifier = Modifier.width(8.dp))
 
-        // Trailing arrow / custom widget (at END = Left in RTL)
         if (trailing != null) {
             trailing()
         } else if (showChevron) {
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.size(19.dp),
             )
         }
     }
 }
 
 /**
- * Reusable Settings Switch Tile (with custom switch component)
+ * Reusable Settings Switch Tile with tactile VistaSwitch.
  */
 @Composable
 fun VistaSettingsSwitch(
@@ -189,46 +243,61 @@ fun VistaSettingsSwitch(
     subtitle: String? = null,
     icon: ImageVector? = null,
     iconColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    iconContainerColor: Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+    iconContainerColor: Color? = null,
     enabled: Boolean = true,
 ) {
+    val screenColors = rememberVistaScreenColors()
+    val haptics = rememberVistaHaptics()
+    val interactionSource = remember { MutableInteractionSource() }
+    val resolvedIconBg = iconContainerColor
+        ?: iconColor.copy(alpha = if (screenColors.isDark) 0.14f else 0.10f)
+
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(enabled = enabled && onChanged != null) { onChanged?.invoke(!value) }
+            .then(
+                if (enabled && onChanged != null) {
+                    Modifier.vistaPressScale(0.99f, enabled = true, interactionSource = interactionSource)
+                } else {
+                    Modifier
+                },
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(bounded = true),
+                enabled = enabled && onChanged != null,
+            ) {
+                haptics.tap()
+                onChanged?.invoke(!value)
+            }
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Leading icon (at START = Right in RTL)
         if (icon != null) {
             Box(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(iconContainerColor),
+                    .background(resolvedIconBg),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = if (enabled) iconColor else iconColor.copy(alpha = 0.38f),
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(19.dp),
                 )
             }
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(13.dp))
         }
 
-        // Title and optional subtitle
-        Column(
-            modifier = Modifier.weight(1f),
-        ) {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge.copy(
                     fontSize = 14.5.sp,
                     fontWeight = FontWeight.Medium,
-                    color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                    color = if (enabled) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.38f),
                 ),
             )
             if (!subtitle.isNullOrBlank()) {
@@ -237,7 +306,7 @@ fun VistaSettingsSwitch(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     ),
                 )
             }
@@ -245,7 +314,6 @@ fun VistaSettingsSwitch(
 
         Spacer(modifier = Modifier.width(12.dp))
 
-        // Custom Vista Switch (at END = Left in RTL)
         ir.coffevista.vista_native.core.designsystem.component.VistaSwitch(
             checked = value,
             onCheckedChange = if (enabled && onChanged != null) onChanged else null,
@@ -255,14 +323,22 @@ fun VistaSettingsSwitch(
 }
 
 /**
- * Reusable Divider for Settings Groups
+ * Telegram/iOS-style inset hairline divider aligned with leading icon text column.
  */
 @Composable
-fun VistaSettingsDivider(modifier: Modifier = Modifier) {
+fun VistaSettingsDivider(
+    modifier: Modifier = Modifier,
+    fullWidth: Boolean = false,
+) {
+    val screenColors = rememberVistaScreenColors()
     HorizontalDivider(
-        modifier = modifier.padding(horizontal = 16.dp),
-        thickness = 0.6.dp,
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+        modifier = if (fullWidth) {
+            modifier.padding(horizontal = 16.dp)
+        } else {
+            modifier.padding(start = 64.dp, end = 16.dp)
+        },
+        thickness = 0.5.dp,
+        color = screenColors.divider,
     )
 }
 
@@ -288,12 +364,14 @@ fun <T> VistaSettingsChoiceBottomSheet(
     onDismissRequest: () -> Unit,
     sheetState: SheetState = rememberModalBottomSheetState(),
 ) {
+    val screenColors = rememberVistaScreenColors()
+    val haptics = rememberVistaHaptics()
     CompositionLocalProvider(LocalLayoutDirection provides LocalLayoutDirection.current) {
         ModalBottomSheet(
             onDismissRequest = onDismissRequest,
             sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            containerColor = screenColors.card,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         ) {
             Column(
                 modifier = Modifier
@@ -305,9 +383,9 @@ fun <T> VistaSettingsChoiceBottomSheet(
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = MaterialTheme.colorScheme.onBackground,
                     ),
-                    modifier = Modifier.padding(bottom = 16.dp),
+                    modifier = Modifier.padding(bottom = 14.dp),
                 )
 
                 options.forEachIndexed { index, option ->
@@ -315,12 +393,14 @@ fun <T> VistaSettingsChoiceBottomSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .vistaPressScale(0.985f)
+                            .clip(RoundedCornerShape(14.dp))
                             .background(
-                                if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
-                                else Color.Transparent
+                                if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = if (screenColors.isDark) 0.14f else 0.09f)
+                                else Color.Transparent,
                             )
                             .clickable {
+                                haptics.tap()
                                 onOptionSelected(option.value)
                                 onDismissRequest()
                             }
@@ -328,14 +408,14 @@ fun <T> VistaSettingsChoiceBottomSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = option.label,
                                 style = MaterialTheme.typography.bodyLarge.copy(
                                     fontSize = 15.sp,
                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                                     color = if (isSelected) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurface,
+                                    else MaterialTheme.colorScheme.onBackground,
                                 ),
                             )
                             if (!option.description.isNullOrBlank()) {

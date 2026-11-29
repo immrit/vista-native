@@ -91,12 +91,16 @@ import ir.coffevista.vista_native.core.designsystem.glass.vistaGlass
 import ir.coffevista.vista_native.core.designsystem.glass.vistaGlassSource
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
@@ -105,7 +109,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassState
+import ir.coffevista.vista_native.core.designsystem.glass.vistaGlassHalo
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -418,32 +425,43 @@ fun OwnProfileScreen(
                     }
                 }
 
+                val glassPillTint = if (isDarkProfile) Color(0xFF16191E) else Color(0xFFFFFFFF)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .align(Alignment.TopCenter)
-                        .vistaGlass(
-                            state = profileGlassState,
-                            shape = RectangleShape,
-                            tint = if (isDarkProfile) androidx.compose.ui.graphics.Color(0xFF16191E) else androidx.compose.ui.graphics.Color(0xFFFFFFFF),
-                            isDark = isDarkProfile,
-                            blurRadius = VistaGlassTokens.BarBlur,
-                            tintAlphaOverride = if (isDarkProfile) 0.58f else 0.62f,
-                            drawHighlight = true,
-                            rimWidth = 0.dp,
-                            shadowElevation = 3.dp,
-                        ),
+                        .align(Alignment.TopCenter),
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(profileTopBarHeight + 30.dp)
+                            .vistaGlassHalo(
+                                state = profileGlassState,
+                                isDark = isDarkProfile,
+                                tint = if (isDarkProfile) Color(0xFF0E1115) else Color(0xFFFFFFFF),
+                                blurRadius = 24.dp,
+                                startOffsetFraction = 0f,
+                                maxAlpha = if (isDarkProfile) 0.92f else 0.90f,
+                                fromTop = true,
+                            ),
+                    )
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .statusBarsPadding(),
                     ) {
                         OwnProfileAppBar(
+                            glassState = profileGlassState,
+                            isDark = isDarkProfile,
+                            pillTint = glassPillTint,
                             username = currentUsername,
                             verified = (uiState as? OwnProfileUiState.Content)?.profile?.isVerified == true,
                             verificationType = (uiState as? OwnProfileUiState.Content)?.profile?.verificationType,
                             role = (uiState as? OwnProfileUiState.Content)?.profile?.accountType,
+                            onUsernameClick = {
+                                if (contentState != null) showAccountDetails = true
+                            },
                             onSettingsClick = {
                                 onSettingsClick?.invoke()
                             },
@@ -722,10 +740,14 @@ fun OwnProfileScreen(
 
 @Composable
 private fun OwnProfileAppBar(
+    glassState: VistaGlassState,
+    isDark: Boolean,
+    pillTint: Color,
     username: String?,
     verified: Boolean,
     verificationType: String? = null,
     role: String? = null,
+    onUsernameClick: () -> Unit,
     onSettingsClick: () -> Unit,
     onOptionsClick: () -> Unit,
 ) {
@@ -733,20 +755,22 @@ private fun OwnProfileAppBar(
         modifier = Modifier
             .fillMaxWidth()
             .height(56.dp)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 14.dp),
     ) {
-        // Start in RTL (Right side of screen): Username & Verified badge
+        // Start in RTL (Right side): Clean username + verified badge (tap opens Account Details)
         Row(
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .padding(start = 4.dp),
+                .clip(RoundedCornerShape(100.dp))
+                .clickable(onClick = onUsernameClick)
+                .padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = username ?: "نمایه",
+                text = username?.takeIf { it.isNotBlank() } ?: "نمایه",
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                fontSize = 20.sp,
+                fontSize = 19.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
             )
@@ -755,33 +779,38 @@ private fun OwnProfileAppBar(
                     isVerified = true,
                     verificationType = verificationType,
                     role = role,
-                    size = 18.dp,
+                    size = 17.dp,
                     modifier = Modifier.padding(start = 6.dp),
                 )
             }
         }
 
-        // End in RTL (Left side of screen): more options, then settings.
+        // End in RTL (Left side): Floating circular Liquid Glass pills
         Row(
             modifier = Modifier.align(Alignment.CenterEnd),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            IconButton(
+            ProfileGlassCircleButton(
+                glassState = glassState,
+                isDark = isDark,
+                pillTint = pillTint,
                 onClick = onOptionsClick,
-                modifier = Modifier.size(40.dp),
             ) {
                 Icon(
                     imageVector = ImageVector.vectorResource(R.drawable.ic_profile_more),
                     contentDescription = "گزینه‌های بیشتر",
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(20.dp),
                     tint = MaterialTheme.colorScheme.onBackground,
                 )
             }
-            Spacer(Modifier.width(4.dp))
+
             val notificationPermissionMissing = !ir.coffevista.vista_native.features.profile.settings.notifications.rememberAppNotificationsEnabled()
-            IconButton(
+            ProfileGlassCircleButton(
+                glassState = glassState,
+                isDark = isDark,
+                pillTint = pillTint,
                 onClick = onSettingsClick,
-                modifier = Modifier.size(40.dp),
             ) {
                 VistaBadgedBox(
                     badge = {
@@ -796,7 +825,7 @@ private fun OwnProfileAppBar(
                     Icon(
                         imageVector = ImageVector.vectorResource(R.drawable.ic_profile_settings),
                         contentDescription = "تنظیمات",
-                        modifier = Modifier.size(24.dp),
+                        modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.onBackground,
                     )
                 }
@@ -818,7 +847,8 @@ private fun OwnProfileActions(
         ProfileActionButton(
             label = "ویرایش پروفایل",
             onClick = onEditProfile,
-            modifier = Modifier.weight(1f),
+            primary = true,
+            modifier = Modifier.weight(1.1f),
         )
         ProfileActionButton(
             label = "اشتراک‌گذاری",
@@ -828,7 +858,7 @@ private fun OwnProfileActions(
         if (onAnalyzeAi != null) {
             VistaAiProfileButton(
                 onClick = onAnalyzeAi,
-                modifier = Modifier.weight(0.95f),
+                modifier = Modifier.weight(0.78f),
             )
         }
     }
@@ -843,98 +873,159 @@ internal fun ProfileActionButton(
     pending: Boolean = false,
 ) {
     val haptics = rememberVistaHaptics()
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && onClick != null && !pending) 0.97f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "profile-action-scale",
+    )
     val interaction = if (onClick != null) {
-        Modifier.clickable(enabled = !pending) {
+        Modifier.clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            enabled = !pending,
+        ) {
             haptics.tap()
             onClick()
         }
     } else {
         Modifier.semantics { disabled() }
     }
+
+    val containerColor = when {
+        primary && isDark -> Color(0xFFF3F4F6)
+        primary -> Color(0xFF111318)
+        isDark -> Color(0xFF171B22)
+        else -> Color(0xFFF1F3F6)
+    }
+    val contentColor = when {
+        primary && isDark -> Color(0xFF0E1115)
+        primary -> Color.White
+        else -> MaterialTheme.colorScheme.onBackground
+    }
+    val borderMod = if (!primary) {
+        Modifier.border(
+            BorderStroke(0.75.dp, if (isDark) Color(0x24FFFFFF) else Color(0x14000000)),
+            RoundedCornerShape(22.dp),
+        )
+    } else {
+        Modifier
+    }
+
     Box(
         modifier = modifier
-            .height(40.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(
-                color = if (primary) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                },
-                shape = RoundedCornerShape(8.dp),
-            )
+            .height(42.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(RoundedCornerShape(22.dp))
+            .background(containerColor, RoundedCornerShape(22.dp))
+            .then(borderMod)
             .then(interaction),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            color = if (primary) {
-                MaterialTheme.colorScheme.onPrimary
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
+            color = contentColor,
             fontSize = 13.sp,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp),
         )
     }
 }
 
 @Composable
 private fun ProfileLoadingSkeleton() {
+    val placeholder = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp)
+            .padding(horizontal = 18.dp, vertical = 12.dp)
             .testTag(OwnProfileTestTags.Loading),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 14.dp, top = 6.dp),
+            ) {
+                Box(
+                    Modifier
+                        .width(150.dp)
+                        .height(22.dp)
+                        .background(placeholder, RoundedCornerShape(8.dp)),
+                )
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    Modifier
+                        .width(105.dp)
+                        .height(14.dp)
+                        .background(placeholder, RoundedCornerShape(6.dp)),
+                )
+            }
             Box(
                 Modifier
-                    .size(84.dp)
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), CircleShape),
+                    .size(80.dp)
+                    .background(placeholder, CircleShape),
             )
-            Spacer(Modifier.width(28.dp))
-            repeat(3) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Box(
-                        Modifier
-                            .width(36.dp)
-                            .height(16.dp)
-                            .background(
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                RoundedCornerShape(5.dp),
-                            ),
-                    )
-                    Spacer(Modifier.height(7.dp))
-                    Box(
-                        Modifier
-                            .width(52.dp)
-                            .height(12.dp)
-                            .background(
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                RoundedCornerShape(5.dp),
-                            ),
-                    )
-                }
-            }
         }
         Spacer(Modifier.height(16.dp))
         Box(
             Modifier
-                .width(140.dp)
-                .height(15.dp)
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), RoundedCornerShape(5.dp)),
+                .fillMaxWidth(0.82f)
+                .height(14.dp)
+                .background(placeholder, RoundedCornerShape(6.dp)),
         )
-        Spacer(Modifier.height(9.dp))
+        Spacer(Modifier.height(8.dp))
         Box(
             Modifier
-                .fillMaxWidth(.7f)
-                .height(13.dp)
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), RoundedCornerShape(5.dp)),
+                .fillMaxWidth(0.55f)
+                .height(14.dp)
+                .background(placeholder, RoundedCornerShape(6.dp)),
         )
+        Spacer(Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            repeat(3) {
+                Box(
+                    Modifier
+                        .width(68.dp)
+                        .height(16.dp)
+                        .background(placeholder, RoundedCornerShape(6.dp)),
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                Modifier
+                    .weight(1.1f)
+                    .height(42.dp)
+                    .background(placeholder, RoundedCornerShape(22.dp)),
+            )
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(42.dp)
+                    .background(placeholder, RoundedCornerShape(22.dp)),
+            )
+            Box(
+                Modifier
+                    .weight(0.78f)
+                    .height(42.dp)
+                    .background(placeholder, RoundedCornerShape(22.dp)),
+            )
+        }
     }
 }
 

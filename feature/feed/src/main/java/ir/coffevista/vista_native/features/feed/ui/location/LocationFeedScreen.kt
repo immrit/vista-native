@@ -27,7 +27,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Map
@@ -38,11 +37,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import ir.coffevista.vista_native.core.designsystem.component.VistaGlassCircleAction
+import ir.coffevista.vista_native.core.designsystem.component.VistaGlassScreenScaffold
 import ir.coffevista.vista_native.core.designsystem.component.VistaViuStateIllustration
 import ir.coffevista.vista_native.core.designsystem.component.VistaViuStateKind
 import ir.coffevista.vista_native.core.designsystem.component.inferVistaViuStateKind
@@ -484,30 +482,52 @@ fun LocationFeedScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        Scaffold(
-            topBar = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surface),
+        VistaGlassScreenScaffold(
+            title = state.locationName.ifBlank { decodedLocation },
+            onBack = onBack,
+            scrollableState = listState,
+            useGroupedCanvas = false,
+            actions = { glassState, isDark ->
+                VistaGlassCircleAction(
+                    glassState = glassState,
+                    isDark = isDark,
+                    onClick = {
+                        openLocationInMapApp(
+                            context = context,
+                            name = state.locationName.ifBlank { decodedLocation },
+                            latitude = state.latitude,
+                            longitude = state.longitude,
+                        )
+                    },
                 ) {
-                    TopAppBar(
-                        title = {
-                            Text(
-                                text = state.locationName.ifBlank { decodedLocation },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        },
-                        navigationIcon = {
-                            IconButton(onClick = onBack) {
-                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "بازگشت")
-                            }
-                        },
-                        actions = {
-                            IconButton(
-                                onClick = {
+                    Icon(
+                        imageVector = Icons.Rounded.Map,
+                        contentDescription = "مشاهده روی نقشه",
+                        tint = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            },
+        ) { topPadding, bottomPadding, _ ->
+            PullToRefreshBox(
+                isRefreshing = state.isRefreshing,
+                onRefresh = viewModel::refresh,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                when {
+                    state.isLoading && state.posts.isEmpty() && state.stories.isEmpty() -> {
+                        Box(Modifier.fillMaxSize().padding(top = topPadding), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+
+                    state.posts.isEmpty() && state.stories.isEmpty() -> {
+                        Box(Modifier.fillMaxSize().padding(top = topPadding)) {
+                            EmptyLocationState(
+                                locationName = state.locationName.ifBlank { decodedLocation },
+                                errorMessage = state.errorMessage,
+                                onRetry = viewModel::refresh,
+                                onOpenMap = {
                                     openLocationInMapApp(
                                         context = context,
                                         name = state.locationName.ifBlank { decodedLocation },
@@ -515,57 +535,15 @@ fun LocationFeedScreen(
                                         longitude = state.longitude,
                                     )
                                 },
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Map,
-                                    contentDescription = "مشاهده روی نقشه",
-                                )
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = Color.Transparent,
-                        ),
-                    )
-                }
-            },
-        ) { padding ->
-            PullToRefreshBox(
-                isRefreshing = state.isRefreshing,
-                onRefresh = viewModel::refresh,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-            ) {
-                when {
-                    state.isLoading && state.posts.isEmpty() && state.stories.isEmpty() -> {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
+                            )
                         }
-                    }
-
-                    state.posts.isEmpty() && state.stories.isEmpty() -> {
-                        EmptyLocationState(
-                            locationName = state.locationName.ifBlank { decodedLocation },
-                            errorMessage = state.errorMessage,
-                            onRetry = viewModel::refresh,
-                            onOpenMap = {
-                                openLocationInMapApp(
-                                    context = context,
-                                    name = state.locationName.ifBlank { decodedLocation },
-                                    latitude = state.latitude,
-                                    longitude = state.longitude,
-                                )
-                            },
-                        )
                     }
 
                     else -> {
                         LazyColumn(
                             state = listState,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .navigationBarsPadding(),
-                            contentPadding = PaddingValues(bottom = 24.dp),
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(top = topPadding + 4.dp, bottom = bottomPadding),
                         ) {
                             item(key = "location-hero") {
                                 LocationHeroHeader(

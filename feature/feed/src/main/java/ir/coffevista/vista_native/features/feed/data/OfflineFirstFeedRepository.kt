@@ -70,6 +70,9 @@ class OfflineFirstFeedRepository @Inject constructor(
     override fun observeFeed(accountId: String, kind: FeedKind): Flow<FeedSnapshot> =
         observePage(storageKey(accountId, kind))
 
+    override fun observeFeedTab(accountId: String, tab: FeedTab): Flow<FeedSnapshot> =
+        observePage(storageKey(accountId, tab))
+
     override fun observeUserPosts(accountId: String, userId: String): Flow<FeedSnapshot> =
         observePage(userPostsStorageKey(accountId, userId))
 
@@ -97,24 +100,16 @@ class OfflineFirstFeedRepository @Inject constructor(
         accountId: String,
         kind: FeedKind,
     ): FeedRefreshResult {
-        val storageAccountId = storageKey(accountId, kind)
-        val response = when (kind) {
-            FeedKind.Explore -> {
-                if (accountId.isNotBlank() && accountId != "guest") {
-                    try {
-                        feedApi.getPersonalizedFeed(limit = exploreLimit, offset = 0)
-                    } catch (e: Exception) {
-                        feedApi.getExploreFeed(limit = exploreLimit, offset = 0)
-                    }
-                } else {
-                    feedApi.getExploreFeed(limit = exploreLimit, offset = 0)
-                }
-            }
-            FeedKind.Following -> feedApi.getFollowingFeed(
-                limit = followingLimit,
-                offset = 0,
-            )
-        }
+        val tab = if (kind == FeedKind.Following) FeedTab.Defaults.Following else FeedTab.Defaults.ForYou
+        return refreshFeedTab(accountId, tab)
+    }
+
+    override suspend fun refreshFeedTab(
+        accountId: String,
+        tab: FeedTab,
+    ): FeedRefreshResult {
+        val storageAccountId = storageKey(accountId, tab)
+        val response = fetchTabPage(accountId, tab, limit = if (tab.kind == "following") followingLimit else exploreLimit, offset = 0)
         return replaceFirstPage(storageAccountId, response)
     }
 
@@ -122,26 +117,96 @@ class OfflineFirstFeedRepository @Inject constructor(
         accountId: String,
         kind: FeedKind,
     ): FeedAppendResult {
-        val storageAccountId = storageKey(accountId, kind)
-        val limit = if (kind == FeedKind.Explore) exploreLimit else followingLimit
+        val tab = if (kind == FeedKind.Following) FeedTab.Defaults.Following else FeedTab.Defaults.ForYou
+        return loadMoreFeedTab(accountId, tab)
+    }
+
+    override suspend fun loadMoreFeedTab(
+        accountId: String,
+        tab: FeedTab,
+    ): FeedAppendResult {
+        val storageAccountId = storageKey(accountId, tab)
+        val limit = if (tab.kind == "following") followingLimit else exploreLimit
         return appendPage(storageAccountId) { _, offset ->
-            when (kind) {
-                FeedKind.Explore -> {
-                    if (accountId.isNotBlank() && accountId != "guest") {
-                        try {
-                            feedApi.getPersonalizedFeed(limit = limit, offset = offset)
-                        } catch (e: Exception) {
-                            feedApi.getExploreFeed(limit = limit, offset = offset)
-                        }
-                    } else {
-                        feedApi.getExploreFeed(limit = limit, offset = offset)
-                    }
-                }
-                FeedKind.Following -> feedApi.getFollowingFeed(
-                    limit = limit,
-                    offset = offset,
+            fetchTabPage(accountId, tab, limit = limit, offset = offset)
+        }
+    }
+
+    override suspend fun fetchRemoteFeedTopics(): List<FeedTab> = runCatching {
+        feedApi.getFeedTopics().topics
+            .filter { it.enabled }
+            .sortedBy { it.sortOrder }
+            .map { dto ->
+                FeedTab(
+                    id = dto.key,
+                    title = dto.title.ifBlank { dto.key },
+                    icon = dto.icon,
+                    kind = dto.kind.ifBlank { "topic" },
+                    mediaType = dto.mediaType,
+                    tags = dto.tags,
+                    pinnedByDefault = dto.pinnedByDefault,
+                    accentHex = dto.accentHex,
                 )
             }
+    }.getOrDefault(emptyList())
+
+    private suspend fun fetchTabPage(
+        accountId: String,
+        tab: FeedTab,
+        limit: Int,
+        offset: Int,
+    ): FeedResponseDto {
+        if (tab.kind == "following") {
+            return feedApi.getFollowingFeed(limit = limit, offset = offset)
+        }
+        val mediaParam = tab.mediaType.trim().takeIf(String::isNotEmpty)
+        val topicParam = if (tab.kind == "for_you" || tab.kind == "tag") null else tab.id.takeIf(String::isNotBlank)
+        val tagParam = if (tab.kind == "tag") {
+            (tab.tags.firstOrNull() ?: tab.id.removePrefix("tag:")).trim().removePrefix("#").takeIf(String::isNotBlank)
+        } else {
+            null
+        }
+        if (tab.kind == "tag" && tagParam != null) {
+            return try {
+                if (accountId.isNotBlank() && accountId != "guest") {
+                    try {
+                        feedApi.getPersonalizedFeed(limit = limit, offset = offset, mediaType = mediaParam, tag = tagParam)
+                    } catch (_: Exception) {
+                        feedApi.getExploreFeed(limit = limit, offset = offset, mediaType = mediaParam, tag = tagParam)
+                    }
+                } else {
+                    feedApi.getExploreFeed(limit = limit, offset = offset, mediaType = mediaParam, tag = tagParam)
+                }
+            } catch (_: Exception) {
+                feedApi.getHashtagPosts(tag = tagParam, limit = limit, offset = offset)
+            }
+        }
+        return if (accountId.isNotBlank() && accountId != "guest") {
+            try {
+                feedApi.getPersonalizedFeed(
+                    limit = limit,
+                    offset = offset,
+                    mediaType = mediaParam,
+                    topic = topicParam,
+                    tag = tagParam,
+                )
+            } catch (_: Exception) {
+                feedApi.getExploreFeed(
+                    limit = limit,
+                    offset = offset,
+                    mediaType = mediaParam,
+                    topic = topicParam,
+                    tag = tagParam,
+                )
+            }
+        } else {
+            feedApi.getExploreFeed(
+                limit = limit,
+                offset = offset,
+                mediaType = mediaParam,
+                topic = topicParam,
+                tag = tagParam,
+            )
         }
     }
 
@@ -590,6 +655,12 @@ class OfflineFirstFeedRepository @Inject constructor(
     private fun storageKey(accountId: String, kind: FeedKind): String = when (kind) {
         FeedKind.Explore -> accountId
         FeedKind.Following -> "$accountId${NAMESPACE_SEPARATOR}following"
+    }
+
+    private fun storageKey(accountId: String, tab: FeedTab): String = when (tab.kind) {
+        "for_you" -> accountId
+        "following" -> "$accountId${NAMESPACE_SEPARATOR}following"
+        else -> "$accountId${NAMESPACE_SEPARATOR}tab${NAMESPACE_SEPARATOR}${tab.id}"
     }
 
     private fun detailStorageKey(accountId: String): String =

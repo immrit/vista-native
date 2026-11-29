@@ -45,12 +45,40 @@ import ir.coffevista.vista_native.core.designsystem.audio.VistaAudioPlayer
 import ir.coffevista.vista_native.core.designsystem.component.LocalMusicPlaylist
 import ir.coffevista.vista_native.core.designsystem.component.vistaPostMusicTrack
 import androidx.compose.runtime.collectAsState
+import ir.coffevista.vista_native.core.designsystem.component.VistaGlassCircleAction
+import ir.coffevista.vista_native.core.designsystem.component.VistaSwitch
+import ir.coffevista.vista_native.core.designsystem.component.rememberVistaScreenColors
 import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassScrollSync
 import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassTokens
 import ir.coffevista.vista_native.core.designsystem.glass.rememberVistaGlassState
 import ir.coffevista.vista_native.core.designsystem.glass.vistaGlass
+import ir.coffevista.vista_native.core.designsystem.glass.vistaGlassHalo
 import ir.coffevista.vista_native.core.designsystem.glass.vistaGlassSource
+import ir.coffevista.vista_native.core.designsystem.motion.VistaRollingCount
+import ir.coffevista.vista_native.core.designsystem.motion.vistaPressScale
+import ir.coffevista.vista_native.core.designsystem.theme.VistaFontFamily
 import ir.coffevista.vista_native.core.designsystem.theme.vistaColors
+import ir.coffevista.vista_native.features.feed.data.FeedTab
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.People
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.SportsSoccer
+import androidx.compose.material.icons.rounded.Tag
+import androidx.compose.material.icons.rounded.Tune
 import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
 import ir.coffevista.vista_native.core.network.RemoteBrandOrnament
 import ir.coffevista.vista_native.core.network.RemoteCopyOverrides
@@ -100,10 +128,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
-import androidx.compose.material3.TabRowDefaults
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
@@ -256,6 +280,11 @@ fun FeedScreen(
     }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val selectedKind by viewModel.selectedKind.collectAsStateWithLifecycle()
+    val selectedTabId by viewModel.selectedTabId.collectAsStateWithLifecycle()
+    val visibleTabs by viewModel.visibleTabs.collectAsStateWithLifecycle()
+    val availableTopics by viewModel.availableTopics.collectAsStateWithLifecycle()
+    val tabStates by viewModel.tabStates.collectAsStateWithLifecycle()
+    val hasNewPostsBanner by viewModel.hasNewPostsBanner.collectAsStateWithLifecycle()
     val viewerUserId by viewModel.viewerUserId.collectAsStateWithLifecycle()
     val unreadNotificationCount by viewModel.unreadNotificationCount.collectAsStateWithLifecycle()
     var showCommentsForPostId by remember { mutableStateOf<String?>(null) }
@@ -284,6 +313,20 @@ fun FeedScreen(
         currentUserAvatar = ownProfile?.avatarUrl,
         unreadNotificationCount = unreadNotificationCount,
         selectedKind = selectedKind,
+        visibleTabs = visibleTabs,
+        availableTopics = availableTopics,
+        selectedTabId = selectedTabId,
+        tabStates = tabStates,
+        hasNewPostsBanner = hasNewPostsBanner,
+        onTabSelected = viewModel::selectTab,
+        onEnsureTabLoaded = viewModel::ensureTabLoaded,
+        onRefreshTab = viewModel::refreshTab,
+        onLoadMoreTab = viewModel::loadMoreTab,
+        onToggleTopicPinned = viewModel::toggleTopicPinned,
+        onAddCustomHashtagTopic = viewModel::addCustomHashtagTopic,
+        onMovePinnedTopic = viewModel::movePinnedTopic,
+        onDismissNewPostsBanner = viewModel::dismissNewPostsBanner,
+        onScrolledPastTopChanged = viewModel::setScrolledPastTop,
         autoplayMedia = preferences.autoplayMedia,
         videoDataSaver = preferences.videoDataSaver,
         autoplayPostMusic = preferences.autoplayPostMusic,
@@ -522,6 +565,20 @@ internal fun FeedScreenContent(
     onDismissStoryUpload: () -> Unit = {},
     selectedKind: FeedKind = FeedKind.Explore,
     onKindSelected: (FeedKind) -> Unit = {},
+    visibleTabs: List<FeedTab> = listOf(FeedTab.Defaults.ForYou, FeedTab.Defaults.Following),
+    availableTopics: List<FeedTab> = visibleTabs,
+    selectedTabId: String = if (selectedKind == FeedKind.Following) FeedTab.Defaults.Following.id else FeedTab.Defaults.ForYou.id,
+    tabStates: Map<String, FeedUiState> = emptyMap(),
+    hasNewPostsBanner: Boolean = false,
+    onTabSelected: ((String) -> Unit)? = null,
+    onEnsureTabLoaded: ((String) -> Unit)? = null,
+    onRefreshTab: ((String) -> Unit)? = null,
+    onLoadMoreTab: ((String) -> Unit)? = null,
+    onToggleTopicPinned: (String) -> Unit = {},
+    onAddCustomHashtagTopic: (String) -> Unit = {},
+    onMovePinnedTopic: (String, Int) -> Unit = { _, _ -> },
+    onDismissNewPostsBanner: () -> Unit = {},
+    onScrolledPastTopChanged: (Boolean) -> Unit = {},
     onBarsVisibilityChange: (Boolean) -> Unit = {},
     homeTabClickFlow: SharedFlow<Unit>? = null,
     onTrackEvent: (String, String) -> Unit = { _, _ -> },
@@ -532,13 +589,46 @@ internal fun FeedScreenContent(
     autoplayPostMusic: Boolean = true,
     onFollowClick: (String) -> Unit = {},
 ) {
-    val exploreListState = rememberLazyListState()
-    val followingListState = rememberLazyListState()
-    val listState = if (selectedKind == FeedKind.Explore) exploreListState else followingListState
+    val safeTabs = remember(visibleTabs) {
+        visibleTabs.ifEmpty { listOf(FeedTab.Defaults.ForYou, FeedTab.Defaults.Following) }
+    }
+    val activeTabIndex = remember(safeTabs, selectedTabId) {
+        safeTabs.indexOfFirst { it.id == selectedTabId }.coerceAtLeast(0)
+    }
+    val pagerState = rememberPagerState(initialPage = activeTabIndex) { safeTabs.size }
+    val listStatesByTab = remember { androidx.compose.runtime.mutableStateMapOf<String, LazyListState>() }
+    val fallbackListState = rememberLazyListState()
+    val activeTab = safeTabs.getOrElse(pagerState.currentPage) { safeTabs.first() }
+    val listState = listStatesByTab[activeTab.id] ?: fallbackListState
+
+    LaunchedEffect(selectedTabId, safeTabs.size) {
+        val idx = safeTabs.indexOfFirst { it.id == selectedTabId }
+        if (idx >= 0 && pagerState.currentPage != idx) {
+            pagerState.animateScrollToPage(idx)
+        }
+    }
+
+    LaunchedEffect(pagerState, safeTabs) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { page ->
+                val tab = safeTabs.getOrNull(page) ?: return@collect
+                if (tab.id != selectedTabId) {
+                    if (onTabSelected != null) {
+                        onTabSelected(tab.id)
+                    } else {
+                        onKindSelected(tab.toLegacyFeedKind())
+                    }
+                }
+                onEnsureTabLoaded?.invoke(tab.id)
+            }
+    }
+
     var isBarsVisible by rememberSaveable { mutableStateOf(true) }
     val coroutineScope = rememberCoroutineScope()
     var idleJob by remember { mutableStateOf<Job?>(null) }
     var fullscreenMedia by remember { mutableStateOf<Triple<List<String>, Int, Rect?>?>(null) }
+    var showCustomizeTopicsSheet by remember { mutableStateOf(false) }
     val remoteConfig by SystemGateMonitor.remoteConfig.collectAsState()
 
     fun updateBarsVisibility(visible: Boolean) {
@@ -553,17 +643,23 @@ internal fun FeedScreenContent(
         homeTabFlow.collect {
             idleJob?.cancel()
             updateBarsVisibility(true)
+            onDismissNewPostsBanner()
             coroutineScope.launch {
-                if (listState.firstVisibleItemIndex > 10) {
-                    listState.scrollToItem(10)
+                val targetList = listStatesByTab[activeTab.id] ?: fallbackListState
+                if (targetList.firstVisibleItemIndex > 10) {
+                    targetList.scrollToItem(10)
                 }
-                listState.animateScrollToItem(0)
+                targetList.animateScrollToItem(0)
             }
-            onRefresh()
+            if (onRefreshTab != null) {
+                onRefreshTab(activeTab.id)
+            } else {
+                onRefresh()
+            }
         }
     }
 
-    val nestedScrollConnection = remember(listState) {
+    val nestedScrollConnection = remember(activeTab.id, listState) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 val delta = available.y
@@ -583,7 +679,7 @@ internal fun FeedScreenContent(
         }
     }
 
-    LaunchedEffect(listState) {
+    LaunchedEffect(activeTab.id, listState) {
         var previousIndex = listState.firstVisibleItemIndex
         var previousOffset = listState.firstVisibleItemScrollOffset
         snapshotFlow {
@@ -593,6 +689,7 @@ internal fun FeedScreenContent(
                 listState.isScrollInProgress,
             )
         }.collect { (index, offset, isScrolling) ->
+            onScrolledPastTopChanged(index > 1)
             if (index == 0 && offset == 0) {
                 idleJob?.cancel()
                 updateBarsVisibility(true)
@@ -622,12 +719,14 @@ internal fun FeedScreenContent(
 
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val miniPlayerExtra = LocalMiniPlayerSlot.current.extraHeight
-    val topHeaderHeight = statusBarTop + 56.dp + 48.dp + miniPlayerExtra
+    val topHeaderHeight = statusBarTop + 54.dp + 50.dp + miniPlayerExtra
     val feedGlassState = rememberVistaGlassState()
     VistaGlassScrollSync(feedGlassState, listState)
-    val isDarkFeed = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val feedMusicQueue = remember((uiState as? FeedUiState.Content)?.posts) {
-        (uiState as? FeedUiState.Content)?.posts.orEmpty().mapNotNull { p ->
+    val screenColors = rememberVistaScreenColors(useGroupedCanvas = false)
+    val isDarkFeed = screenColors.isDark
+    val activeStateForQueue = tabStates[activeTab.id] ?: uiState
+    val feedMusicQueue = remember((activeStateForQueue as? FeedUiState.Content)?.posts) {
+        (activeStateForQueue as? FeedUiState.Content)?.posts.orEmpty().mapNotNull { p ->
             val url = p.musicUrl?.trim().orEmpty()
             if (url.isEmpty() || isBackgroundMusicPost(url)) null
             else vistaPostMusicTrack(
@@ -650,122 +749,218 @@ internal fun FeedScreenContent(
             LocalVistaGlassState provides feedGlassState,
             LocalMusicPlaylist provides feedMusicQueue,
         ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .vistaGlassSource(feedGlassState)
-                .background(MaterialTheme.colorScheme.background)
-                .nestedScroll(nestedScrollConnection),
-        ) {
-            when (val state = uiState) {
-                FeedUiState.Loading -> FeedSkeletonList(topPadding = topHeaderHeight + 8.dp)
-                is FeedUiState.Error -> Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = topHeaderHeight),
-                ) {
-                    FeedInitialError(
-                        message = state.message,
-                        onRetry = onRefresh,
-                    )
-                }
-                is FeedUiState.Content -> {
-                    val pullToRefreshState = rememberPullToRefreshState()
-                    PullToRefreshBox(
-                        isRefreshing = state.isRefreshing,
-                        onRefresh = onRefresh,
-                        state = pullToRefreshState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag(FeedTestTags.PullToRefresh),
-                        indicator = {
-                            PullToRefreshDefaults.Indicator(
-                                state = pullToRefreshState,
-                                isRefreshing = state.isRefreshing,
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .padding(top = topHeaderHeight),
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .vistaGlassSource(feedGlassState)
+                    .background(MaterialTheme.colorScheme.background)
+                    .nestedScroll(nestedScrollConnection),
+            ) {
+                HorizontalPager(
+                    state = pagerState,
+                    beyondViewportPageCount = 1,
+                    key = { page -> safeTabs[page].id },
+                    modifier = Modifier.fillMaxSize(),
+                ) { pageIndex ->
+                    val tab = safeTabs[pageIndex]
+                    val pageListState = rememberLazyListState()
+                    androidx.compose.runtime.SideEffect {
+                        listStatesByTab[tab.id] = pageListState
+                    }
+                    val isActivePage = pagerState.currentPage == pageIndex
+                    LaunchedEffect(tab.id, isActivePage) {
+                        if (isActivePage) {
+                            onEnsureTabLoaded?.invoke(tab.id)
+                        }
+                    }
+
+                    val pageState = tabStates[tab.id] ?: if (tab.id == selectedTabId) uiState else FeedUiState.Loading
+                    val refreshAction = {
+                        if (onRefreshTab != null) onRefreshTab(tab.id) else onRefresh()
+                    }
+                    val loadMoreAction = {
+                        if (onLoadMoreTab != null) onLoadMoreTab(tab.id) else onLoadMore()
+                    }
+
+                    when (val state = pageState) {
+                        FeedUiState.Loading -> FeedSkeletonList(topPadding = topHeaderHeight + 8.dp)
+                        is FeedUiState.Error -> Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = topHeaderHeight),
+                        ) {
+                            FeedInitialError(
+                                message = state.message,
+                                onRetry = refreshAction,
                             )
-                        },
-                    ) {
-                        FeedContent(
-                        state = state,
-                        listState = listState,
-                        viewerUserId = viewerUserId,
-                        isViewerBlueTick = isViewerBlueTick,
-                        viewerHasPremiumEdit = viewerHasPremiumEdit,
-                        onPremiumPrompt = onPremiumPrompt,
-                        selectedKind = selectedKind,
-                        onLoadMore = onLoadMore,
-                        onPostClick = onPostClick,
-                        onVideoClick = onVideoClick,
-                        onMediaWithBoundsClick = { imgs, idx, bounds -> fullscreenMedia = Triple(imgs, idx, bounds) },
-                        onAuthorClick = onAuthorClick,
-                        onLikeClick = onLikeClick,
-                        onSaveClick = onSaveClick,
-                        onCommentClick = onCommentClick,
-                        onShareClick = onShareClick,
-                        onAiAnalyzeClick = onAiAnalyzeClick,
-                        onEditPost = onEditPost,
-                        onDeletePost = onDeletePost,
-                        onReportPost = onReportPost,
-                        onNotInterested = onNotInterested,
-                        onVisibilityChange = onVisibilityChange,
-                        onHashtagClick = onHashtagClick,
-                        onMentionClick = onMentionClick,
-                        onLocationClick = onLocationClick,
-                        onAppealClick = onAppealClick,
-                        onTrackEvent = onTrackEvent,
-                        onTrackPostEvent = onTrackPostEvent,
-                        onTrackMusicPlay = onTrackMusicPlay,
-                        autoplayMedia = autoplayMedia,
-                        videoDataSaver = videoDataSaver,
-                        autoplayPostMusic = autoplayPostMusic,
-                        onFollowClick = onFollowClick,
-                        topPadding = topHeaderHeight,
-                        topHeaderItem = {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                remoteConfig?.feedBanner?.let { banner ->
-                                    VistaRemoteFeedBannerCard(banner = banner)
+                        }
+                        is FeedUiState.Content -> {
+                            val pullToRefreshState = rememberPullToRefreshState()
+                            val pageMusicTracks = remember(state.posts, tab.id) {
+                                if (tab.mediaType != "music") emptyList()
+                                else state.posts.mapNotNull { p ->
+                                    val url = p.musicUrl?.trim().orEmpty()
+                                    if (url.isEmpty() || isBackgroundMusicPost(url)) null
+                                    else vistaPostMusicTrack(
+                                        postId = p.id,
+                                        musicUrl = url,
+                                        title = resolveMusicTitle(p),
+                                        artist = p.authorUsername?.takeIf { it.isNotBlank() } ?: p.authorFullName,
+                                        artworkUrl = p.imageUrl,
+                                        playlistTitle = tab.title,
+                                    )
                                 }
-                                FeedStoryUploadBanner(
-                                    uploadState = storyUploadState,
-                                    onRetry = onRetryStoryUpload,
-                                    onCancel = onCancelStoryUpload,
-                                    onDismiss = onDismissStoryUpload,
-                                )
-                                ir.coffevista.vista_native.features.stories.ui.tray.StoryTray(
-                                    storyUsers = storyUsers,
-                                    currentUserId = viewerUserId.orEmpty(),
-                                    currentUserAvatar = currentUserAvatar,
-                                    onOpenStoryPlayer = onOpenStoryPlayer,
-                                    onCreateStory = onCreateStory,
-                                    isStoryUploading = storyUploadState.isUploading,
-                                    storyUploadProgress = storyUploadState.progress,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(115.dp),
-                                )
-                                HorizontalDivider(
-                                    thickness = 0.5.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                            }
+                            PullToRefreshBox(
+                                isRefreshing = state.isRefreshing,
+                                onRefresh = refreshAction,
+                                state = pullToRefreshState,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag(FeedTestTags.PullToRefresh),
+                                indicator = {
+                                    PullToRefreshDefaults.Indicator(
+                                        state = pullToRefreshState,
+                                        isRefreshing = state.isRefreshing,
+                                        modifier = Modifier
+                                            .align(Alignment.TopCenter)
+                                            .padding(top = topHeaderHeight),
+                                    )
+                                },
+                            ) {
+                                FeedContent(
+                                    state = state,
+                                    listState = pageListState,
+                                    viewerUserId = viewerUserId,
+                                    isViewerBlueTick = isViewerBlueTick,
+                                    viewerHasPremiumEdit = viewerHasPremiumEdit,
+                                    onPremiumPrompt = onPremiumPrompt,
+                                    selectedKind = tab.toLegacyFeedKind(),
+                                    onLoadMore = loadMoreAction,
+                                    onPostClick = onPostClick,
+                                    onVideoClick = onVideoClick,
+                                    onMediaWithBoundsClick = { imgs, idx, bounds -> fullscreenMedia = Triple(imgs, idx, bounds) },
+                                    onAuthorClick = onAuthorClick,
+                                    onLikeClick = onLikeClick,
+                                    onSaveClick = onSaveClick,
+                                    onCommentClick = onCommentClick,
+                                    onShareClick = onShareClick,
+                                    onAiAnalyzeClick = onAiAnalyzeClick,
+                                    onEditPost = onEditPost,
+                                    onDeletePost = onDeletePost,
+                                    onReportPost = onReportPost,
+                                    onNotInterested = onNotInterested,
+                                    onVisibilityChange = onVisibilityChange,
+                                    onHashtagClick = onHashtagClick,
+                                    onMentionClick = onMentionClick,
+                                    onLocationClick = onLocationClick,
+                                    onAppealClick = onAppealClick,
+                                    onTrackEvent = onTrackEvent,
+                                    onTrackPostEvent = onTrackPostEvent,
+                                    onTrackMusicPlay = onTrackMusicPlay,
+                                    autoplayMedia = autoplayMedia && isActivePage,
+                                    videoDataSaver = videoDataSaver,
+                                    autoplayPostMusic = autoplayPostMusic && isActivePage,
+                                    onFollowClick = onFollowClick,
+                                    topPadding = topHeaderHeight,
+                                    topHeaderItem = {
+                                        if (tab.id == FeedTab.Defaults.ForYou.id) {
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                remoteConfig?.feedBanner?.let { banner ->
+                                                    VistaRemoteFeedBannerCard(banner = banner)
+                                                }
+                                                FeedStoryUploadBanner(
+                                                    uploadState = storyUploadState,
+                                                    onRetry = onRetryStoryUpload,
+                                                    onCancel = onCancelStoryUpload,
+                                                    onDismiss = onDismissStoryUpload,
+                                                )
+                                                ir.coffevista.vista_native.features.stories.ui.tray.StoryTray(
+                                                    storyUsers = storyUsers,
+                                                    currentUserId = viewerUserId.orEmpty(),
+                                                    currentUserAvatar = currentUserAvatar,
+                                                    onOpenStoryPlayer = onOpenStoryPlayer,
+                                                    onCreateStory = onCreateStory,
+                                                    isStoryUploading = storyUploadState.isUploading,
+                                                    storyUploadProgress = storyUploadState.progress,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(115.dp),
+                                                )
+                                                HorizontalDivider(
+                                                    thickness = 0.5.dp,
+                                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                                )
+                                            }
+                                        } else if (tab.mediaType == "music" && pageMusicTracks.isNotEmpty()) {
+                                            FeedMusicTabPlaylistBar(
+                                                trackCount = pageMusicTracks.size,
+                                                accentColor = parseTopicColor(tab.accentHex, Color(0xFFA855F7)),
+                                                onPlayAll = {
+                                                    pageMusicTracks.firstOrNull()?.let { first ->
+                                                        VistaAudioPlayer.play(first, pageMusicTracks)
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    },
+                                    postUploadBannerItem = {
+                                        FeedPostUploadBanner(
+                                            uploadState = postUploadState,
+                                            onRetry = onRetryUpload,
+                                            onCancel = onCancelUpload,
+                                            onDismiss = onDismissUpload,
+                                            onBannerDisplayed = onUploadBannerDisplayed,
+                                        )
+                                    },
                                 )
                             }
-                        },
-                        postUploadBannerItem = {
-                            FeedPostUploadBanner(
-                                uploadState = postUploadState,
-                                onRetry = onRetryUpload,
-                                onCancel = onCancelUpload,
-                                onDismiss = onDismissUpload,
-                                onBannerDisplayed = onUploadBannerDisplayed,
-                            )
-                        },
-                    )
-                }
+                        }
+                    }
                 }
             }
         }
+
+        AnimatedVisibility(
+            visible = hasNewPostsBanner,
+            enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = topHeaderHeight + 10.dp),
+        ) {
+            Surface(
+                onClick = {
+                    onDismissNewPostsBanner()
+                    coroutineScope.launch {
+                        listState.animateScrollToItem(0)
+                    }
+                },
+                shape = CircleShape,
+                color = VistaBrandColors.ViuBlueDeep,
+                shadowElevation = 6.dp,
+                modifier = Modifier.vistaPressScale(pressedScale = 0.94f),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowUpward,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "پست‌های جدید",
+                        fontFamily = VistaFontFamily,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    )
+                }
+            }
         }
 
         CompositionLocalProvider(LocalVistaGlassState provides feedGlassState) {
@@ -804,50 +999,75 @@ internal fun FeedScreenContent(
             ) + fadeOut(animationSpec = tween(150)),
             modifier = Modifier.align(Alignment.TopCenter),
         ) {
-            Surface(
-                color = Color.Transparent,
-                shadowElevation = 0.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .vistaGlass(
-                        state = feedGlassState,
-                        shape = androidx.compose.ui.graphics.RectangleShape,
-                        tint = if (isDarkFeed) Color(0xFF16191E) else Color(0xFFFFFFFF),
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(topHeaderHeight + 26.dp)
+                        .vistaGlassHalo(
+                            state = feedGlassState,
+                            isDark = isDarkFeed,
+                            tint = MaterialTheme.colorScheme.background,
+                            blurRadius = 26.dp,
+                            startOffsetFraction = 0f,
+                            maxAlpha = 0.94f,
+                            fromTop = true,
+                        ),
+                )
+                ir.coffevista.vista_native.core.designsystem.component.VistaAppBarAmbientOverlay(
+                    modifier = Modifier.matchParentSize(),
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding(),
+                ) {
+                    FeedAppBar(
+                        onNotificationClick = onNotificationClick,
+                        onCustomizeTopicsClick = { showCustomizeTopicsSheet = true },
+                        unreadNotificationCount = unreadNotificationCount,
+                        ornament = remoteConfig?.brandOrnament ?: RemoteBrandOrnament(),
+                        glassState = feedGlassState,
                         isDark = isDarkFeed,
-                        blurRadius = VistaGlassTokens.BarBlur,
-                        tintAlphaOverride = if (isDarkFeed) 0.58f else 0.62f,
-                        drawHighlight = true,
-                        rimWidth = 0.dp,
-                        shadowElevation = 3.dp,
-                    ),
-            ) {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    ir.coffevista.vista_native.core.designsystem.component.VistaAppBarAmbientOverlay(
-                        modifier = Modifier.matchParentSize(),
                     )
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding(),
-                    ) {
-                        FeedAppBar(
-                            onNotificationClick = onNotificationClick,
-                            unreadNotificationCount = unreadNotificationCount,
-                            ornament = remoteConfig?.brandOrnament ?: RemoteBrandOrnament(),
-                        )
-                        FeedTabs(
-                            selectedKind = selectedKind,
-                            copyOverrides = remoteConfig?.copyOverrides ?: RemoteCopyOverrides(),
-                            onKindSelected = { kind ->
-                                updateBarsVisibility(true)
-                                onKindSelected(kind)
-                            },
-                        )
-                        VistaMiniPlayerHost(glassState = feedGlassState)
-                    }
+                    FeedTopicsTabBar(
+                        tabs = safeTabs,
+                        selectedTabId = activeTab.id,
+                        glassState = feedGlassState,
+                        isDark = isDarkFeed,
+                        onTabSelected = { tab ->
+                            updateBarsVisibility(true)
+                            if (onTabSelected != null) {
+                                onTabSelected(tab.id)
+                            } else {
+                                onKindSelected(tab.toLegacyFeedKind())
+                                coroutineScope.launch {
+                                    val targetIdx = safeTabs.indexOfFirst { it.id == tab.id }
+                                    if (targetIdx >= 0 && pagerState.currentPage != targetIdx) {
+                                        pagerState.animateScrollToPage(targetIdx)
+                                    }
+                                }
+                            }
+                        },
+                        onCustomizeClick = { showCustomizeTopicsSheet = true },
+                    )
+                    VistaMiniPlayerHost(glassState = feedGlassState)
                 }
             }
         }
+
+        if (showCustomizeTopicsSheet) {
+            CustomizeFeedTopicsBottomSheet(
+                availableTopics = availableTopics,
+                visibleTabs = safeTabs,
+                onTogglePin = onToggleTopicPinned,
+                onMovePinned = onMovePinnedTopic,
+                onAddHashtag = onAddCustomHashtagTopic,
+                onDismiss = { showCustomizeTopicsSheet = false },
+            )
+        }
+
         fullscreenMedia?.let { (images, initialIndex, sourceBounds) ->
             ir.coffevista.vista_native.features.feed.ui.components.VistaFullscreenImageViewer(
                 images = images,
@@ -862,14 +1082,13 @@ internal fun FeedScreenContent(
 @Composable
 private fun FeedAppBar(
     onNotificationClick: () -> Unit,
+    onCustomizeTopicsClick: () -> Unit,
     unreadNotificationCount: Int = 0,
     ornament: RemoteBrandOrnament = RemoteBrandOrnament(),
+    glassState: ir.coffevista.vista_native.core.designsystem.glass.VistaGlassState,
+    isDark: Boolean,
 ) {
-    // Use the active Compose palette, which also respects Vista's in-app theme setting.
-    // Reading the system configuration here previously selected the black asset when
-    // the app was dark while Android itself was still in light mode.
-    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val logoId = if (dark) {
+    val logoId = if (isDark) {
         DesignSystemR.drawable.vista_auth_logo_dark
     } else {
         DesignSystemR.drawable.vista_auth_logo_light
@@ -877,124 +1096,441 @@ private fun FeedAppBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .height(54.dp)
+            .padding(horizontal = 12.dp)
             .testTag(FeedTestTags.AppBar),
         contentAlignment = Alignment.Center,
     ) {
+        VistaGlassCircleAction(
+            glassState = glassState,
+            isDark = isDark,
+            onClick = onCustomizeTopicsClick,
+            modifier = Modifier.align(Alignment.CenterStart),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Tune,
+                contentDescription = "تنظیم موضوعات فید",
+                modifier = Modifier.size(19.dp),
+            )
+        }
         VistaBrandedFeedLogo(
-            dark = dark,
+            dark = isDark,
             defaultLogoRes = logoId,
             ornament = ornament,
         )
-        NotificationBell(
-            unreadCount = unreadNotificationCount,
+        VistaGlassCircleAction(
+            glassState = glassState,
+            isDark = isDark,
             onClick = onNotificationClick,
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 12.dp),
-        )
+            modifier = Modifier.align(Alignment.CenterEnd),
+        ) {
+            NotificationBell(
+                unreadCount = unreadNotificationCount,
+                onClick = null,
+            )
+        }
     }
 }
 
 @Composable
-private fun FeedStoryBar(onStoryClick: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().height(115.dp).clickable(onClick = onStoryClick).padding(horizontal = 6.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.Top,
+private fun FeedTopicsTabBar(
+    tabs: List<FeedTab>,
+    selectedTabId: String,
+    glassState: ir.coffevista.vista_native.core.designsystem.glass.VistaGlassState,
+    isDark: Boolean,
+    onTabSelected: (FeedTab) -> Unit,
+    onCustomizeClick: () -> Unit,
+) {
+    val rowState = rememberLazyListState()
+    val selectedIndex = remember(tabs, selectedTabId) {
+        tabs.indexOfFirst { it.id == selectedTabId }.coerceAtLeast(0)
+    }
+    LaunchedEffect(selectedIndex) {
+        if (selectedIndex in tabs.indices) {
+            rowState.animateScrollToItem((selectedIndex - 1).coerceAtLeast(0))
+        }
+    }
+
+    LazyRow(
+        state = rowState,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 4.dp)
+            .testTag(FeedTestTags.Tabs),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Surface(
-                modifier = Modifier.size(74.dp),
-                shape = CircleShape,
-                border = androidx.compose.foundation.BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.26f)),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Surface(
-                        modifier = Modifier.size(28.dp),
+        items(tabs, key = { it.id }) { tab ->
+            val selected = tab.id == selectedTabId
+            val accent = parseTopicColor(tab.accentHex, VistaBrandColors.ViuBlue)
+            val pillTint by animateColorAsState(
+                targetValue = when {
+                    selected -> accent
+                    isDark -> Color(0xFF171B22)
+                    else -> Color.White
+                },
+                animationSpec = spring(stiffness = 520f, dampingRatio = 0.85f),
+                label = "feed-topic-pill",
+            )
+            val textColor by animateColorAsState(
+                targetValue = when {
+                    selected && isDark -> Color.White
+                    selected -> accent
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                label = "feed-topic-fg",
+            )
+            val legacyTag = when (tab.id) {
+                FeedTab.Defaults.ForYou.id -> FeedTestTags.tab(FeedKind.Explore)
+                FeedTab.Defaults.Following.id -> FeedTestTags.tab(FeedKind.Following)
+                else -> "feed-tab-${tab.id}"
+            }
+            val icon = feedTopicIcon(tab.icon, tab.kind)
+            Row(
+                modifier = Modifier
+                    .vistaPressScale(pressedScale = 0.94f)
+                    .vistaGlass(
+                        state = glassState,
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
+                        tint = pillTint,
+                        isDark = isDark,
+                        blurRadius = VistaGlassTokens.PillBlur,
+                        tintAlphaOverride = if (selected) {
+                            if (isDark) 0.24f else 0.14f
+                        } else {
+                            0.56f
+                        },
+                        rimWidth = if (selected) 1.dp else 0.55.dp,
+                        shadowElevation = if (selected) 3.dp else 1.dp,
+                    )
+                    .border(
+                        width = if (selected) 1.dp else 0.dp,
+                        color = if (selected) accent.copy(alpha = if (isDark) 0.65f else 0.45f) else Color.Transparent,
+                        shape = CircleShape,
+                    )
+                    .clip(CircleShape)
+                    .clickable { onTabSelected(tab) }
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .testTag(legacyTag),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (icon != null) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = textColor,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+                Text(
+                    text = tab.title,
+                    fontFamily = VistaFontFamily,
+                    fontSize = 13.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = textColor,
+                    maxLines = 1,
+                )
+            }
+        }
+        item(key = "customize-topics-chip") {
+            VistaGlassCircleAction(
+                glassState = glassState,
+                isDark = isDark,
+                onClick = onCustomizeClick,
+                modifier = Modifier.size(34.dp),
+            ) {
+                Text(
+                    text = "+",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeedMusicTabPlaylistBar(
+    trackCount: Int,
+    accentColor: Color,
+    onPlayAll: () -> Unit,
+) {
+    val colors = rememberVistaScreenColors(useGroupedCanvas = false)
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(18.dp),
+        color = accentColor.copy(alpha = if (colors.isDark) 0.16f else 0.10f),
+        border = androidx.compose.foundation.BorderStroke(0.8.dp, accentColor.copy(alpha = 0.32f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(accentColor),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MusicNote,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Column {
+                    Text(
+                        text = "پلی‌لیست موزیک‌های فید",
+                        fontFamily = VistaFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                    )
+                    Text(
+                        text = "$trackCount قطعه آماده پخش",
+                        fontFamily = VistaFontFamily,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Surface(
+                onClick = onPlayAll,
+                shape = CircleShape,
+                color = accentColor,
+                modifier = Modifier.vistaPressScale(pressedScale = 0.94f),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "پخش همه",
+                        fontFamily = VistaFontFamily,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CustomizeFeedTopicsBottomSheet(
+    availableTopics: List<FeedTab>,
+    visibleTabs: List<FeedTab>,
+    onTogglePin: (String) -> Unit,
+    onMovePinned: (String, Int) -> Unit,
+    onAddHashtag: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val screenColors = rememberVistaScreenColors()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var customTagText by remember { mutableStateOf("") }
+    val pinnedIds = remember(visibleTabs) { visibleTabs.mapTo(mutableSetOf()) { it.id } }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+        containerColor = screenColors.card,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "موضوعات فید شما",
+                    fontFamily = VistaFontFamily,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 18.sp,
+                )
+                androidx.compose.material3.IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "بستن")
+                }
+            }
+            Text(
+                text = "تب‌های مورد علاقه را پین کنید تا با یک سوایپ بین آن‌ها جابه‌جا شوید.",
+                fontFamily = VistaFontFamily,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = customTagText,
+                    onValueChange = { customTagText = it },
+                    placeholder = { Text("افزودن هشتگ دلخواه (#پادکست)", fontSize = 12.sp) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                )
+                androidx.compose.material3.Button(
+                    onClick = {
+                        if (customTagText.isNotBlank()) {
+                            onAddHashtag(customTagText)
+                            customTagText = ""
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Text("افزودن", fontFamily = VistaFontFamily, fontSize = 12.sp)
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(340.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(availableTopics, key = { it.id }) { topic ->
+                    val isCore = topic.id == FeedTab.Defaults.ForYou.id || topic.id == FeedTab.Defaults.Following.id
+                    val isPinned = isCore || topic.id in pinnedIds
+                    val accent = parseTopicColor(topic.accentHex, VistaBrandColors.ViuBlue)
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isPinned) accent.copy(alpha = 0.08f) else screenColors.canvas.copy(alpha = 0.65f),
+                        border = androidx.compose.foundation.BorderStroke(
+                            0.75.dp,
+                            if (isPinned) accent.copy(alpha = 0.35f) else screenColors.cardBorder,
+                        ),
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text("+", color = MaterialTheme.colorScheme.onPrimary, fontSize = 20.sp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(accent.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = feedTopicIcon(topic.icon, topic.kind) ?: Icons.Rounded.Tag,
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = topic.title,
+                                    fontFamily = VistaFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                )
+                                if (topic.tags.isNotEmpty()) {
+                                    Text(
+                                        text = topic.tags.take(3).joinToString(" • ") { "#$it" },
+                                        fontFamily = VistaFontFamily,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (isCore) {
+                                Text(
+                                    text = "ثابت",
+                                    fontFamily = VistaFontFamily,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            } else {
+                                if (isPinned) {
+                                    androidx.compose.material3.IconButton(
+                                        onClick = { onMovePinned(topic.id, -1) },
+                                        modifier = Modifier.size(30.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.ArrowUpward, contentDescription = "بالا", modifier = Modifier.size(16.dp))
+                                    }
+                                    androidx.compose.material3.IconButton(
+                                        onClick = { onMovePinned(topic.id, 1) },
+                                        modifier = Modifier.size(30.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.ArrowDownward, contentDescription = "پایین", modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                                VistaSwitch(
+                                    checked = isPinned,
+                                    onCheckedChange = { onTogglePin(topic.id) },
+                                )
+                            }
                         }
                     }
                 }
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "استوری جدید",
-                modifier = Modifier.width(74.dp),
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.54f),
-                maxLines = 1,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
         }
     }
 }
 
-@Composable
-private fun FeedTabs(
-    selectedKind: FeedKind,
-    onKindSelected: (FeedKind) -> Unit,
-    copyOverrides: RemoteCopyOverrides = RemoteCopyOverrides(),
-) {
-    val tabs = listOf(
-        FeedKind.Explore to copyOverrides.feedForYouTab.ifBlank { "برای شما" },
-        FeedKind.Following to copyOverrides.feedFollowingTab.ifBlank { "دنبال شده‌ها" },
-    )
-    TabRow(
-        selectedTabIndex = tabs.indexOfFirst { it.first == selectedKind },
-        containerColor = Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.onBackground,
-        indicator = { positions ->
-            val index = tabs.indexOfFirst { it.first == selectedKind }
-            val horizontalInset = (positions[index].width - 52.dp) / 2
-            Box(
-                Modifier
-                    .tabIndicatorOffset(positions[index])
-                    .padding(horizontal = horizontalInset)
-                    .fillMaxWidth()
-                    .height(2.5.dp)
-                    .background(MaterialTheme.colorScheme.primary, CircleShape)
-            )
-        },
-        divider = {
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-            )
-        },
-        modifier = Modifier.testTag(FeedTestTags.Tabs),
-    ) {
-        tabs.forEach { (kind, label) ->
-            Tab(
-                selected = kind == selectedKind,
-                onClick = { onKindSelected(kind) },
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag(FeedTestTags.tab(kind)),
-                text = {
-                    val selected = kind == selectedKind
-                    Text(
-                        text = label,
-                        fontSize = 16.sp,
-                        fontWeight = if (selected) {
-                            FontWeight.SemiBold
-                        } else {
-                            FontWeight.Normal
-                        },
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                },
-            )
+private fun feedTopicIcon(iconKey: String, kind: String): androidx.compose.ui.graphics.vector.ImageVector? =
+    when (iconKey.trim().lowercase()) {
+        "sparkles" -> Icons.Rounded.AutoAwesome
+        "people" -> Icons.Rounded.People
+        "music_note" -> Icons.Rounded.MusicNote
+        "play_circle" -> Icons.Rounded.PlayCircle
+        "movie" -> Icons.Rounded.Movie
+        "memory" -> Icons.Rounded.Memory
+        "sports_esports" -> Icons.Rounded.SportsEsports
+        "sports_soccer" -> Icons.Rounded.SportsSoccer
+        "palette" -> Icons.Rounded.Palette
+        "tag" -> Icons.Rounded.Tag
+        else -> when (kind) {
+            "for_you" -> Icons.Rounded.AutoAwesome
+            "following" -> Icons.Rounded.People
+            "media" -> Icons.Rounded.PlayCircle
+            "tag" -> Icons.Rounded.Tag
+            else -> null
         }
     }
+
+private fun parseTopicColor(hex: String?, fallback: Color): Color {
+    val clean = hex?.trim()?.removePrefix("#").orEmpty()
+    if (clean.length != 6 && clean.length != 8) return fallback
+    val value = clean.toLongOrNull(16) ?: return fallback
+    val argb = if (clean.length == 6) (0xFF000000L or value) else value
+    return Color(argb.toInt())
 }
 
 @Composable
@@ -2002,6 +2538,7 @@ private fun PostActionRow(
         Box(
             modifier = Modifier
                 .size(40.dp)
+                .vistaPressScale(pressedScale = 0.88f)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = ripple(bounded = false, radius = 22.dp),
@@ -2026,19 +2563,20 @@ private fun PostActionRow(
             )
         }
         if (!post.hideLikeCount) {
-            Text(
-                text = post.likeCount.toString(),
+            VistaRollingCount(
+                count = post.likeCount,
+                style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                color = actionTint,
                 modifier = Modifier
                     .padding(end = 6.dp)
                     .testTag(FeedTestTags.likeCount(post.id)),
-                color = actionTint,
-                fontSize = 13.sp,
             )
         }
         Spacer(Modifier.width(4.dp))
         Box(
             modifier = Modifier
                 .size(40.dp)
+                .vistaPressScale(pressedScale = 0.90f)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = ripple(bounded = false, radius = 22.dp),
@@ -2057,13 +2595,13 @@ private fun PostActionRow(
             )
         }
         if (!post.hideCommentCount) {
-            Text(
-                text = post.commentCount.toString(),
+            VistaRollingCount(
+                count = post.commentCount,
+                style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                color = actionTint,
                 modifier = Modifier
                     .padding(end = 6.dp)
                     .testTag(FeedTestTags.commentCount(post.id)),
-                color = actionTint,
-                fontSize = 13.sp,
             )
         }
         Spacer(Modifier.width(4.dp))

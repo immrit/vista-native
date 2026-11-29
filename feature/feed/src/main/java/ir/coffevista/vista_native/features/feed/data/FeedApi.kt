@@ -5,16 +5,25 @@ import retrofit2.http.Path
 import retrofit2.http.Query
 
 interface FeedApi {
+    @GET("v1/feed/topics")
+    suspend fun getFeedTopics(): FeedTopicsResponseDto
+
     @GET("v1/explore")
     suspend fun getExploreFeed(
         @Query("limit") limit: Int,
         @Query("offset") offset: Int,
+        @Query("media_type") mediaType: String? = null,
+        @Query("topic") topic: String? = null,
+        @Query("tag") tag: String? = null,
     ): FeedResponseDto
 
     @GET("v1/feed")
     suspend fun getPersonalizedFeed(
         @Query("limit") limit: Int,
         @Query("offset") offset: Int,
+        @Query("media_type") mediaType: String? = null,
+        @Query("topic") topic: String? = null,
+        @Query("tag") tag: String? = null,
     ): FeedResponseDto
 
     @GET("v1/feed/following")

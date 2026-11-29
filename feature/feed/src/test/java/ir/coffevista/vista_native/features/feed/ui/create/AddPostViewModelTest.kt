@@ -76,8 +76,9 @@ class AddPostViewModelTest {
             )
         }
 
-        override suspend fun getExploreFeed(limit: Int, offset: Int) = throw NotImplementedError()
-        override suspend fun getPersonalizedFeed(limit: Int, offset: Int) = throw NotImplementedError()
+        override suspend fun getFeedTopics() = ir.coffevista.vista_native.features.feed.data.FeedTopicsResponseDto()
+        override suspend fun getExploreFeed(limit: Int, offset: Int, mediaType: String?, topic: String?, tag: String?) = throw NotImplementedError()
+        override suspend fun getPersonalizedFeed(limit: Int, offset: Int, mediaType: String?, topic: String?, tag: String?) = throw NotImplementedError()
         override suspend fun getFollowingFeed(limit: Int, offset: Int) = throw NotImplementedError()
         override suspend fun getPost(postId: String) = throw NotImplementedError()
         override suspend fun getUserPosts(userId: String, limit: Int, offset: Int) = throw NotImplementedError()
@@ -99,6 +100,8 @@ class AddPostViewModelTest {
         override suspend fun deleteUpload(request: ir.coffevista.vista_native.features.feed.data.DeleteUploadRequestDto) = ir.coffevista.vista_native.features.feed.data.DeleteUploadResponseDto(true)
         override suspend fun follow(request: ir.coffevista.vista_native.features.feed.data.FollowActionRequestDto) = throw NotImplementedError()
         override suspend fun unfollow(request: ir.coffevista.vista_native.features.feed.data.FollowActionRequestDto) = throw NotImplementedError()
+        override suspend fun analyzePost(postId: String, request: ir.coffevista.vista_native.features.feed.data.SocialPostAnalyzeRequestDto) = throw NotImplementedError()
+        override suspend fun summarizePostComments(postId: String) = throw NotImplementedError()
     }
 
     private lateinit var fakeApi: FakeFeedApi

@@ -33,8 +33,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -88,6 +86,7 @@ fun NearbyShopSheet(
         ModalBottomSheet(
             onDismissRequest = onDismiss,
             sheetState = sheetState,
+            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
             containerColor = Color(0xFF131420),
             contentColor = Color.White,
         ) {
@@ -268,41 +267,18 @@ fun NearbyShopSheet(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                TabRow(
-                    selectedTabIndex = selectedTab,
-                    containerColor = Color(0xFF1B1E23),
-                    contentColor = Color.White,
-                    modifier = Modifier.clip(RoundedCornerShape(12.dp)),
-                ) {
-                    Tab(
-                        selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
-                        text = {
-                            Text(
-                                "تبدیل سکه به درخواست چت",
-                                fontFamily = VistaFontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp,
-                            )
+                ir.coffevista.vista_native.core.designsystem.component.VistaPillTabRow(
+                    titles = listOf(
+                        "تبدیل سکه به درخواست چت",
+                        when (storeChannel) {
+                            StoreChannel.Myket -> "خرید سکه (مایکت)"
+                            StoreChannel.Direct -> "خرید سکه"
+                            StoreChannel.Bazaar -> "خرید سکه (کافه‌بازار)"
                         },
-                    )
-                    Tab(
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
-                        text = {
-                            Text(
-                                when (storeChannel) {
-                                    StoreChannel.Myket -> "خرید سکه (مایکت)"
-                                    StoreChannel.Direct -> "خرید سکه"
-                                    StoreChannel.Bazaar -> "خرید سکه (کافه‌بازار)"
-                                },
-                                fontFamily = VistaFontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp,
-                            )
-                        },
-                    )
-                }
+                    ),
+                    selectedIndex = selectedTab,
+                    onTabSelected = { selectedTab = it },
+                )
 
                 Spacer(modifier = Modifier.height(12.dp))
 

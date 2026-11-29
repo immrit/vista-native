@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Favorite
@@ -37,15 +36,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import ir.coffevista.vista_native.features.feed.ui.HashtagMentionCaption
+import ir.coffevista.vista_native.core.designsystem.component.VistaGlassScreenScaffold
 import ir.coffevista.vista_native.core.designsystem.component.VistaViuStateIllustration
 import ir.coffevista.vista_native.core.designsystem.component.VistaViuStateKind
 import ir.coffevista.vista_native.core.designsystem.component.inferVistaViuStateKind
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -244,32 +241,28 @@ fun HashtagPostsScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        Scaffold(
-            topBar = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surface),
-                ) {
-                    TopAppBar(
-                        title = { Text("#$normalized", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "بازگشت") } },
-                        colors = TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
-                    )
-                }
-            },
-        ) { padding ->
+        VistaGlassScreenScaffold(
+            title = "#$normalized",
+            onBack = onBack,
+            scrollableState = listState,
+            useGroupedCanvas = false,
+        ) { topPadding, bottomPadding, _ ->
             PullToRefreshBox(
                 isRefreshing = state.isRefreshing,
                 onRefresh = viewModel::refresh,
-                modifier = Modifier.padding(padding),
+                modifier = Modifier.fillMaxSize(),
             ) {
                 when {
-                    state.isLoading && state.posts.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                    state.posts.isEmpty() -> EmptyHashtagState(state.errorMessage, viewModel::refresh)
+                    state.isLoading && state.posts.isEmpty() -> Box(
+                        Modifier.fillMaxSize().padding(top = topPadding),
+                        contentAlignment = Alignment.Center,
+                    ) { CircularProgressIndicator() }
+                    state.posts.isEmpty() -> Box(Modifier.fillMaxSize().padding(top = topPadding)) {
+                        EmptyHashtagState(state.errorMessage, viewModel::refresh)
+                    }
                     else -> LazyColumn(
                         state = listState,
-                        contentPadding = PaddingValues(16.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topPadding + 10.dp, bottom = bottomPadding),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         item { HashtagHeader(normalized, state.posts.size) }

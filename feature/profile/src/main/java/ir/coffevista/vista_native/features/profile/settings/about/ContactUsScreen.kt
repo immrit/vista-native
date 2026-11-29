@@ -2,8 +2,9 @@ package ir.coffevista.vista_native.features.profile.settings.about
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,52 +15,38 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.HeadsetMic
-import androidx.compose.material.icons.outlined.Phone
-import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ir.coffevista.vista_native.core.designsystem.component.rememberVistaScreenColors
+import ir.coffevista.vista_native.core.designsystem.motion.vistaPressScale
 import ir.coffevista.vista_native.features.profile.settings.components.VistaSettingsDivider
+import ir.coffevista.vista_native.features.profile.settings.components.VistaSettingsGlassScaffold
 import ir.coffevista.vista_native.features.profile.settings.components.VistaSettingsGroup
 import ir.coffevista.vista_native.features.profile.settings.components.VistaSettingsSection
 import ir.coffevista.vista_native.features.profile.settings.components.VistaSettingsTile
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ContactUsScreen(
     onBack: () -> Unit,
@@ -93,46 +80,24 @@ fun ContactUsScreen(
         }
     }
 
-    CompositionLocalProvider(LocalLayoutDirection provides LocalLayoutDirection.current) {
-        Scaffold(
-            modifier = modifier.fillMaxSize(),
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            containerColor = MaterialTheme.colorScheme.background,
-            topBar = {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = "تماس با ما",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                            textAlign = TextAlign.Center,
-                        )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "بازگشت",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                    ),
-                )
-            },
-        ) { paddingValues ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                Spacer(modifier = Modifier.height(16.dp))
+    val scrollState = rememberScrollState()
+    val colors = rememberVistaScreenColors()
+
+    VistaSettingsGlassScaffold(
+        title = "تماس با ما",
+        onBack = onBack,
+        snackbarHostState = snackbarHostState,
+        scrollableState = scrollState,
+        layoutDirection = LocalLayoutDirection.current,
+        modifier = modifier,
+    ) { topPadding, bottomPadding, _ ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(PaddingValues(top = topPadding + 4.dp, bottom = bottomPadding)),
+        ) {
+            Spacer(modifier = Modifier.height(4.dp))
 
                 VistaSettingsSection(title = "راه‌های ارتباطی")
                 VistaSettingsGroup {
@@ -172,10 +137,11 @@ fun ContactUsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
+                        containerColor = colors.card,
                     ),
+                    border = BorderStroke(0.6.dp, colors.cardBorder),
                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                 ) {
                     Column(
@@ -233,8 +199,11 @@ fun ContactUsScreen(
                             onClick = {
                                 viewModel.submit(fullName, emailText, subjectText, messageText)
                             },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .vistaPressScale(0.97f, enabled = !uiState.isSubmitting),
+                            shape = RoundedCornerShape(14.dp),
                             enabled = !uiState.isSubmitting,
                         ) {
                             if (uiState.isSubmitting) {
@@ -247,9 +216,6 @@ fun ContactUsScreen(
                         }
                     }
                 }
-
-                Spacer(modifier = Modifier.height(32.dp))
             }
         }
-    }
 }

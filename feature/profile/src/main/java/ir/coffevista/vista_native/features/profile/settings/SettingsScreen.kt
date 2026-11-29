@@ -1,10 +1,10 @@
 package ir.coffevista.vista_native.features.profile.settings
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,12 +20,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.outlined.AlternateEmail
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Lock
@@ -38,21 +35,13 @@ import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import ir.coffevista.vista_native.core.designsystem.component.VistaMiniPlayerHost
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,11 +52,9 @@ import ir.coffevista.vista_native.features.profile.settings.appearance.Appearanc
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
@@ -76,10 +63,15 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import ir.coffevista.vista_native.core.database.profile.OwnProfileEntity
 import ir.coffevista.vista_native.core.designsystem.component.VistaBadgeDot
+import ir.coffevista.vista_native.core.designsystem.component.rememberVistaHaptics
+import ir.coffevista.vista_native.core.designsystem.component.rememberVistaScreenColors
+import ir.coffevista.vista_native.core.designsystem.motion.vistaPressScale
 import ir.coffevista.vista_native.features.profile.settings.components.VistaChoiceOption
 import ir.coffevista.vista_native.features.profile.settings.components.VistaSettingsChoiceBottomSheet
 import ir.coffevista.vista_native.features.profile.settings.components.VistaSettingsDivider
+import ir.coffevista.vista_native.features.profile.settings.components.VistaSettingsGlassScaffold
 import ir.coffevista.vista_native.features.profile.settings.components.VistaSettingsGroup
+import ir.coffevista.vista_native.features.profile.settings.components.VistaSettingsSection
 import ir.coffevista.vista_native.features.profile.settings.components.VistaSettingsTile
 import ir.coffevista.vista_native.features.profile.settings.notifications.rememberAppNotificationsEnabled
 
@@ -184,273 +176,253 @@ fun SettingsScreen(
         }.getOrNull()?.takeIf { it.isNotBlank() } ?: "—"
     }
 
-    CompositionLocalProvider(LocalLayoutDirection provides settingsLayoutDirection) {
-        Scaffold(
-            modifier = modifier.fillMaxSize(),
-            containerColor = MaterialTheme.colorScheme.background,
-            topBar = {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surface),
-                    ) {
-                        TopAppBar(
-                            title = {
-                                Text(
-                                    text = copy.settings,
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontSize = 17.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    ),
-                                    modifier = Modifier.fillMaxWidth(),
-                                    textAlign = TextAlign.Center,
-                                )
-                            },
-                            navigationIcon = {
-                                IconButton(onClick = onBack) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                        contentDescription = "بازگشت",
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
-                            },
-                            colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = Color.Transparent,
-                            ),
-                        )
-                    }
-                    VistaMiniPlayerHost()
-                }
-            },
-        ) { paddingValues ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                Spacer(modifier = Modifier.height(12.dp))
+    val scrollState = rememberScrollState()
+    val screenColors = rememberVistaScreenColors()
+    val isDark = screenColors.isDark
 
-                // 1. Profile Card
-                SettingsProfileCard(
-                    profile = profile,
+    VistaSettingsGlassScaffold(
+        title = copy.settings,
+        onBack = onBack,
+        showMiniPlayer = true,
+        layoutDirection = settingsLayoutDirection,
+        scrollableState = scrollState,
+        modifier = modifier,
+    ) { topContentPadding, bottomContentPadding, _ ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(top = topContentPadding, bottom = bottomContentPadding),
+        ) {
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // 1. Profile Card
+            SettingsProfileCard(
+                profile = profile,
+                onClick = onEditProfileClick,
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // 2. Premium Status Card (Obsidian & Champagne Gold)
+            SettingsPremiumCard(
+                isPremium = profile?.subscriptionPlan == "premium" ||
+                    (profile?.premiumDaysRemaining ?: 0) > 0,
+                daysRemaining = profile?.premiumDaysRemaining ?: 0,
+                onClick = onPremiumClick,
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            VistaSettingsSection(title = copy.account)
+            // 3. Settings Group 1 (Account & Preferences)
+            VistaSettingsGroup {
+                VistaSettingsTile(
+                    icon = Icons.Outlined.Person,
+                    iconColor = if (isDark) Color(0xFF56CCF2) else Color(0xFF0088CC),
+                    title = copy.account,
                     onClick = onEditProfileClick,
                 )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // 2. Premium Status Card
-                SettingsPremiumCard(
-                    isPremium = profile?.subscriptionPlan == "premium",
-                    daysRemaining = profile?.premiumDaysRemaining ?: 0,
-                    onClick = onPremiumClick,
+                VistaSettingsDivider()
+                VistaSettingsTile(
+                    icon = Icons.Outlined.Security,
+                    iconColor = if (isDark) Color(0xFF34D399) else Color(0xFF059669),
+                    title = copy.privacySecurity,
+                    onClick = onPrivacySecurityClick,
                 )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // 3. Settings Group 1 (Account & Preferences)
-                VistaSettingsGroup {
-                    VistaSettingsTile(
-                        icon = Icons.Outlined.Person,
-                        title = copy.account,
-                        // Flutter opens the edit-profile route from this row.
-                        // Keep the native flow identical instead of redirecting
-                        // users to their public profile.
-                        onClick = onEditProfileClick,
-                    )
-                    VistaSettingsDivider()
-                    VistaSettingsTile(
-                        icon = Icons.Outlined.Security,
-                        title = copy.privacySecurity,
-                        onClick = onPrivacySecurityClick,
-                    )
-                    VistaSettingsDivider()
-                    VistaSettingsTile(
-                        icon = Icons.Outlined.Notifications,
-                        title = copy.notifications,
-                        subtitle = if (notificationPermissionMissing) copy.notificationsPermissionRequired else null,
-                        trailing = if (notificationPermissionMissing) {
-                            {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    VistaBadgeDot(size = 8.dp)
-                                    Spacer(Modifier.width(8.dp))
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
+                VistaSettingsDivider()
+                VistaSettingsTile(
+                    icon = Icons.Outlined.Notifications,
+                    iconColor = if (isDark) Color(0xFFF87171) else Color(0xFFDC2626),
+                    title = copy.notifications,
+                    subtitle = if (notificationPermissionMissing) copy.notificationsPermissionRequired else null,
+                    trailing = if (notificationPermissionMissing) {
+                        {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                VistaBadgeDot(size = 8.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(19.dp),
+                                )
                             }
-                        } else {
-                            null
-                        },
-                        onClick = onNotificationsClick,
-                    )
-                    VistaSettingsDivider()
-                    VistaSettingsTile(
-                        icon = Icons.Outlined.Language,
-                        title = copy.language,
-                        trailing = {
-                            Text(
-                                text = currentLanguageLabel,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        },
-                        onClick = { showLanguageSheet = true },
-                    )
-                    VistaSettingsDivider()
-                    VistaSettingsTile(
-                        icon = Icons.Outlined.Palette,
-                        title = copy.appearance,
-                        onClick = onAppearanceClick,
-                    )
-                    VistaSettingsDivider()
-                    VistaSettingsTile(
-                        icon = Icons.Outlined.Storage,
-                        title = copy.dataStorage,
-                        onClick = onDataStorageClick,
-                    )
-                    VistaSettingsDivider()
-                    VistaSettingsTile(
-                        icon = Icons.Outlined.BookmarkBorder,
-                        title = copy.savedItems,
-                        onClick = onSavedPostsClick,
-                    )
-                    VistaSettingsDivider()
-                    VistaSettingsTile(
-                        icon = Icons.Outlined.Lock,
-                        title = copy.changePassword,
-                        onClick = onChangePasswordClick,
-                    )
-                    VistaSettingsDivider()
-                    VistaSettingsTile(
-                        icon = Icons.Outlined.Verified,
-                        title = copy.requestBlackTick,
-                        subtitle = copy.requestBlackTickSubtitle,
-                        onClick = onVerificationRequestClick,
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // 4. Settings Group 2 (Legal & Info)
-                VistaSettingsGroup {
-                    VistaSettingsTile(
-                        icon = Icons.Outlined.Description,
-                        title = copy.termsAndConditions,
-                        onClick = onTermsClick,
-                    )
-                    VistaSettingsDivider()
-                    VistaSettingsTile(
-                        icon = Icons.Outlined.Info,
-                        title = copy.aboutVista,
-                        onClick = onAboutClick,
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // 5. Settings Group 3 (Logout)
-                VistaSettingsGroup {
-                    VistaSettingsTile(
-                        icon = Icons.Outlined.Logout,
-                        iconColor = Color(0xFFE53935),
-                        iconContainerColor = Color(0xFFE53935).copy(alpha = 0.1f),
-                        title = copy.logout,
-                        titleColor = Color(0xFFE53935),
-                        showChevron = false,
-                        onClick = { showLogoutDialog = true },
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(24.dp))
-
-                // 6. Version Footer
-                Text(
-                    text = "نسخه $installedVersion",
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                    ),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 24.dp),
+                        }
+                    } else {
+                        null
+                    },
+                    onClick = onNotificationsClick,
+                )
+                VistaSettingsDivider()
+                VistaSettingsTile(
+                    icon = Icons.Outlined.Language,
+                    iconColor = if (isDark) Color(0xFFA78BFA) else Color(0xFF7C3AED),
+                    title = copy.language,
+                    trailing = {
+                        Text(
+                            text = currentLanguageLabel,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    onClick = { showLanguageSheet = true },
+                )
+                VistaSettingsDivider()
+                VistaSettingsTile(
+                    icon = Icons.Outlined.Palette,
+                    iconColor = if (isDark) Color(0xFF60A5FA) else Color(0xFF2563EB),
+                    title = copy.appearance,
+                    onClick = onAppearanceClick,
+                )
+                VistaSettingsDivider()
+                VistaSettingsTile(
+                    icon = Icons.Outlined.Storage,
+                    iconColor = if (isDark) Color(0xFFFBBF24) else Color(0xFFD97706),
+                    title = copy.dataStorage,
+                    onClick = onDataStorageClick,
+                )
+                VistaSettingsDivider()
+                VistaSettingsTile(
+                    icon = Icons.Outlined.BookmarkBorder,
+                    iconColor = if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7),
+                    title = copy.savedItems,
+                    onClick = onSavedPostsClick,
+                )
+                VistaSettingsDivider()
+                VistaSettingsTile(
+                    icon = Icons.Outlined.Lock,
+                    iconColor = if (isDark) Color(0xFF94A3B8) else Color(0xFF475569),
+                    title = copy.changePassword,
+                    onClick = onChangePasswordClick,
+                )
+                VistaSettingsDivider()
+                VistaSettingsTile(
+                    icon = Icons.Outlined.Verified,
+                    iconColor = if (isDark) Color(0xFFE5E7EB) else Color(0xFF111318),
+                    title = copy.requestBlackTick,
+                    subtitle = copy.requestBlackTickSubtitle,
+                    onClick = onVerificationRequestClick,
                 )
             }
-        }
 
-        // Language BottomSheet
-        if (showLanguageSheet) {
-            VistaSettingsChoiceBottomSheet(
-                title = copy.selectLanguage,
-                selectedValue = currentLanguage,
-                options = listOf(
-                    VistaChoiceOption("fa", "فارسی", "زبان پیش‌فرض"),
-                    VistaChoiceOption("en", "English", "English language"),
-                    VistaChoiceOption("ar", "العربية", "اللغة العربية"),
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 4. Settings Group 2 (Legal & Info)
+            VistaSettingsGroup {
+                VistaSettingsTile(
+                    icon = Icons.Outlined.Description,
+                    iconColor = if (isDark) Color(0xFF9CA3AF) else Color(0xFF4B5563),
+                    title = copy.termsAndConditions,
+                    onClick = onTermsClick,
+                )
+                VistaSettingsDivider()
+                VistaSettingsTile(
+                    icon = Icons.Outlined.Info,
+                    iconColor = if (isDark) Color(0xFF56CCF2) else Color(0xFF0088CC),
+                    title = copy.aboutVista,
+                    onClick = onAboutClick,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 5. Settings Group 3 (Logout)
+            VistaSettingsGroup {
+                VistaSettingsTile(
+                    icon = Icons.Outlined.Logout,
+                    iconColor = Color(0xFFE53935),
+                    iconContainerColor = Color(0xFFE53935).copy(alpha = 0.12f),
+                    title = copy.logout,
+                    titleColor = Color(0xFFE53935),
+                    showChevron = false,
+                    onClick = { showLogoutDialog = true },
+                )
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // 6. Version Footer
+            Text(
+                text = "نسخه $installedVersion",
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                 ),
-                onOptionSelected = appearanceViewModel::setLocale,
-                onDismissRequest = { showLanguageSheet = false },
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp),
             )
         }
+    }
 
-        // Logout Confirmation Dialog
-        if (showLogoutDialog) {
-            AlertDialog(
-                onDismissRequest = { showLogoutDialog = false },
-                title = {
+    // Language BottomSheet
+    if (showLanguageSheet) {
+        VistaSettingsChoiceBottomSheet(
+            title = copy.selectLanguage,
+            selectedValue = currentLanguage,
+            options = listOf(
+                VistaChoiceOption("fa", "فارسی", "زبان پیش‌فرض"),
+                VistaChoiceOption("en", "English", "English language"),
+                VistaChoiceOption("ar", "العربية", "اللغة العربية"),
+            ),
+            onOptionSelected = appearanceViewModel::setLocale,
+            onDismissRequest = { showLanguageSheet = false },
+        )
+    }
+
+    // Logout Confirmation Dialog
+    if (showLogoutDialog) {
+        AlertDialog(
+            onDismissRequest = { showLogoutDialog = false },
+            title = {
+                Text(
+                    text = copy.logout,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                    ),
+                )
+            },
+            text = {
+                Text(
+                    text = copy.logoutDialog,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showLogoutDialog = false
+                        onLogout()
+                    },
+                ) {
                     Text(
                         text = copy.logout,
-                        style = MaterialTheme.typography.titleMedium.copy(
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            color = Color(0xFFE53935),
                             fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
                         ),
                     )
-                },
-                text = {
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLogoutDialog = false }) {
                     Text(
-                        text = copy.logoutDialog,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 14.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = copy.cancel,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
                         ),
                     )
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            showLogoutDialog = false
-                            onLogout()
-                        },
-                    ) {
-                        Text(
-                            text = copy.logout,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                color = Color(0xFFE53935),
-                                fontWeight = FontWeight.Bold,
-                            ),
-                        )
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showLogoutDialog = false }) {
-                        Text(
-                            text = copy.cancel,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                color = MaterialTheme.colorScheme.onSurface,
-                            ),
-                        )
-                    }
-                },
-                containerColor = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(16.dp),
-            )
-        }
+                }
+            },
+            containerColor = screenColors.card,
+            shape = RoundedCornerShape(20.dp),
+        )
     }
 }
 
@@ -463,17 +435,22 @@ private fun SettingsProfileCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Card(
+    val screenColors = rememberVistaScreenColors()
+    val haptics = rememberVistaHaptics()
+    val interactionSource = remember { MutableInteractionSource() }
+    Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+            .vistaPressScale(0.98f, interactionSource = interactionSource)
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(interactionSource = interactionSource, indication = null) {
+                haptics.tap()
+                onClick()
+            },
+        shape = RoundedCornerShape(20.dp),
+        color = screenColors.card,
+        border = BorderStroke(0.6.dp, screenColors.cardBorder),
     ) {
         Row(
             modifier = Modifier
@@ -481,12 +458,16 @@ private fun SettingsProfileCard(
                 .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Avatar at start (Right in RTL)
             Box(
                 modifier = Modifier
-                    .size(54.dp)
+                    .size(56.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(
+                        0.75.dp,
+                        if (screenColors.isDark) Color(0x26FFFFFF) else Color(0x12000000),
+                        CircleShape,
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 if (!profile?.avatarUrl.isNullOrBlank()) {
@@ -501,7 +482,7 @@ private fun SettingsProfileCard(
                         imageVector = Icons.Outlined.Person,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(30.dp),
+                        modifier = Modifier.size(28.dp),
                     )
                 }
             }
@@ -510,14 +491,14 @@ private fun SettingsProfileCard(
                 horizontalAlignment = Alignment.Start,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 14.dp),
             ) {
                 Text(
                     text = profile?.fullName?.ifBlank { profile.username } ?: (profile?.username ?: "کاربر ویستا"),
                     style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 15.5.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = MaterialTheme.colorScheme.onBackground,
                     ),
                 )
                 Spacer(modifier = Modifier.height(2.dp))
@@ -527,8 +508,8 @@ private fun SettingsProfileCard(
                     // available profile identifier for this screen.
                     text = profile?.username?.takeIf { it.isNotBlank() }?.let { "\u200E@$it" } ?: "",
                     style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     ),
                 )
             }
@@ -536,15 +517,15 @@ private fun SettingsProfileCard(
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.size(19.dp),
             )
         }
     }
 }
 
 /**
- * Premium Status Card matching Flutter Gradient Card
+ * Refined Obsidian & Champagne Gold Premium Card
  */
 @Composable
 private fun SettingsPremiumCard(
@@ -553,83 +534,83 @@ private fun SettingsPremiumCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val gradient = Brush.linearGradient(
-        colors = listOf(
-            Color(0xFF121417),
-            Color(0xFF123442),
-            Color(0xFF0097C7),
-        ),
-    )
+    val screenColors = rememberVistaScreenColors()
+    val haptics = rememberVistaHaptics()
+    val interactionSource = remember { MutableInteractionSource() }
+    val isActivePremium = isPremium && daysRemaining > 0
+    val goldAccent = if (screenColors.isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+    val containerColor = if (screenColors.isDark) Color(0xFF141820) else Color(0xFFFFFCF3)
+    val borderColor = if (screenColors.isDark) Color(0x38FBBF24) else Color(0x36D97706)
 
-    Card(
+    Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = Color(0xFF121417),
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+            .vistaPressScale(0.98f, interactionSource = interactionSource)
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(interactionSource = interactionSource, indication = null) {
+                haptics.tap()
+                onClick()
+            },
+        shape = RoundedCornerShape(20.dp),
+        color = containerColor,
+        border = BorderStroke(0.8.dp, borderColor),
     ) {
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(gradient)
                 .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(goldAccent.copy(alpha = if (screenColors.isDark) 0.16f else 0.12f)),
+                contentAlignment = Alignment.Center,
             ) {
-                // Badge at start (Right in RTL)
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.25f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.VerifiedUser,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-
-                Column(
-                    horizontalAlignment = Alignment.Start,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 12.dp),
-                ) {
-                    Text(
-                        text = "ویستا پریمیوم فعال",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                        ),
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "اشتراک منقضی شده — برای ادامه تمدید کنید",
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 11.5.sp,
-                            color = Color.White.copy(alpha = 0.85f),
-                        ),
-                    )
-                }
-
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    imageVector = Icons.Outlined.VerifiedUser,
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.7f),
-                    modifier = Modifier.size(20.dp),
+                    tint = goldAccent,
+                    modifier = Modifier.size(21.dp),
                 )
             }
+
+            Column(
+                horizontalAlignment = Alignment.Start,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 13.dp),
+            ) {
+                Text(
+                    text = if (isActivePremium) "ویستا پریمیوم فعال" else "ارتقا به ویستا پریمیوم",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    ),
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = if (isActivePremium) {
+                        "$daysRemaining روز باقی‌مانده از اشتراک ویژه"
+                    } else {
+                        "نشان طلایی، Vista AI و امکانات پیشرفته"
+                    },
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 12.sp,
+                        color = if (isActivePremium) goldAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                )
+            }
+
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                contentDescription = null,
+                tint = goldAccent.copy(alpha = 0.75f),
+                modifier = Modifier.size(19.dp),
+            )
         }
     }
 }

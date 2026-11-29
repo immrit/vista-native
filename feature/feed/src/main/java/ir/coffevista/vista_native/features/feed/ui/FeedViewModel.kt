@@ -11,7 +11,9 @@ import ir.coffevista.vista_native.features.feed.data.FeedKind
 import ir.coffevista.vista_native.features.feed.data.FeedPost
 import ir.coffevista.vista_native.features.feed.data.FeedRepository
 import ir.coffevista.vista_native.features.feed.data.FeedSnapshot
+import ir.coffevista.vista_native.features.feed.data.FeedTab
 import ir.coffevista.vista_native.features.feed.data.NotificationRepository
+import ir.coffevista.vista_native.core.network.SystemGateMonitor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import ir.coffevista.vista_native.core.database.profile.OwnProfileDao
@@ -164,6 +167,17 @@ class FeedViewModel @Inject constructor(
     private val _selectedKind = MutableStateFlow(FeedKind.Explore)
     val selectedKind: StateFlow<FeedKind> = _selectedKind.asStateFlow()
 
+    private val _selectedTabId = MutableStateFlow(FeedTab.Defaults.ForYou.id)
+    val selectedTabId: StateFlow<String> = _selectedTabId.asStateFlow()
+
+    private val _tabStates = MutableStateFlow<Map<String, FeedUiState>>(emptyMap())
+    val tabStates: StateFlow<Map<String, FeedUiState>> = _tabStates.asStateFlow()
+
+    private val _remoteTopics = MutableStateFlow<List<FeedTab>>(emptyList())
+
+    private val _hasNewPostsBanner = MutableStateFlow(false)
+    val hasNewPostsBanner: StateFlow<Boolean> = _hasNewPostsBanner.asStateFlow()
+
     private val _viewerUserId = MutableStateFlow<String?>(null)
     val viewerUserId: StateFlow<String?> = _viewerUserId.asStateFlow()
 
@@ -173,6 +187,29 @@ class FeedViewModel @Inject constructor(
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = ir.coffevista.vista_native.core.datastore.SettingsPreferences(),
         ) ?: MutableStateFlow(ir.coffevista.vista_native.core.datastore.SettingsPreferences())
+
+    val availableTopics: StateFlow<List<FeedTab>> = combine(
+        SystemGateMonitor.remoteConfig,
+        _remoteTopics,
+        settingsPreferences,
+    ) { remoteCfg, endpointTopics, prefs ->
+        buildAvailableTopics(remoteCfg, endpointTopics, prefs)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = FeedTab.Defaults.All,
+    )
+
+    val visibleTabs: StateFlow<List<FeedTab>> = combine(
+        availableTopics,
+        settingsPreferences,
+    ) { allTopics, prefs ->
+        resolveVisibleTabs(allTopics, prefs)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = FeedTab.Defaults.All.filter { it.pinnedByDefault },
+    )
 
     fun toggleFollowAuthor(authorUserId: String) {
         if (authorUserId.isBlank()) return
@@ -206,14 +243,21 @@ class FeedViewModel @Inject constructor(
         )
 
     private var currentUserId: String? = null
-    private var initialRefreshPending = false
-    private var pageJob: Job? = null
+    private val tabJobs = mutableMapOf<String, Job>()
+    private val tabInitialRefreshPending = mutableMapOf<String, Boolean>()
     private var lastNotificationRefreshAtMillis: Long = 0L
+    private var isScrolledDown: Boolean = false
 
     init {
         viewModelScope.launch {
             launch { storyRepository.refreshActiveStories() }
             launch { refreshNotificationsNow() }
+            launch {
+                val remote = feedRepository.fetchRemoteFeedTopics()
+                if (remote.isNotEmpty()) {
+                    _remoteTopics.value = remote
+                }
+            }
             launch {
                 ir.coffevista.vista_native.core.common.NotificationRuntimeCoordinator.socialPushArrivals.collectLatest {
                     refreshNotificationsIfStale(minIntervalMillis = 3_000L)
@@ -221,15 +265,21 @@ class FeedViewModel @Inject constructor(
             }
             authStateProvider.state.collectLatest { authState ->
                 if (authState is AuthenticationState.SignedIn) {
-                    currentUserId = authState.context.userId
-                    _viewerUserId.value = authState.context.userId
-                    startPage(authState.context.userId, _selectedKind.value)
+                    val userId = authState.context.userId
+                    if (currentUserId != userId) {
+                        cancelAllTabJobs()
+                        _tabStates.value = emptyMap()
+                        currentUserId = userId
+                    }
+                    _viewerUserId.value = userId
+                    ensureTabLoaded(_selectedTabId.value)
                     launch { refreshNotificationsIfStale(minIntervalMillis = 10_000L) }
                 } else {
-                    pageJob?.cancel()
+                    cancelAllTabJobs()
                     currentUserId = null
                     _viewerUserId.value = null
-                    initialRefreshPending = false
+                    _tabStates.value = emptyMap()
+                    _hasNewPostsBanner.value = false
                     _uiState.value = FeedUiState.Content(
                         posts = emptyList(),
                         hasMore = true,
@@ -239,67 +289,340 @@ class FeedViewModel @Inject constructor(
         }
     }
 
-    fun selectKind(kind: FeedKind) {
-        if (_selectedKind.value == kind) return
-        _selectedKind.value = kind
-        currentUserId?.let { startPage(it, kind) }
+    private fun cancelAllTabJobs() {
+        tabJobs.values.forEach { it.cancel() }
+        tabJobs.clear()
+        tabInitialRefreshPending.clear()
     }
 
-    private fun startPage(userId: String, kind: FeedKind) {
-        pageJob?.cancel()
-        initialRefreshPending = true
-        _uiState.value = FeedUiState.Loading
-        pageJob = viewModelScope.launch {
+    private fun buildAvailableTopics(
+        remoteConfig: ir.coffevista.vista_native.core.network.RemoteConfigSnapshot?,
+        endpointTopics: List<FeedTab>,
+        prefs: ir.coffevista.vista_native.core.datastore.SettingsPreferences,
+    ): List<FeedTab> {
+        val base = when {
+            remoteConfig?.feedTopics?.isNotEmpty() == true -> {
+                remoteConfig.feedTopics
+                    .filter { it.enabled }
+                    .sortedBy { it.sortOrder }
+                    .map { t ->
+                        FeedTab(
+                            id = t.key,
+                            title = t.title.ifBlank { t.key },
+                            icon = t.icon,
+                            kind = t.kind.ifBlank { "topic" },
+                            mediaType = t.mediaType,
+                            tags = t.tags,
+                            pinnedByDefault = t.pinnedByDefault,
+                            accentHex = t.accentHex,
+                        )
+                    }
+            }
+            endpointTopics.isNotEmpty() -> endpointTopics
+            else -> FeedTab.Defaults.All
+        }
+        val copy = remoteConfig?.copyOverrides
+        val withCopy = base.map { tab ->
+            when {
+                tab.id == FeedTab.Defaults.ForYou.id && !copy?.feedForYouTab.isNullOrBlank() ->
+                    tab.copy(title = copy!!.feedForYouTab.trim())
+                tab.id == FeedTab.Defaults.Following.id && !copy?.feedFollowingTab.isNullOrBlank() ->
+                    tab.copy(title = copy!!.feedFollowingTab.trim())
+                else -> tab
+            }
+        }
+        val baseIds = withCopy.mapTo(mutableSetOf()) { it.id }
+        val customTags = prefs.pinnedFeedTopics
+            .asSequence()
+            .filter { it.startsWith("tag:") && it !in baseIds }
+            .distinct()
+            .map { key ->
+                val cleanTag = key.removePrefix("tag:").trim().removePrefix("#")
+                FeedTab(
+                    id = key,
+                    title = "#$cleanTag",
+                    icon = "tag",
+                    kind = "tag",
+                    tags = listOf(cleanTag),
+                    pinnedByDefault = true,
+                    accentHex = "#38BDF8",
+                    isCustom = true,
+                )
+            }
+            .toList()
+        return withCopy + customTags
+    }
+
+    private fun resolveVisibleTabs(
+        allTopics: List<FeedTab>,
+        prefs: ir.coffevista.vista_native.core.datastore.SettingsPreferences,
+    ): List<FeedTab> {
+        val core = listOfNotNull(
+            allTopics.firstOrNull { it.id == FeedTab.Defaults.ForYou.id },
+            allTopics.firstOrNull { it.id == FeedTab.Defaults.Following.id },
+        )
+        val nonCore = allTopics.filter {
+            it.id != FeedTab.Defaults.ForYou.id && it.id != FeedTab.Defaults.Following.id
+        }
+        if (!prefs.feedTopicsCustomized) {
+            return core + nonCore.filter { it.pinnedByDefault }
+        }
+        val byId = nonCore.associateBy { it.id }
+        val pinnedNonCore = prefs.pinnedFeedTopics.mapNotNull { byId[it] }
+        return core + pinnedNonCore
+    }
+
+    private fun resolveTabById(tabId: String): FeedTab {
+        availableTopics.value.firstOrNull { it.id == tabId }?.let { return it }
+        FeedTab.Defaults.All.firstOrNull { it.id == tabId }?.let { return it }
+        if (tabId.startsWith("tag:")) {
+            val clean = tabId.removePrefix("tag:").trim().removePrefix("#")
+            return FeedTab(
+                id = tabId,
+                title = "#$clean",
+                icon = "tag",
+                kind = "tag",
+                tags = listOf(clean),
+                pinnedByDefault = true,
+                accentHex = "#38BDF8",
+                isCustom = true,
+            )
+        }
+        return if (tabId == FeedTab.Defaults.Following.id) FeedTab.Defaults.Following else FeedTab.Defaults.ForYou
+    }
+
+    private fun updateTabUiState(tabId: String, state: FeedUiState) {
+        _tabStates.update { current -> current + (tabId to state) }
+        if (_selectedTabId.value == tabId) {
+            _uiState.value = state
+        }
+    }
+
+    fun selectKind(kind: FeedKind) {
+        val tabId = if (kind == FeedKind.Following) {
+            FeedTab.Defaults.Following.id
+        } else {
+            FeedTab.Defaults.ForYou.id
+        }
+        selectTab(tabId)
+    }
+
+    fun selectTab(tabId: String) {
+        val tab = resolveTabById(tabId)
+        val legacyKind = tab.toLegacyFeedKind()
+        _selectedKind.value = legacyKind
+        if (_selectedTabId.value != tab.id) {
+            _selectedTabId.value = tab.id
+            _hasNewPostsBanner.value = false
+            _uiState.value = _tabStates.value[tab.id] ?: FeedUiState.Loading
+        }
+        ensureTabLoaded(tab.id)
+    }
+
+    fun ensureTabLoaded(tabId: String) {
+        val userId = currentUserId ?: return
+        val tab = resolveTabById(tabId)
+        if (tab.id in tabJobs) {
+            if (_selectedTabId.value == tab.id) {
+                _uiState.value = _tabStates.value[tab.id] ?: FeedUiState.Loading
+            }
+            return
+        }
+        startTab(userId, tab)
+    }
+
+    private fun startTab(userId: String, tab: FeedTab) {
+        tabJobs[tab.id]?.cancel()
+        tabInitialRefreshPending[tab.id] = true
+        updateTabUiState(tab.id, _tabStates.value[tab.id] ?: FeedUiState.Loading)
+        tabJobs[tab.id] = viewModelScope.launch {
             coroutineScope {
-                launch { observeFeed(userId, kind) }
+                launch { observeTabFeed(userId, tab) }
                 launch {
                     yield()
-                    refreshFeed(userId, kind)
+                    refreshFeedTabInternal(userId, tab)
                 }
             }
         }
     }
 
-    private suspend fun observeFeed(userId: String, kind: FeedKind) {
-        feedRepository.observeFeed(userId, kind)
+    private suspend fun observeTabFeed(userId: String, tab: FeedTab) {
+        feedRepository.observeFeedTab(userId, tab)
             .catch { error ->
-                if (isCurrent(userId, kind)) {
-                    _uiState.value = FeedUiState.Error(
-                        error.message ?: "خطا در خواندن فید",
+                if (currentUserId == userId) {
+                    updateTabUiState(
+                        tab.id,
+                        FeedUiState.Error(error.message ?: "خطا در خواندن فید"),
                     )
                 }
             }
             .collectLatest { snapshot ->
-                if (isCurrent(userId, kind)) applySnapshot(snapshot)
+                if (currentUserId == userId) applyTabSnapshot(tab.id, snapshot)
             }
     }
 
-    private fun applySnapshot(snapshot: FeedSnapshot) {
-        when (val current = _uiState.value) {
+    private fun applyTabSnapshot(tabId: String, snapshot: FeedSnapshot) {
+        val pending = tabInitialRefreshPending[tabId] == true
+        when (val current = _tabStates.value[tabId] ?: FeedUiState.Loading) {
             FeedUiState.Loading -> {
-                if (snapshot.posts.isNotEmpty() || !initialRefreshPending) {
-                    _uiState.value = FeedUiState.Content(
-                        posts = snapshot.posts,
-                        hasMore = snapshot.hasMore,
+                if (snapshot.posts.isNotEmpty() || !pending) {
+                    updateTabUiState(
+                        tabId,
+                        FeedUiState.Content(
+                            posts = snapshot.posts,
+                            hasMore = snapshot.hasMore,
+                        ),
                     )
                 }
             }
             is FeedUiState.Content -> {
-                _uiState.value = current.copy(
-                    posts = snapshot.posts,
-                    hasMore = snapshot.hasMore,
+                val previousHead = current.posts.firstOrNull()?.id
+                val nextHead = snapshot.posts.firstOrNull()?.id
+                if (
+                    tabId == _selectedTabId.value &&
+                    isScrolledDown &&
+                    previousHead != null &&
+                    nextHead != null &&
+                    previousHead != nextHead
+                ) {
+                    _hasNewPostsBanner.value = true
+                }
+                updateTabUiState(
+                    tabId,
+                    current.copy(
+                        posts = snapshot.posts,
+                        hasMore = snapshot.hasMore,
+                    ),
                 )
             }
             is FeedUiState.Error -> {
                 if (snapshot.posts.isNotEmpty()) {
-                    _uiState.value = FeedUiState.Content(
-                        posts = snapshot.posts,
-                        isOffline = true,
-                        isStale = true,
-                        hasMore = snapshot.hasMore,
-                        refreshError = current.message,
+                    updateTabUiState(
+                        tabId,
+                        FeedUiState.Content(
+                            posts = snapshot.posts,
+                            isOffline = true,
+                            isStale = true,
+                            hasMore = snapshot.hasMore,
+                            refreshError = current.message,
+                        ),
                     )
                 }
+            }
+        }
+    }
+
+    fun setScrolledPastTop(scrolledDown: Boolean) {
+        isScrolledDown = scrolledDown
+        if (!scrolledDown) {
+            _hasNewPostsBanner.value = false
+        }
+    }
+
+    fun dismissNewPostsBanner() {
+        _hasNewPostsBanner.value = false
+    }
+
+    fun toggleTopicPinned(tabId: String) {
+        if (tabId == FeedTab.Defaults.ForYou.id || tabId == FeedTab.Defaults.Following.id) return
+        val store = settingsStore ?: return
+        viewModelScope.launch {
+            store.update { prefs ->
+                val basePinned = if (prefs.feedTopicsCustomized) {
+                    prefs.pinnedFeedTopics
+                } else {
+                    availableTopics.value
+                        .filter {
+                            it.pinnedByDefault &&
+                                it.id != FeedTab.Defaults.ForYou.id &&
+                                it.id != FeedTab.Defaults.Following.id
+                        }
+                        .map { it.id }
+                }
+                val nextPinned = if (tabId in basePinned) {
+                    basePinned.filterNot { it == tabId }
+                } else {
+                    basePinned + tabId
+                }
+                prefs.copy(
+                    pinnedFeedTopics = nextPinned,
+                    feedTopicsCustomized = true,
+                )
+            }
+            if (_selectedTabId.value == tabId && tabId !in visibleTabs.value.map { it.id }) {
+                selectTab(FeedTab.Defaults.ForYou.id)
+            }
+        }
+    }
+
+    fun addCustomHashtagTopic(rawTag: String) {
+        val clean = rawTag.trim().removePrefix("#").trim()
+        if (clean.isEmpty()) return
+        val key = "tag:$clean"
+        val userId = currentUserId
+        if (settingsStore != null) {
+            viewModelScope.launch {
+                settingsStore.update { prefs ->
+                    val basePinned = if (prefs.feedTopicsCustomized) {
+                        prefs.pinnedFeedTopics
+                    } else {
+                        availableTopics.value
+                            .filter {
+                                it.pinnedByDefault &&
+                                    it.id != FeedTab.Defaults.ForYou.id &&
+                                    it.id != FeedTab.Defaults.Following.id
+                            }
+                            .map { it.id }
+                    }
+                    val nextPinned = if (key in basePinned) basePinned else basePinned + key
+                    prefs.copy(
+                        pinnedFeedTopics = nextPinned,
+                        feedTopicsCustomized = true,
+                    )
+                }
+                selectTab(key)
+            }
+        } else {
+            val customTab = resolveTabById(key)
+            if (_remoteTopics.value.none { it.id == key }) {
+                _remoteTopics.update { list ->
+                    (list.ifEmpty { availableTopics.value }) + customTab
+                }
+            }
+            if (userId != null) {
+                selectTab(key)
+            } else {
+                _selectedTabId.value = key
+            }
+        }
+    }
+
+    fun movePinnedTopic(tabId: String, delta: Int) {
+        if (tabId == FeedTab.Defaults.ForYou.id || tabId == FeedTab.Defaults.Following.id) return
+        val store = settingsStore ?: return
+        viewModelScope.launch {
+            store.update { prefs ->
+                val basePinned = (if (prefs.feedTopicsCustomized) {
+                    prefs.pinnedFeedTopics
+                } else {
+                    availableTopics.value
+                        .filter {
+                            it.pinnedByDefault &&
+                                it.id != FeedTab.Defaults.ForYou.id &&
+                                it.id != FeedTab.Defaults.Following.id
+                        }
+                        .map { it.id }
+                }).toMutableList()
+                val idx = basePinned.indexOf(tabId)
+                val target = idx + delta
+                if (idx in basePinned.indices && target in basePinned.indices) {
+                    val moved = basePinned.removeAt(idx)
+                    basePinned.add(target, moved)
+                }
+                prefs.copy(
+                    pinnedFeedTopics = basePinned,
+                    feedTopicsCustomized = true,
+                )
             }
         }
     }
@@ -318,62 +641,80 @@ class FeedViewModel @Inject constructor(
     }
 
     fun refresh() {
+        refreshTab(_selectedTabId.value)
+    }
+
+    fun refreshTab(tabId: String) {
         val userId = currentUserId ?: return
-        val kind = _selectedKind.value
-        val currentState = _uiState.value
+        val tab = resolveTabById(tabId)
+        val currentState = _tabStates.value[tab.id] ?: FeedUiState.Loading
         if (currentState is FeedUiState.Content) {
             if (currentState.isRefreshing) return
-            _uiState.value = currentState.copy(
-                isRefreshing = true,
-                refreshError = null,
+            updateTabUiState(
+                tab.id,
+                currentState.copy(
+                    isRefreshing = true,
+                    refreshError = null,
+                ),
             )
         } else {
-            _uiState.value = FeedUiState.Loading
+            updateTabUiState(tab.id, FeedUiState.Loading)
         }
         viewModelScope.launch {
-            launch { runCatching { storyRepository.refreshActiveStories() } }
-            launch { runCatching { notificationRepository.refresh() } }
-            refreshFeed(userId, kind)
+            if (tab.id == FeedTab.Defaults.ForYou.id || tab.id == FeedTab.Defaults.Following.id) {
+                launch { runCatching { storyRepository.refreshActiveStories() } }
+                launch { runCatching { notificationRepository.refresh() } }
+            }
+            refreshFeedTabInternal(userId, tab)
         }
     }
 
-    private suspend fun refreshFeed(userId: String, kind: FeedKind) {
+    private suspend fun refreshFeedTabInternal(userId: String, tab: FeedTab) {
         try {
-            val result = feedRepository.refreshFeed(userId, kind)
-            if (!isCurrent(userId, kind)) return
-            initialRefreshPending = false
-            when (val current = _uiState.value) {
+            val result = feedRepository.refreshFeedTab(userId, tab)
+            if (currentUserId != userId) return
+            tabInitialRefreshPending[tab.id] = false
+            when (val current = _tabStates.value[tab.id] ?: FeedUiState.Loading) {
                 FeedUiState.Loading -> {
-                    _uiState.value = FeedUiState.Content(
-                        posts = emptyList(),
-                        hasMore = result.hasMore,
+                    updateTabUiState(
+                        tab.id,
+                        FeedUiState.Content(
+                            posts = emptyList(),
+                            hasMore = result.hasMore,
+                        ),
                     )
                 }
                 is FeedUiState.Content -> {
-                    _uiState.value = current.copy(
-                        isRefreshing = false,
-                        isOffline = false,
-                        isStale = false,
-                        hasMore = result.hasMore,
-                        refreshError = null,
+                    updateTabUiState(
+                        tab.id,
+                        current.copy(
+                            isRefreshing = false,
+                            isOffline = false,
+                            isStale = false,
+                            hasMore = result.hasMore,
+                            refreshError = null,
+                        ),
                     )
                 }
                 is FeedUiState.Error -> Unit
             }
         } catch (error: Exception) {
-            if (!isCurrent(userId, kind)) return
-            initialRefreshPending = false
+            if (currentUserId != userId) return
+            tabInitialRefreshPending[tab.id] = false
             val message = localizedFeedError(error)
-            val current = _uiState.value
+            val current = _tabStates.value[tab.id]
             if (current is FeedUiState.Content && current.posts.isNotEmpty()) {
-                _uiState.value = current.copy(
-                    isRefreshing = false,
-                    isOffline = true,
-                    isStale = true,
-                    refreshError = message,
+                updateTabUiState(
+                    tab.id,
+                    current.copy(
+                        isRefreshing = false,
+                        isOffline = true,
+                        isStale = true,
+                        refreshError = message,
+                    ),
                 )
             } else {
-                _uiState.value = FeedUiState.Error(message)
+                updateTabUiState(tab.id, FeedUiState.Error(message))
             }
         }
     }
@@ -391,9 +732,13 @@ class FeedViewModel @Inject constructor(
     }
 
     fun loadMore() {
+        loadMoreTab(_selectedTabId.value)
+    }
+
+    fun loadMoreTab(tabId: String) {
         val userId = currentUserId ?: return
-        val kind = _selectedKind.value
-        val currentState = _uiState.value
+        val tab = resolveTabById(tabId)
+        val currentState = _tabStates.value[tab.id]
         if (
             currentState !is FeedUiState.Content ||
             currentState.isRefreshing ||
@@ -401,46 +746,46 @@ class FeedViewModel @Inject constructor(
             !currentState.hasMore
         ) return
 
-        _uiState.value = currentState.copy(
-            isAppending = true,
-            appendError = null,
+        updateTabUiState(
+            tab.id,
+            currentState.copy(
+                isAppending = true,
+                appendError = null,
+            ),
         )
         viewModelScope.launch {
             try {
-                val result = feedRepository.loadMoreFeed(userId, kind)
-                if (!isCurrent(userId, kind)) return@launch
-                _uiState.update {
-                    val content = it as? FeedUiState.Content ?: return@update it
-                    when (result) {
-                        is FeedAppendResult.Appended -> content.copy(
-                            isAppending = false,
-                            hasMore = result.hasMore,
-                            appendError = null,
-                        )
-                        FeedAppendResult.EndReached -> content.copy(
-                            isAppending = false,
-                            hasMore = false,
-                            appendError = null,
-                        )
-                        FeedAppendResult.IgnoredAlreadyLoading ->
-                            content.copy(isAppending = false)
-                    }
+                val result = feedRepository.loadMoreFeedTab(userId, tab)
+                if (currentUserId != userId) return@launch
+                val latest = (_tabStates.value[tab.id] as? FeedUiState.Content) ?: return@launch
+                val updated = when (result) {
+                    is FeedAppendResult.Appended -> latest.copy(
+                        isAppending = false,
+                        hasMore = result.hasMore,
+                        appendError = null,
+                    )
+                    FeedAppendResult.EndReached -> latest.copy(
+                        isAppending = false,
+                        hasMore = false,
+                        appendError = null,
+                    )
+                    FeedAppendResult.IgnoredAlreadyLoading ->
+                        latest.copy(isAppending = false)
                 }
+                updateTabUiState(tab.id, updated)
             } catch (error: Exception) {
-                if (!isCurrent(userId, kind)) return@launch
-                _uiState.update {
-                    val content = it as? FeedUiState.Content ?: return@update it
-                    content.copy(
+                if (currentUserId != userId) return@launch
+                val latest = (_tabStates.value[tab.id] as? FeedUiState.Content) ?: return@launch
+                updateTabUiState(
+                    tab.id,
+                    latest.copy(
                         isAppending = false,
                         appendError = error.message ?: "بارگذاری ادامه فید ناموفق بود",
-                    )
-                }
+                    ),
+                )
             }
         }
     }
-
-    private fun isCurrent(userId: String, kind: FeedKind): Boolean =
-        currentUserId == userId && _selectedKind.value == kind
 
     fun toggleLike(postId: String, isLiked: Boolean, currentLikeCount: Long) {
         val userId = currentUserId ?: return
@@ -538,6 +883,13 @@ class FeedViewModel @Inject constructor(
         trackPostEvent(postId, "not_interested", sourceSurface = "feed")
         viewModelScope.launch {
             runCatching { feedRepository.markPostNotInterestedLocal(postId) }
+        }
+        _tabStates.update { map ->
+            map.mapValues { (_, st) ->
+                if (st is FeedUiState.Content) {
+                    st.copy(posts = st.posts.filterNot { it.id == postId })
+                } else st
+            }
         }
         _uiState.update { state ->
             val content = state as? FeedUiState.Content ?: return@update state

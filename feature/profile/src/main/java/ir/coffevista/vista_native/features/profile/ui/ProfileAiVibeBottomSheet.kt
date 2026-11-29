@@ -2,15 +2,19 @@ package ir.coffevista.vista_native.features.profile.ui
 
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -127,43 +131,51 @@ internal fun ProfileAiSparkleIcon(
 internal fun VistaAiProfileButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    label: String = "تحلیل AI",
+    label: String = "تحلیل",
 ) {
     val haptics = rememberVistaHaptics()
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "ai-pill-scale",
+    )
     Surface(
         onClick = {
             haptics.tap()
             onClick()
         },
-        shape = RoundedCornerShape(10.dp),
-        color = ProfileAiViolet.copy(alpha = if (isDark) 0.16f else 0.10f),
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(22.dp),
+        color = if (isDark) Color(0xFF1A1E26) else Color(0xFFF1F3F6),
         border = BorderStroke(
-            1.dp,
-            Brush.linearGradient(
-                listOf(
-                    ProfileAiViolet.copy(alpha = 0.55f),
-                    ProfileAiCyan.copy(alpha = 0.50f),
-                ),
-            ),
+            0.75.dp,
+            if (isDark) Color(0x26FFFFFF) else Color(0x14000000),
         ),
-        modifier = modifier.height(40.dp),
+        modifier = modifier
+            .height(42.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp),
+            modifier = Modifier.padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
             ProfileAiSparkleIcon(
-                tint = if (isDark) Color(0xFFC4B5FD) else ProfileAiViolet,
+                tint = if (isDark) Color(0xFF56CCF2) else Color(0xFF0088CC),
                 modifier = Modifier.size(14.dp),
             )
             Spacer(Modifier.width(5.dp))
             Text(
                 text = label,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (isDark) Color(0xFFE0D7FF) else ProfileAiViolet,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )

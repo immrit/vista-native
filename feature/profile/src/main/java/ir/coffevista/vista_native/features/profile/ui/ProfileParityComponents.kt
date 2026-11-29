@@ -1,8 +1,14 @@
 package ir.coffevista.vista_native.features.profile.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.offset
 import ir.coffevista.vista_native.features.profile.data.ProfileNoteDto
 import ir.coffevista.vista_native.features.profile.ui.components.SoundCloudMusicBubble
@@ -46,6 +52,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -109,6 +116,11 @@ import androidx.compose.ui.text.buildAnnotatedString
 import ir.coffevista.vista_native.core.designsystem.component.VistaEmojiText
 import ir.coffevista.vista_native.core.designsystem.component.VistaFloatingActionButton
 import ir.coffevista.vista_native.core.designsystem.component.rememberVistaHaptics
+import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassState
+import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassTokens
+import ir.coffevista.vista_native.core.designsystem.glass.vistaGlass
+import ir.coffevista.vista_native.core.designsystem.motion.VistaRollingCount
+import ir.coffevista.vista_native.core.designsystem.motion.vistaPressScale
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -226,15 +238,19 @@ internal fun ProfileParityList(
     }
 
     val context = LocalContext.current
-    val backgroundMusicPlayer = remember {
-        ExoPlayer.Builder(context).build().apply {
+    var backgroundMusicPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
+    fun ensureBackgroundMusicPlayer(): ExoPlayer {
+        return backgroundMusicPlayer ?: ExoPlayer.Builder(context).build().apply {
             repeatMode = Player.REPEAT_MODE_ONE
-        }
+        }.also { backgroundMusicPlayer = it }
     }
-    DisposableEffect(backgroundMusicPlayer) {
+    DisposableEffect(Unit) {
         onDispose {
-            backgroundMusicPlayer.stop()
-            backgroundMusicPlayer.release()
+            backgroundMusicPlayer?.run {
+                stop()
+                release()
+            }
+            backgroundMusicPlayer = null
         }
     }
 
@@ -244,9 +260,7 @@ internal fun ProfileParityList(
     LaunchedEffect(listState, postsState.posts, selectedTab, globalAudioState.isPlaying) {
         if (selectedTab != 0 || globalAudioState.isPlaying) {
             activeMusicPostId = null
-            if (backgroundMusicPlayer.isPlaying) {
-                backgroundMusicPlayer.pause()
-            }
+            backgroundMusicPlayer?.takeIf { it.isPlaying }?.pause()
             return@LaunchedEffect
         }
         snapshotFlow {
@@ -288,14 +302,16 @@ internal fun ProfileParityList(
                                 }
                             }
                             .build()
-                        backgroundMusicPlayer.setMediaItem(mediaItem)
-                        backgroundMusicPlayer.prepare()
-                        backgroundMusicPlayer.playWhenReady = true
+                        ensureBackgroundMusicPlayer().apply {
+                            setMediaItem(mediaItem)
+                            prepare()
+                            playWhenReady = true
+                        }
                     }
                 } else {
                     if (activeMusicPostId != null) {
                         activeMusicPostId = null
-                        backgroundMusicPlayer.pause()
+                        backgroundMusicPlayer?.pause()
                     }
                 }
             }
@@ -346,7 +362,7 @@ internal fun ProfileParityList(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 18.dp, vertical = 6.dp),
             ) {
                 actionContent()
             }
@@ -508,6 +524,36 @@ internal fun ProfileParityList(
 }
 
 @Composable
+internal fun ProfileGlassCircleButton(
+    glassState: VistaGlassState,
+    isDark: Boolean,
+    pillTint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val glassAlpha = if (isDark) 0.56f else 0.68f
+    Box(
+        modifier = modifier
+            .size(40.dp)
+            .vistaGlass(
+                state = glassState,
+                shape = CircleShape,
+                tint = pillTint,
+                isDark = isDark,
+                blurRadius = VistaGlassTokens.PillBlur,
+                tintAlphaOverride = glassAlpha,
+                rimWidth = 0.65.dp,
+                shadowElevation = 2.dp,
+            )
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+        content = content,
+    )
+}
+
+@Composable
 internal fun ProfileHeader(
     header: ProfileHeaderModel,
     activeNote: ProfileNoteDto? = null,
@@ -522,16 +568,121 @@ internal fun ProfileHeader(
     onFollowersClick: (() -> Unit)? = null,
     onFollowingClick: (() -> Unit)? = null,
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 10.dp),
     ) {
-        // Avatar + Stats Row (In RTL: Avatar on Right, Stats on Left)
+        // Editorial Threads/X RTL Hero: Name + Handle + Member Pill on Start (right), Avatar + Note on End (left)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Top,
         ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 14.dp, top = 4.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    VistaEmojiText(
+                        text = header.fullName.ifBlank { header.username ?: "" },
+                        modifier = Modifier.weight(1f, fill = false),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(
+                            fontSize = 20.sp,
+                            lineHeight = 25.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        ),
+                    )
+                    if (header.isVerified) {
+                        VerificationBadgeIcon(
+                            isVerified = true,
+                            verificationType = header.verificationType,
+                            role = header.role,
+                            size = 18.dp,
+                            modifier = Modifier.padding(start = 6.dp),
+                        )
+                    }
+                    if (header.isPremium) {
+                        Box(
+                            modifier = Modifier
+                                .padding(start = 6.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    if (isDark) Color(0x1FFBBF24) else Color(0x18D97706),
+                                )
+                                .border(
+                                    0.75.dp,
+                                    if (isDark) Color(0x52FBBF24) else Color(0x4AD97706),
+                                    RoundedCornerShape(6.dp),
+                                )
+                                .padding(horizontal = 5.dp, vertical = 1.5.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "V+",
+                                color = if (isDark) Color(0xFFFCD34D) else Color(0xFFB45309),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                style = TextStyle(textDirection = TextDirection.Ltr),
+                            )
+                        }
+                    }
+                    if (header.isPrivate) {
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = "حساب خصوصی",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .padding(start = 5.dp)
+                                .size(14.dp),
+                        )
+                    }
+                }
+
+                // @username + compact Member Order Pill
+                val handle = header.username?.takeIf { it.isNotBlank() }
+                if (handle != null || header.joinOrder > 0) {
+                    Row(
+                        modifier = Modifier.padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (handle != null) {
+                            Text(
+                                text = "\u200E@$handle",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = if (onMemberBadgeClick != null) {
+                                    Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable(onClick = onMemberBadgeClick)
+                                } else {
+                                    Modifier
+                                },
+                            )
+                        }
+                        if (header.joinOrder > 0) {
+                            if (handle != null) {
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            MemberOrderBadge(
+                                joinOrder = header.joinOrder,
+                                onClick = onMemberBadgeClick,
+                            )
+                        }
+                    }
+                }
+            }
+
             ProfileAvatar(
                 header = header,
                 activeNote = activeNote,
@@ -543,80 +694,36 @@ internal fun ProfileHeader(
                 onAvatarAddClick = onAvatarAddClick,
                 onNoteClick = onNoteClick,
             )
-            Spacer(Modifier.width(28.dp))
-            Row(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-            ) {
-                ProfileStat(header.postCount, "پست")
-                ProfileStat(header.followerCount, "دنبال‌کننده", onClick = onFollowersClick)
-                ProfileStat(header.followingCount, "دنبال‌شونده", onClick = onFollowingClick)
-            }
         }
 
-        // Full Name + Badges Row
-        Row(
-            modifier = Modifier.padding(top = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            VistaEmojiText(
-                text = header.fullName.ifBlank { header.username ?: "" },
-                style = TextStyle(
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground,
-                ),
-            )
-            if (header.isVerified) {
-                VerificationBadgeIcon(
-                    isVerified = true,
-                    verificationType = header.verificationType,
-                    role = header.role,
-                    size = 18.dp,
-                    modifier = Modifier.padding(start = 6.dp),
-                )
-            }
-            if (header.isPremium) {
-                Text(
-                    text = "V",
-                    modifier = Modifier
-                        .padding(start = 6.dp)
-                        .background(Color(0xFFFFC107), CircleShape)
-                        .padding(horizontal = 5.dp, vertical = 1.dp),
-                    color = Color.Black,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-            if (header.isPrivate) {
-                Text(" 🔒", fontSize = 13.sp)
-            }
-        }
-
-        // Bio (RTL text with hashtags)
+        // Bio
         header.bio?.takeIf(String::isNotBlank)?.let { bioText ->
             VistaEmojiText(
                 text = bioText,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 5.dp),
+                    .padding(top = 12.dp),
                 maxLines = 5,
                 overflow = TextOverflow.Ellipsis,
                 style = TextStyle(
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                    color = MaterialTheme.colorScheme.onBackground,
+                    fontSize = 14.5.sp,
+                    lineHeight = 21.sp,
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.92f),
                 ),
             )
         }
 
-        // Member Order Badge
-        if (header.joinOrder > 0) {
-            MemberOrderBadge(
-                joinOrder = header.joinOrder,
-                onClick = onMemberBadgeClick,
-                modifier = Modifier.padding(top = 10.dp),
-            )
+        // Inline Editorial Stats Strip
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ProfileStat(header.followerCount, "دنبال‌کننده", onClick = onFollowersClick)
+            ProfileStat(header.followingCount, "دنبال‌شونده", onClick = onFollowingClick)
+            ProfileStat(header.postCount, "پست")
         }
     }
 }
@@ -627,99 +734,67 @@ internal fun MemberOrderBadge(
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    // 1-100: Founding (عضو بنیان‌گذار ویستا) -> Gold gradient + WorkspacePremium icon
-    // 101-1000: Early (از اولین هزار نفر) -> Blue gradient + RocketLaunch icon
-    // 1001-10000: Pioneer (عضو پیشگام) -> Purple gradient + ElectricBolt icon
-    // >10000: Member (عضو شماره) -> Slate gradient + AutoAwesome icon
-    val isDark = isSystemInDarkTheme() || MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val (gradientColors, borderColor, textColor, badgeResId, label) = when {
-        joinOrder <= 100 -> {
-            Tuple5(
-                if (isDark) listOf(Color(0xFF3D2800), Color(0xFF5A3A00))
-                else listOf(Color(0xFFFFFBEB), Color(0xFFFEF3C7)),
-                if (isDark) Color(0xFFB8860B) else Color(0xFFF59E0B),
-                if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309),
-                R.drawable.ic_badge_founder,
-                "عضو بنیان‌گذار ویستا \u200E#$joinOrder",
-            )
-        }
-        joinOrder <= 1000 -> {
-            Tuple5(
-                if (isDark) listOf(Color(0xFF001A3D), Color(0xFF002D6B))
-                else listOf(Color(0xFFEFF6FF), Color(0xFFDBEAFE)),
-                if (isDark) Color(0xFF1565C0) else Color(0xFF3B82F6),
-                if (isDark) Color(0xFF82BBFF) else Color(0xFF1D4ED8),
-                R.drawable.ic_badge_rocket,
-                "از اولین هزار نفر \u200E#$joinOrder",
-            )
-        }
-        joinOrder <= 10000 -> {
-            Tuple5(
-                if (isDark) listOf(Color(0xFF0A222E), Color(0xFF103445))
-                else listOf(Color(0xFFEFF9FD), Color(0xFFD6F4FF)),
-                if (isDark) Color(0xFF0097C7) else Color(0xFF1FB6E8),
-                if (isDark) Color(0xFF67D8FA) else Color(0xFF007EA8),
-                R.drawable.ic_badge_bolt,
-                "عضو پیشگام \u200E#$joinOrder",
-            )
-        }
-        else -> {
-            Tuple5(
-                if (isDark) listOf(Color(0xFF1E1E1E), Color(0xFF252525))
-                else listOf(Color(0xFFF8FAFC), Color(0xFFF1F5F9)),
-                if (isDark) Color(0xFF404040) else Color(0xFF94A3B8),
-                if (isDark) Color(0xFF999999) else Color(0xFF475569),
-                R.drawable.ic_badge_star,
-                "عضو شماره \u200E#$joinOrder",
-            )
-        }
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val (accentColor, tierDescription) = when {
+        joinOrder <= 100 -> (if (isDark) Color(0xFFFBBF24) else Color(0xFFD97706)) to "عضو بنیان‌گذار ویستا"
+        joinOrder <= 1000 -> (if (isDark) Color(0xFF56CCF2) else Color(0xFF0088CC)) to "از اولین هزار نفر"
+        joinOrder <= 10000 -> (if (isDark) Color(0xFF34D399) else Color(0xFF059669)) to "عضو پیشگام"
+        else -> MaterialTheme.colorScheme.onSurfaceVariant to "عضو ویستا"
     }
 
-    val clickableMod = if (onClick != null) {
-        Modifier.clickable(onClick = onClick)
-    } else Modifier
+    val interactionSource = remember { MutableInteractionSource() }
+    val surfaceColor = if (isDark) Color(0xFF171A21) else Color(0xFFF2F4F7)
+    val hairlineColor = if (isDark) Color(0x22FFFFFF) else Color(0x14000000)
 
-    Surface(
+    Row(
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
-            .border(
-                BorderStroke(1.dp, borderColor.copy(alpha = 0.5f)),
-                RoundedCornerShape(20.dp),
+            .then(
+                if (onClick != null) {
+                    Modifier.vistaPressScale(0.95f, interactionSource = interactionSource)
+                } else {
+                    Modifier
+                },
             )
-            .then(clickableMod),
-        shape = RoundedCornerShape(20.dp),
-        color = Color.Transparent,
+            .clip(RoundedCornerShape(100.dp))
+            .background(surfaceColor)
+            .border(BorderStroke(0.6.dp, hairlineColor), RoundedCornerShape(100.dp))
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .semantics {
+                contentDescription = "$tierDescription \u200E#$joinOrder"
+            }
+            .padding(horizontal = 9.dp, vertical = 3.5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Box(
             modifier = Modifier
-                .background(Brush.horizontalGradient(gradientColors))
-                .padding(horizontal = 10.dp, vertical = 5.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Icon(
-                    imageVector = ImageVector.vectorResource(badgeResId),
-                    contentDescription = null,
-                    modifier = Modifier.size(13.dp),
-                    tint = textColor,
-                )
-                Text(
-                    text = label,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = textColor,
-                )
-                if (onClick != null) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                        contentDescription = null,
-                        modifier = Modifier.size(13.dp),
-                        tint = textColor.copy(alpha = 0.65f),
-                    )
-                }
-            }
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(accentColor),
+        )
+        Text(
+            text = "عضو \u200E#$joinOrder",
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (onClick != null) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                contentDescription = null,
+                modifier = Modifier.size(13.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+            )
         }
     }
 }
@@ -741,10 +816,12 @@ fun ProfileNoteBubble(
 ) {
     if (note == null && !isOwnProfile) return
 
-    val isDark = isSystemInDarkTheme()
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val noteContent = note?.content?.trim().orEmpty()
     val hasContent = noteContent.isNotBlank()
     val randomPrompt = remember { ProfileNotePrompts.randomPrompt() }
+    val surfaceColor = if (isDark) Color(0xFF1A1E25) else Color(0xFFFFFFFF)
+    val hairlineColor = if (isDark) Color(0x28FFFFFF) else Color(0x16000000)
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -756,29 +833,22 @@ fun ProfileNoteBubble(
             ),
     ) {
         Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = if (isDark) Color(0xF216191E) else Color(0xF8FFFFFF),
-            shadowElevation = 5.dp,
-            border = BorderStroke(
-                width = 1.dp,
-                color = if (hasContent) {
-                    if (isDark) Color(0x4DFFFFFF) else Color(0x22000000)
-                } else {
-                    Color(0xFF1FB6E8).copy(alpha = 0.65f)
-                },
-            ),
+            shape = RoundedCornerShape(16.dp),
+            color = surfaceColor,
+            shadowElevation = if (isDark) 3.dp else 4.dp,
+            border = BorderStroke(0.75.dp, hairlineColor),
         ) {
             Box(
                 modifier = Modifier
-                    .widthIn(min = 52.dp, max = 155.dp)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .widthIn(min = 48.dp, max = 114.dp)
+                    .padding(horizontal = 9.dp, vertical = 5.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 if (hasContent) {
                     val (fontSize, lineHeight, maxLines) = when {
-                        noteContent.length <= 14 -> Triple(11.5.sp, 15.sp, 2)
-                        noteContent.length <= 34 -> Triple(11.sp, 14.5.sp, 2)
-                        else -> Triple(11.sp, 14.5.sp, 3)
+                        noteContent.length <= 14 -> Triple(11.sp, 14.5.sp, 2)
+                        noteContent.length <= 34 -> Triple(10.5.sp, 14.sp, 2)
+                        else -> Triple(10.sp, 13.5.sp, 2)
                     }
                     Text(
                         text = noteContent,
@@ -786,7 +856,7 @@ fun ProfileNoteBubble(
                             fontSize = fontSize,
                             lineHeight = lineHeight,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (isDark) Color.White else Color(0xFF111215),
+                            color = MaterialTheme.colorScheme.onBackground,
                             textAlign = TextAlign.Center,
                             textDirection = TextDirection.ContentOrRtl,
                         ),
@@ -798,26 +868,18 @@ fun ProfileNoteBubble(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(16.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF1FB6E8).copy(alpha = 0.15f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = null,
-                                modifier = Modifier.size(11.dp),
-                                tint = Color(0xFF1FB6E8),
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(12.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         Text(
                             text = randomPrompt,
                             style = TextStyle(
-                                fontSize = 11.sp,
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = if (isDark) Color(0xFF67D8FA) else Color(0xFF0097C7),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
                                 textDirection = TextDirection.ContentOrRtl,
                             ),
@@ -828,21 +890,21 @@ fun ProfileNoteBubble(
                 }
             }
         }
-        Spacer(modifier = Modifier.height(2.5.dp))
+        Spacer(modifier = Modifier.height(2.dp))
         Box(
             modifier = Modifier
-                .size(6.5.dp)
+                .size(6.dp)
                 .clip(CircleShape)
-                .background(if (isDark) Color(0xF216191E) else Color(0xF8FFFFFF))
-                .border(0.5.dp, if (isDark) Color(0x38FFFFFF) else Color(0x20000000), CircleShape),
+                .background(surfaceColor)
+                .border(0.5.dp, hairlineColor, CircleShape),
         )
         Spacer(modifier = Modifier.height(1.5.dp))
         Box(
             modifier = Modifier
                 .size(3.5.dp)
                 .clip(CircleShape)
-                .background(if (isDark) Color(0xF216191E) else Color(0xF8FFFFFF))
-                .border(0.5.dp, if (isDark) Color(0x38FFFFFF) else Color(0x20000000), CircleShape),
+                .background(surfaceColor)
+                .border(0.5.dp, hairlineColor, CircleShape),
         )
     }
 }
@@ -860,6 +922,7 @@ internal fun ProfileAvatar(
     onNoteClick: (() -> Unit)? = null,
 ) {
     val showNote = activeNote != null || header.isOwnProfile
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -869,12 +932,14 @@ internal fun ProfileAvatar(
                 note = activeNote,
                 isOwnProfile = header.isOwnProfile,
                 onClick = { onNoteClick?.invoke() },
-                modifier = Modifier.padding(bottom = 2.dp),
+                modifier = Modifier
+                    .offset(y = 6.dp)
+                    .zIndex(1f),
             )
         }
 
         Box(
-            modifier = Modifier.size(if (hasActiveStory) 88.dp else 84.dp),
+            modifier = Modifier.size(if (hasActiveStory) 86.dp else 80.dp),
             contentAlignment = Alignment.Center,
         ) {
             val storyRingModifier = if (hasActiveStory) {
@@ -894,12 +959,19 @@ internal fun ProfileAvatar(
                     SolidColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 }
                 Modifier
-                    .size(88.dp)
+                    .size(86.dp)
                     .clip(CircleShape)
-                    .border(2.5.dp, ringBrush, CircleShape)
+                    .border(2.25.dp, ringBrush, CircleShape)
                     .padding(3.dp)
             } else {
-                Modifier.size(84.dp)
+                Modifier
+                    .size(80.dp)
+                    .clip(CircleShape)
+                    .border(
+                        1.dp,
+                        if (isDark) Color(0x26FFFFFF) else Color(0x16000000),
+                        CircleShape,
+                    )
             }
 
             val imageModifier = Modifier
@@ -936,14 +1008,14 @@ internal fun ProfileAvatar(
                 }
             }
 
-            // Circular Add button for own profile
+            // Crisp monochrome Add Story button for own profile
             if (header.isOwnProfile) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .size(24.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF1FB6E8))
+                        .background(if (isDark) Color(0xFFF3F4F6) else Color(0xFF111318))
                         .border(BorderStroke(2.dp, MaterialTheme.colorScheme.background), CircleShape)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -952,13 +1024,11 @@ internal fun ProfileAvatar(
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = "+",
-                        color = Color.White,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(bottom = 1.dp),
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "افزودن استوری",
+                        tint = if (isDark) Color(0xFF0E1115) else Color.White,
+                        modifier = Modifier.size(14.dp),
                     )
                 }
             }
@@ -968,21 +1038,33 @@ internal fun ProfileAvatar(
 
 @Composable
 private fun ProfileStat(value: Long, label: String, onClick: (() -> Unit)? = null) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier,
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(onClick = onClick)
+                } else {
+                    Modifier
+                },
+            )
+            .padding(horizontal = 2.dp, vertical = 4.dp),
     ) {
-        Text(
-            text = value.toString(),
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
+        VistaRollingCount(
+            count = value,
+            style = TextStyle(
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+            ),
             color = MaterialTheme.colorScheme.onBackground,
         )
         Text(
             text = label,
-            modifier = Modifier.padding(top = 2.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 13.sp,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Normal,
         )
     }
 }
@@ -993,37 +1075,61 @@ internal fun ProfileTabStrip(
     onTabSelected: (Int) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp),
-            verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Tab 0: Posts (Grid) - Right in RTL
-            ProfileTabItem(
-                icon = ImageVector.vectorResource(R.drawable.ic_profile_grid),
-                isSelected = selectedTab == 0,
-                onClick = { onTabSelected(0) },
-                modifier = Modifier.weight(1f),
+            val tabWidth = maxWidth / 3f
+            val indicatorOffset by animateDpAsState(
+                targetValue = tabWidth * selectedTab,
+                animationSpec = spring(
+                    stiffness = Spring.StiffnessMediumLow,
+                    dampingRatio = 0.85f,
+                ),
+                label = "profile-tab-indicator",
             )
-            // Tab 1: Reels (Play) - Center
-            ProfileTabItem(
-                icon = ImageVector.vectorResource(R.drawable.ic_profile_play),
-                isSelected = selectedTab == 1,
-                onClick = { onTabSelected(1) },
-                modifier = Modifier.weight(1f),
-            )
-            // Tab 2: Music - Left in RTL
-            ProfileTabItem(
-                icon = ImageVector.vectorResource(R.drawable.ic_profile_music),
-                isSelected = selectedTab == 2,
-                onClick = { onTabSelected(2) },
-                modifier = Modifier.weight(1f),
+
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ProfileTabItem(
+                    icon = ImageVector.vectorResource(R.drawable.ic_profile_grid),
+                    label = "پست‌ها",
+                    isSelected = selectedTab == 0,
+                    onClick = { onTabSelected(0) },
+                    modifier = Modifier.weight(1f),
+                )
+                ProfileTabItem(
+                    icon = ImageVector.vectorResource(R.drawable.ic_profile_play),
+                    label = "کلیپ‌ها",
+                    isSelected = selectedTab == 1,
+                    onClick = { onTabSelected(1) },
+                    modifier = Modifier.weight(1f),
+                )
+                ProfileTabItem(
+                    icon = ImageVector.vectorResource(R.drawable.ic_profile_music),
+                    label = "موزیک",
+                    isSelected = selectedTab == 2,
+                    onClick = { onTabSelected(2) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .offset(x = indicatorOffset + tabWidth * 0.24f)
+                    .width(tabWidth * 0.52f)
+                    .height(2.5.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.onBackground),
             )
         }
         HorizontalDivider(
-            thickness = .5.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
         )
     }
 }
@@ -1031,33 +1137,41 @@ internal fun ProfileTabStrip(
 @Composable
 private fun ProfileTabItem(
     icon: ImageVector,
+    label: String,
     isSelected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val contentColor by animateColorAsState(
+        targetValue = if (isSelected) {
+            MaterialTheme.colorScheme.onBackground
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+        },
+        label = "profile-tab-color",
+    )
     Box(
         modifier = modifier
             .fillMaxSize()
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            modifier = Modifier.size(24.dp),
-            tint = if (isSelected) {
-                MaterialTheme.colorScheme.onBackground
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-            },
-        )
-        if (isSelected) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.5.dp)
-                    .background(MaterialTheme.colorScheme.onBackground)
-                    .align(Alignment.BottomCenter),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                modifier = Modifier.size(18.dp),
+                tint = contentColor,
+            )
+            Text(
+                text = label,
+                fontSize = 13.sp,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                color = contentColor,
+                maxLines = 1,
             )
         }
     }
@@ -2110,12 +2224,14 @@ fun ProfileHighlightsRow(
 ) {
     if (highlights.isEmpty() && !isOwnProfile) return
 
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+
     LazyRow(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(vertical = 6.dp),
+        contentPadding = PaddingValues(horizontal = 18.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (isOwnProfile) {
@@ -2126,23 +2242,28 @@ fun ProfileHighlightsRow(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(64.dp)
+                            .size(60.dp)
                             .clip(CircleShape)
-                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), CircleShape),
+                            .background(if (isDark) Color(0xFF171A20) else Color(0xFFF3F4F6))
+                            .border(
+                                0.75.dp,
+                                if (isDark) Color(0x24FFFFFF) else Color(0x16000000),
+                                CircleShape,
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = Icons.Default.Add,
                             contentDescription = "هایلایت جدید",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(26.dp),
+                            tint = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.size(22.dp),
                         )
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(5.dp))
                     Text(
                         text = "جدید",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.Medium,
                     )
                 }
@@ -2162,10 +2283,14 @@ fun ProfileHighlightsRow(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(64.dp)
+                        .size(60.dp)
                         .clip(CircleShape)
-                        .border(1.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), CircleShape)
-                        .padding(3.dp)
+                        .border(
+                            1.25.dp,
+                            if (isDark) Color(0x36FFFFFF) else Color(0x22000000),
+                            CircleShape,
+                        )
+                        .padding(2.5.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center,
@@ -2182,19 +2307,19 @@ fun ProfileHighlightsRow(
                             imageVector = Icons.Default.Star,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(22.dp),
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(5.dp))
                 Text(
                     text = highlight.title,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     fontWeight = FontWeight.Normal,
-                    modifier = Modifier.widthIn(max = 68.dp),
+                    modifier = Modifier.widthIn(max = 64.dp),
                     textAlign = TextAlign.Center,
                 )
             }

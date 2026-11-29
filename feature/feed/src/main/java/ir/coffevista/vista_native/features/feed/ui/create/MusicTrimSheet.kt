@@ -22,7 +22,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -152,6 +151,8 @@ internal fun MusicTrimSheet(
             onDismiss()
         },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+        containerColor = ir.coffevista.vista_native.core.designsystem.component.rememberVistaScreenColors().card,
     ) {
         Column(
             modifier = Modifier
@@ -273,7 +274,7 @@ internal fun MusicTrimSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("پخش به صورت موزیک پس‌زمینه", style = MaterialTheme.typography.bodyMedium)
-                Switch(
+                ir.coffevista.vista_native.core.designsystem.component.VistaSwitch(
                     checked = isBackgroundMode,
                     onCheckedChange = onBackgroundModeChange,
                 )

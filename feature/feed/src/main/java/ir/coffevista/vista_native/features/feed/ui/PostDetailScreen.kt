@@ -32,10 +32,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.luminance
 import ir.coffevista.vista_native.core.designsystem.component.LocalMiniPlayerSlot
+import ir.coffevista.vista_native.core.designsystem.component.VistaGlassCircleAction
 import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassScrollSync
+import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassState
 import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassTokens
 import ir.coffevista.vista_native.core.designsystem.glass.rememberVistaGlassState
 import ir.coffevista.vista_native.core.designsystem.glass.vistaGlass
+import ir.coffevista.vista_native.core.designsystem.glass.vistaGlassHalo
 import ir.coffevista.vista_native.core.designsystem.glass.vistaGlassSource
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -359,28 +362,33 @@ internal fun PostDetailContent(
             }
         }
 
+        val detailBg = MaterialTheme.colorScheme.background
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .vistaGlass(
-                    state = postDetailGlassState,
-                    shape = RectangleShape,
-                    tint = if (isDarkDetail) Color(0xFF16191E) else Color.White,
-                    isDark = isDarkDetail,
-                    blurRadius = VistaGlassTokens.BarBlur,
-                    tintAlphaOverride = if (isDarkDetail) 0.58f else 0.62f,
-                    drawHighlight = true,
-                    rimWidth = 0.dp,
-                    shadowElevation = 3.dp,
-                ),
+                .align(Alignment.TopCenter),
         ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(138.dp)
+                    .vistaGlassHalo(
+                        state = postDetailGlassState,
+                        isDark = isDarkDetail,
+                        tint = detailBg,
+                        blurRadius = 24.dp,
+                        startOffsetFraction = 0f,
+                        maxAlpha = 0.94f,
+                        fromTop = true,
+                    ),
+            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding(),
             ) {
-                PostDetailAppBar(onBack = onBack, isDark = isDarkDetail)
+                PostDetailAppBar(onBack = onBack, glassState = postDetailGlassState, isDark = isDarkDetail)
                 VistaMiniPlayerHost(glassState = postDetailGlassState)
             }
         }
@@ -417,12 +425,14 @@ internal fun PostDetailContent(
 @Composable
 private fun PostDetailAppBar(
     onBack: () -> Unit,
+    glassState: VistaGlassState,
     isDark: Boolean = false,
 ) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(56.dp),
+            .height(56.dp)
+            .padding(horizontal = 12.dp),
     ) {
         Text(
             text = "جزئیات پست",
@@ -430,25 +440,16 @@ private fun PostDetailAppBar(
             fontSize = 18.sp,
             fontWeight = FontWeight.Bold,
         )
-        BackArrow(
+        VistaGlassCircleAction(
+            glassState = glassState,
+            isDark = isDark,
+            onClick = onBack,
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .padding(horizontal = 12.dp)
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(
-                    if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.04f),
-                    CircleShape,
-                )
-                .border(
-                    width = 0.6.dp,
-                    color = if (isDark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.72f),
-                    shape = CircleShape,
-                )
-                .clickable(onClick = onBack)
-                .padding(9.dp)
                 .testTag(PostDetailTestTags.Back),
-        )
+        ) {
+            BackArrow(modifier = Modifier.size(20.dp))
+        }
     }
 }
 

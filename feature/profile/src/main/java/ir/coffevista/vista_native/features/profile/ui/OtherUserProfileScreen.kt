@@ -14,12 +14,19 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.luminance
 import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassScrollSync
+import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassState
 import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassTokens
 import ir.coffevista.vista_native.core.designsystem.glass.rememberVistaGlassState
 import ir.coffevista.vista_native.core.designsystem.glass.vistaGlass
+import ir.coffevista.vista_native.core.designsystem.glass.vistaGlassHalo
 import ir.coffevista.vista_native.core.designsystem.glass.vistaGlassSource
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -332,28 +339,36 @@ internal fun OtherUserProfileContent(
         }
 
         if (!showAccountDetails) {
+            val glassPillTint = if (isDarkOtherProfile) Color(0xFF16191E) else Color(0xFFFFFFFF)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .vistaGlass(
-                        state = otherProfileGlassState,
-                        shape = RectangleShape,
-                        tint = if (isDarkOtherProfile) androidx.compose.ui.graphics.Color(0xFF16191E) else androidx.compose.ui.graphics.Color(0xFFFFFFFF),
-                        isDark = isDarkOtherProfile,
-                        blurRadius = VistaGlassTokens.BarBlur,
-                        tintAlphaOverride = if (isDarkOtherProfile) 0.58f else 0.62f,
-                        drawHighlight = true,
-                        rimWidth = 0.dp,
-                        shadowElevation = 3.dp,
-                    ),
+                    .align(Alignment.TopCenter),
             ) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(topBarHeight + 30.dp)
+                        .vistaGlassHalo(
+                            state = otherProfileGlassState,
+                            isDark = isDarkOtherProfile,
+                            tint = if (isDarkOtherProfile) Color(0xFF0E1115) else Color(0xFFFFFFFF),
+                            blurRadius = 24.dp,
+                            startOffsetFraction = 0f,
+                            maxAlpha = if (isDarkOtherProfile) 0.92f else 0.90f,
+                            fromTop = true,
+                        ),
+                )
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding(),
                 ) {
                     OtherProfileAppBar(
+                        glassState = otherProfileGlassState,
+                        isDark = isDarkOtherProfile,
+                        pillTint = glassPillTint,
                         username = state.profile?.username,
                         verified = state.profile?.isVerified == true,
                         verificationType = state.profile?.verificationType,
@@ -486,6 +501,9 @@ internal fun OtherUserProfileContent(
 
 @Composable
 private fun OtherProfileAppBar(
+    glassState: VistaGlassState,
+    isDark: Boolean,
+    pillTint: Color,
     username: String?,
     verified: Boolean,
     verificationType: String? = null,
@@ -496,32 +514,38 @@ private fun OtherProfileAppBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(56.dp),
+            .height(56.dp)
+            .padding(horizontal = 14.dp),
     ) {
         Row(
             modifier = Modifier
                 .align(Alignment.Center)
-                .padding(horizontal = 64.dp),
+                .padding(horizontal = 56.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = username ?: "نمایه",
+                text = username?.takeIf { it.isNotBlank() } ?: "نمایه",
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                fontSize = 20.sp,
+                fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
             )
             if (verified) {
                 VerificationBadgeIcon(
                     isVerified = true,
                     verificationType = verificationType,
                     role = role,
-                    size = 18.dp,
-                    modifier = Modifier.padding(start = 4.dp),
+                    size = 17.dp,
+                    modifier = Modifier.padding(start = 5.dp),
                 )
             }
         }
-        IconButton(
+
+        ProfileGlassCircleButton(
+            glassState = glassState,
+            isDark = isDark,
+            pillTint = pillTint,
             onClick = onBack,
             modifier = Modifier
                 .align(Alignment.CenterStart)
@@ -530,26 +554,25 @@ private fun OtherProfileAppBar(
             Icon(
                 imageVector = ImageVector.vectorResource(R.drawable.ic_profile_back),
                 contentDescription = "بازگشت",
+                modifier = Modifier.size(20.dp),
                 tint = MaterialTheme.colorScheme.onBackground,
             )
         }
-        IconButton(
+
+        ProfileGlassCircleButton(
+            glassState = glassState,
+            isDark = isDark,
+            pillTint = pillTint,
             onClick = onMoreClick,
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 4.dp),
+            modifier = Modifier.align(Alignment.CenterEnd),
         ) {
             Icon(
                 imageVector = ImageVector.vectorResource(R.drawable.ic_profile_more),
                 contentDescription = "گزینه‌های بیشتر",
+                modifier = Modifier.size(20.dp),
                 tint = MaterialTheme.colorScheme.onBackground,
             )
         }
-        HorizontalDivider(
-            modifier = Modifier.align(Alignment.BottomCenter),
-            thickness = .5.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-        )
     }
 }
 
@@ -586,7 +609,7 @@ private fun OtherProfileActions(
             primary = profile.followState == FollowState.NotFollowing,
             pending = pending != null,
             modifier = Modifier
-                .weight(1f)
+                .weight(1.1f)
                 .testTag(OtherProfileTestTags.FollowButton),
         )
         if (profile.messagePrivacy != "nobody") {
@@ -599,7 +622,7 @@ private fun OtherProfileActions(
         if (onAnalyzeAi != null && !profile.isPrivate) {
             VistaAiProfileButton(
                 onClick = onAnalyzeAi,
-                modifier = Modifier.weight(0.95f),
+                modifier = Modifier.weight(0.78f),
             )
         }
     }

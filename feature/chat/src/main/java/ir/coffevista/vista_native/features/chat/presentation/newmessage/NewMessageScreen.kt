@@ -18,10 +18,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Lock
@@ -29,18 +29,14 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +49,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import ir.coffevista.vista_native.core.designsystem.component.VistaGlassScreenScaffold
 import ir.coffevista.vista_native.core.designsystem.component.rememberBufferedTextState
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -86,7 +83,6 @@ fun NewMessageRoute(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NewMessageScreen(
     state: NewMessageUiState,
@@ -99,44 +95,37 @@ fun NewMessageScreen(
     onRetry: () -> Unit = {},
     onUser: (ChatUser) -> Unit,
     onCreateGroup: () -> Unit = {},
-) = CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides LayoutDirection.Rtl) {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        when {
-                            state.isGroupMode -> "گروه جدید"
-                            state.isSecretMode -> "گفتگوی محرمانه"
-                            else -> "پیام جدید"
-                        },
-                        color = if (state.isSecretMode) ColorSecret else MaterialTheme.colorScheme.onSurface,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                },
-                navigationIcon = {
-                    CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "بازگشت", modifier = Modifier.size(20.dp))
-                        }
-                    }
-                },
-                actions = {
-                    if (state.isGroupMode) {
-                        TextButton(
-                            onClick = onCreateGroup,
-                            enabled = !state.isCreatingGroup && state.groupName.isNotBlank() && state.selectedUserIds.isNotEmpty(),
-                        ) {
-                            if (state.isCreatingGroup) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                            else Text("ایجاد", fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                },
-            )
+) {
+    val listState = rememberLazyListState()
+    VistaGlassScreenScaffold(
+        title = when {
+            state.isGroupMode -> "گروه جدید"
+            state.isSecretMode -> "گفتگوی محرمانه"
+            else -> "پیام جدید"
         },
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
+        onBack = onBack,
+        scrollableState = listState,
+        layoutDirection = LayoutDirection.Rtl,
+        useGroupedCanvas = false,
+        actions = if (state.isGroupMode) {
+            { _, _ ->
+                TextButton(
+                    onClick = onCreateGroup,
+                    enabled = !state.isCreatingGroup && state.groupName.isNotBlank() && state.selectedUserIds.isNotEmpty(),
+                ) {
+                    if (state.isCreatingGroup) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    else Text("ایجاد", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        } else {
+            null
+        },
+    ) { topPadding, bottomPadding, _ ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(top = topPadding),
+        ) {
             sharedContentSummary?.takeIf(String::isNotBlank)?.let { summary ->
                 Row(
                     modifier = Modifier
@@ -271,7 +260,11 @@ fun NewMessageScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    else -> LazyColumn(Modifier.fillMaxSize()) {
+                    else -> LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(bottom = bottomPadding),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
                         items(state.visibleUsers, key = ChatUser::id) { user ->
                             NewMessageUserRow(
                                 user = user,

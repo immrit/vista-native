@@ -109,6 +109,7 @@ import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassState
 import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassTokens
 import ir.coffevista.vista_native.core.designsystem.glass.rememberVistaGlassState
 import ir.coffevista.vista_native.core.designsystem.glass.vistaGlass
+import ir.coffevista.vista_native.core.designsystem.glass.vistaGlassHalo
 import ir.coffevista.vista_native.core.designsystem.glass.vistaGlassSource
 import ir.coffevista.vista_native.core.designsystem.R as DesignSystemR
 import ir.coffevista.vista_native.features.feed.data.FollowRequestActionResult
@@ -259,22 +260,28 @@ internal fun NotificationsScreenContent(
                 }
             }
 
+            val notifBg = MaterialTheme.colorScheme.background
+            val notifPillTint = ir.coffevista.vista_native.core.designsystem.component.rememberVistaScreenColors().glassPillTint
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .vistaGlass(
-                        state = notificationsGlassState,
-                        shape = RectangleShape,
-                        tint = if (isDarkNotif) Color(0xFF16191E) else Color.White,
-                        isDark = isDarkNotif,
-                        blurRadius = VistaGlassTokens.BarBlur,
-                        tintAlphaOverride = if (isDarkNotif) 0.58f else 0.62f,
-                        drawHighlight = true,
-                        rimWidth = 0.dp,
-                        shadowElevation = 3.dp,
-                    ),
+                    .align(Alignment.TopCenter),
             ) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(154.dp)
+                        .vistaGlassHalo(
+                            state = notificationsGlassState,
+                            isDark = isDarkNotif,
+                            tint = notifBg,
+                            blurRadius = 24.dp,
+                            startOffsetFraction = 0f,
+                            maxAlpha = 0.94f,
+                            fromTop = true,
+                        ),
+                )
                 Column(modifier = Modifier.fillMaxWidth()) {
                     TopAppBar(
                         title = {
@@ -286,12 +293,24 @@ internal fun NotificationsScreenContent(
                             )
                         },
                         navigationIcon = {
-                            IconButton(onClick = onBack) {
+                            ir.coffevista.vista_native.core.designsystem.component.VistaGlassCircleAction(
+                                glassState = notificationsGlassState,
+                                isDark = isDarkNotif,
+                                pillTint = notifPillTint,
+                                onClick = onBack,
+                                modifier = Modifier.padding(start = 8.dp),
+                            ) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "بازگشت")
                             }
                         },
                         actions = {
-                            IconButton(onClick = onMarkAllAsRead) {
+                            ir.coffevista.vista_native.core.designsystem.component.VistaGlassCircleAction(
+                                glassState = notificationsGlassState,
+                                isDark = isDarkNotif,
+                                pillTint = notifPillTint,
+                                onClick = onMarkAllAsRead,
+                                modifier = Modifier.padding(end = 8.dp),
+                            ) {
                                 Icon(Icons.Default.DoneAll, contentDescription = "علامت‌گذاری همه به عنوان خوانده شده")
                             }
                         },

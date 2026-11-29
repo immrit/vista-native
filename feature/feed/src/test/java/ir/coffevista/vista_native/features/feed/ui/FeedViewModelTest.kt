@@ -246,6 +246,24 @@ class FeedViewModelTest {
         assertEquals("hashtag_click", repository.behaviorEvents.single().eventType)
     }
 
+    @Test
+    fun selectTabUpdatesActiveTabStateAndCustomHashtagTopic() = runTest(dispatcher) {
+        repository.emit("account-a", listOf(post("for-you-1")), hasMore = true)
+        val viewModel = FeedViewModel(repository, storyRepository, auth)
+        advanceUntilIdle()
+
+        viewModel.selectTab("music")
+        advanceUntilIdle()
+        assertEquals("music", viewModel.selectedTabId.value)
+        assertEquals(FeedKind.Explore, viewModel.selectedKind.value)
+        assertTrue(viewModel.tabStates.value.containsKey("music"))
+
+        viewModel.addCustomHashtagTopic("#پادکست")
+        advanceUntilIdle()
+        assertEquals("tag:پادکست", viewModel.selectedTabId.value)
+        assertTrue(viewModel.visibleTabs.value.any { it.id == "tag:پادکست" && it.title == "#پادکست" })
+    }
+
     private fun signedIn() = AuthenticationState.SignedIn(
         AuthenticatedContext(
             userId = "account-a",

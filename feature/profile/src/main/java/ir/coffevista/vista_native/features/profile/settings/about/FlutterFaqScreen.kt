@@ -5,10 +5,12 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,9 +21,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Chat
@@ -39,16 +41,12 @@ import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,9 +59,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ir.coffevista.vista_native.core.designsystem.component.rememberVistaScreenColors
+import ir.coffevista.vista_native.features.profile.settings.components.VistaSettingsGlassScaffold
 
 internal data class FlutterFaqItem(
     val category: String,
@@ -71,7 +70,6 @@ internal data class FlutterFaqItem(
     val answer: String,
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FAQScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     var searchQuery by remember { mutableStateOf("") }
@@ -85,37 +83,25 @@ fun FAQScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         }
     }
 
-    CompositionLocalProvider(LocalLayoutDirection provides LocalLayoutDirection.current) {
-        Scaffold(
-            modifier = modifier.fillMaxSize(),
-            topBar = {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = "سوالات متداول",
-                            modifier = Modifier.fillMaxWidth(),
-                            textAlign = TextAlign.Center,
-                        )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "بازگشت")
-                        }
-                    },
-                )
-            },
-        ) { paddingValues ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues),
-            ) {
+    val listState = rememberLazyListState()
+    VistaSettingsGlassScaffold(
+        title = "سوالات متداول",
+        onBack = onBack,
+        scrollableState = listState,
+        layoutDirection = LocalLayoutDirection.current,
+        modifier = modifier,
+    ) { topPadding, bottomPadding, _ ->
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = topPadding + 6.dp, bottom = bottomPadding, start = 16.dp, end = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item(key = "search_bar") {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text("جستجو در سوالات...") },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     trailingIcon = if (searchQuery.isNotEmpty()) {
@@ -124,13 +110,14 @@ fun FAQScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                         null
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                 )
-                if (searchQuery.isEmpty()) {
+            }
+            if (searchQuery.isEmpty()) {
+                item(key = "categories") {
                     LazyRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
                     ) {
                         items(flutterFaqCategories) { category ->
                             // Flutter renders category chips as informational (not selected/filtering).
@@ -138,20 +125,14 @@ fun FAQScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                         }
                     }
                 }
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    items(filteredItems, key = { it.question }) { item ->
-                        val sourceIndex = flutterFaqItems.indexOf(item)
-                        FlutterFaqCard(
-                            item = item,
-                            expanded = expanded[sourceIndex] == true,
-                            onToggle = { expanded[sourceIndex] = expanded[sourceIndex] != true },
-                        )
-                    }
-                }
+            }
+            items(filteredItems, key = { it.question }) { item ->
+                val sourceIndex = flutterFaqItems.indexOf(item)
+                FlutterFaqCard(
+                    item = item,
+                    expanded = expanded[sourceIndex] == true,
+                    onToggle = { expanded[sourceIndex] = expanded[sourceIndex] != true },
+                )
             }
         }
     }
@@ -160,11 +141,13 @@ fun FAQScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
 @Composable
 private fun FlutterFaqCard(item: FlutterFaqItem, expanded: Boolean, onToggle: () -> Unit) {
     val presentation = faqPresentation(item.category)
+    val colors = rememberVistaScreenColors()
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = colors.card),
+        border = BorderStroke(0.6.dp, colors.cardBorder),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(modifier = Modifier.clickable(onClick = onToggle).padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

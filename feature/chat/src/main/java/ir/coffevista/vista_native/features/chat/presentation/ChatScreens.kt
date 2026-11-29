@@ -174,7 +174,10 @@ import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Keyboard
 import ir.coffevista.vista_native.core.designsystem.component.VistaEmojiText
 import ir.coffevista.vista_native.core.designsystem.component.VistaEmoji
+import ir.coffevista.vista_native.core.designsystem.component.VistaGlassCircleAction
 import ir.coffevista.vista_native.core.designsystem.component.rememberVistaHaptics
+import ir.coffevista.vista_native.core.designsystem.component.rememberVistaScreenColors
+import ir.coffevista.vista_native.core.designsystem.glass.vistaGlassHalo
 import ir.coffevista.vista_native.features.chat.domain.repository.ChatResult
 import ir.coffevista.vista_native.features.chat.presentation.components.EmojiCursorHelper
 import ir.coffevista.vista_native.features.chat.presentation.components.saveChatAttachmentToDevice
@@ -232,16 +235,12 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
-import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
@@ -533,91 +532,117 @@ fun ConversationListScreen(
                         }
                     },
                 )
-            } else TopAppBar(
-                modifier = Modifier.vistaGlass(
-                    state = conversationsGlassState,
-                    shape = androidx.compose.ui.graphics.RectangleShape,
-                    tint = if (isDarkConversations) Color(0xFF16191E) else Color(0xFFFFFFFF),
-                    isDark = isDarkConversations,
-                    blurRadius = VistaGlassTokens.BarBlur,
-                    tintAlphaOverride = if (isDarkConversations) 0.58f else 0.62f,
-                    drawHighlight = true,
-                    rimWidth = 0.dp,
-                    shadowElevation = 3.dp,
-                ),
-                colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                ),
-                title = {
-                    if (searchVisible) {
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                color = MaterialTheme.colorScheme.onSurface,
-                            ),
-                            decorationBox = { field ->
-                                Box(contentAlignment = Alignment.CenterStart) {
-                                    if (searchQuery.isEmpty()) {
-                                        Text("جستجو...", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else Box(modifier = Modifier.fillMaxWidth()) {
+                val chatListColors = rememberVistaScreenColors(useGroupedCanvas = false)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(106.dp)
+                        .vistaGlassHalo(
+                            state = conversationsGlassState,
+                            isDark = isDarkConversations,
+                            tint = MaterialTheme.colorScheme.background,
+                            blurRadius = 24.dp,
+                            startOffsetFraction = 0f,
+                            maxAlpha = 0.94f,
+                            fromTop = true,
+                        ),
+                )
+                TopAppBar(
+                    colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                    ),
+                    title = {
+                        if (searchVisible) {
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                ),
+                                decorationBox = { field ->
+                                    Box(contentAlignment = Alignment.CenterStart) {
+                                        if (searchQuery.isEmpty()) {
+                                            Text("جستجو...", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        field()
                                     }
-                                    field()
+                                },
+                            )
+                        } else {
+                            Text(
+                                if (state.includeArchived) "گفتگوهای بایگانی" else "پیام‌ها",
+                                Modifier.semantics { heading() },
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    },
+                    navigationIcon = {
+                        if (state.includeArchived) {
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                VistaGlassCircleAction(
+                                    glassState = conversationsGlassState,
+                                    isDark = isDarkConversations,
+                                    pillTint = chatListColors.glassPillTint,
+                                    onClick = { onShowArchived(false) },
+                                    modifier = Modifier.padding(start = 6.dp),
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "بازگشت")
                                 }
-                            },
-                        )
-                    } else {
-                        Text(
-                            if (state.includeArchived) "گفتگوهای بایگانی" else "پیام‌ها",
-                            Modifier.semantics { heading() },
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                },
-                navigationIcon = {
-                    if (state.includeArchived) {
-                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            IconButton(onClick = { onShowArchived(false) }) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "بازگشت")
                             }
                         }
-                    }
-                },
-                actions = {
-                    ConnectionStatusIndicator(state.connectionState)
-                    IconButton(
-                        onClick = {
-                            searchVisible = !searchVisible
-                            if (!searchVisible) searchQuery = ""
-                        },
-                    ) {
-                        Icon(Icons.Default.Search, contentDescription = if (searchVisible) "بستن جستجو" else "جستجو")
-                    }
-                    Box {
-                        IconButton(onClick = { menuVisible = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "گزینه‌های پیام‌ها")
+                    },
+                    actions = {
+                        ConnectionStatusIndicator(state.connectionState)
+                        VistaGlassCircleAction(
+                            glassState = conversationsGlassState,
+                            isDark = isDarkConversations,
+                            pillTint = chatListColors.glassPillTint,
+                            onClick = {
+                                searchVisible = !searchVisible
+                                if (!searchVisible) searchQuery = ""
+                            },
+                            modifier = Modifier.padding(end = 6.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.Search,
+                                contentDescription = if (searchVisible) "بستن جستجو" else "جستجو",
+                            )
                         }
-                        VistaPopupMenu(
-                            expanded = menuVisible,
-                            onDismissRequest = { menuVisible = false },
-                            items = listOf(
-                                VistaActionItem(
-                                    label = if (state.includeArchived) "گفتگوهای اصلی" else "گفتگوهای بایگانی",
-                                    icon = VistaIcons.Archive,
-                                    onClick = { onShowArchived(!state.includeArchived) },
+                        Box {
+                            VistaGlassCircleAction(
+                                glassState = conversationsGlassState,
+                                isDark = isDarkConversations,
+                                pillTint = chatListColors.glassPillTint,
+                                onClick = { menuVisible = true },
+                                modifier = Modifier.padding(end = 8.dp),
+                            ) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "گزینه‌های پیام‌ها")
+                            }
+                            VistaPopupMenu(
+                                expanded = menuVisible,
+                                onDismissRequest = { menuVisible = false },
+                                items = listOf(
+                                    VistaActionItem(
+                                        label = if (state.includeArchived) "گفتگوهای اصلی" else "گفتگوهای بایگانی",
+                                        icon = VistaIcons.Archive,
+                                        onClick = { onShowArchived(!state.includeArchived) },
+                                    ),
+                                    VistaActionItem(
+                                        label = "گفتگوی محرمانه جدید",
+                                        icon = VistaIcons.Lock,
+                                        onClick = onNewSecretChat,
+                                    ),
                                 ),
-                                VistaActionItem(
-                                    label = "گفتگوی محرمانه جدید",
-                                    icon = VistaIcons.Lock,
-                                    onClick = onNewSecretChat,
-                                ),
-                            ),
-                        )
-                    }
-                },
-            )
+                            )
+                        }
+                    },
+                )
+            }
             VistaMiniPlayerHost(glassState = conversationsGlassState)
             }
         },
@@ -5961,21 +5986,20 @@ private fun GroupDetailsSheet(
                     else -> emptyList()
                 }
 
-                TabRow(selectedTabIndex = selectedTabIndex) {
-                    tabs.forEachIndexed { index, title ->
-                        val count = when(index) {
-                            0 -> mediaMessages.size
-                            1 -> fileMessages.size
-                            2 -> audioMessages.size
-                            else -> 0
-                        }
-                        Tab(
-                            selected = selectedTabIndex == index,
-                            onClick = { selectedTabIndex = index },
-                            text = { Text("$title ($count)") }
-                        )
+                val pillTitles = tabs.mapIndexed { index, title ->
+                    val count = when (index) {
+                        0 -> mediaMessages.size
+                        1 -> fileMessages.size
+                        2 -> audioMessages.size
+                        else -> 0
                     }
+                    "$title ($count)"
                 }
+                ir.coffevista.vista_native.core.designsystem.component.VistaPillTabRow(
+                    titles = pillTitles,
+                    selectedIndex = selectedTabIndex,
+                    onTabSelected = { selectedTabIndex = it },
+                )
 
                 Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
                     if (currentList.isEmpty()) {
@@ -8194,24 +8218,24 @@ private fun PartnerProfileSheet(
 
             Spacer(Modifier.height(20.dp))
 
-            ScrollableTabRow(selectedTabIndex = selectedTabIndex, edgePadding = 4.dp) {
-                tabs.forEachIndexed { index, title ->
-                    val count = when(index) {
-                        0 -> postMessages.size
-                        1 -> mediaMessages.size
-                        2 -> fileMessages.size
-                        3 -> linkMessages.size
-                        4 -> audioMessages.size
-                        5 -> gifMessages.size
-                        else -> 0
-                    }
-                    Tab(
-                        selected = selectedTabIndex == index,
-                        onClick = { selectedTabIndex = index },
-                        text = { Text(if (index == 6) title else "$title ($count)") }
-                    )
+            val profileTabTitles = tabs.mapIndexed { index, title ->
+                val count = when (index) {
+                    0 -> postMessages.size
+                    1 -> mediaMessages.size
+                    2 -> fileMessages.size
+                    3 -> linkMessages.size
+                    4 -> audioMessages.size
+                    5 -> gifMessages.size
+                    else -> 0
                 }
+                if (index == 6) title else "$title ($count)"
             }
+            ir.coffevista.vista_native.core.designsystem.component.VistaPillTabRow(
+                titles = profileTabTitles,
+                selectedIndex = selectedTabIndex,
+                onTabSelected = { selectedTabIndex = it },
+                scrollable = true,
+            )
 
             Box(modifier = Modifier.fillMaxWidth().height(190.dp), contentAlignment = Alignment.Center) {
                 if (currentList.isEmpty()) {

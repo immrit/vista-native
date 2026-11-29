@@ -168,6 +168,19 @@ data class RemotePricingPlanMeta(
     val recommended: Boolean = false,
 )
 
+data class RemoteFeedTopic(
+    val key: String,
+    val title: String,
+    val icon: String = "",
+    val kind: String = "topic",
+    val mediaType: String = "",
+    val tags: List<String> = emptyList(),
+    val enabled: Boolean = true,
+    val pinnedByDefault: Boolean = true,
+    val sortOrder: Int = 0,
+    val accentHex: String = "",
+)
+
 data class RemoteConfigSnapshot(
     val version: Long = 1L,
     val tiers: Map<String, RemoteTierLimits> = emptyMap(),
@@ -184,6 +197,7 @@ data class RemoteConfigSnapshot(
     val navigationSlots: List<RemoteNavigationSlot> = emptyList(),
     val navigationShowLabels: Boolean = false,
     val copyOverrides: RemoteCopyOverrides = RemoteCopyOverrides(),
+    val feedTopics: List<RemoteFeedTopic> = emptyList(),
     val paymentGateway: String = "store",
     val pricingMeta: Map<String, RemotePricingPlanMeta> = emptyMap(),
     val premiumFeatures: List<String> = emptyList(),
@@ -648,6 +662,27 @@ internal fun parseRemoteConfigSnapshot(obj: JsonObject): RemoteConfigSnapshot {
         composerPlaceholder = (copyObj?.get("composer_placeholder") as? JsonPrimitive)?.contentOrNull.orEmpty(),
     )
 
+    val feedTopics = (uiObj?.get("feed_topics") as? JsonArray)?.mapNotNull { elem ->
+        val t = elem as? JsonObject ?: return@mapNotNull null
+        val key = (t["key"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty)
+            ?: return@mapNotNull null
+        val tags = (t["tags"] as? JsonArray)?.mapNotNull { tagElem ->
+            (tagElem as? JsonPrimitive)?.contentOrNull?.trim()?.removePrefix("#")?.takeIf(String::isNotEmpty)
+        }.orEmpty()
+        RemoteFeedTopic(
+            key = key,
+            title = (t["title"] as? JsonPrimitive)?.contentOrNull.orEmpty().ifBlank { key },
+            icon = (t["icon"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+            kind = (t["kind"] as? JsonPrimitive)?.contentOrNull.orEmpty().ifBlank { "topic" },
+            mediaType = (t["media_type"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+            tags = tags,
+            enabled = (t["enabled"] as? JsonPrimitive)?.booleanOrNull ?: true,
+            pinnedByDefault = (t["pinned_by_default"] as? JsonPrimitive)?.booleanOrNull ?: true,
+            sortOrder = (t["sort_order"] as? JsonPrimitive)?.intOrNull ?: 0,
+            accentHex = (t["accent_hex"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+        )
+    }.orEmpty()
+
     val pricingObj = obj["pricing"] as? JsonObject
     val paymentGateway = when ((pricingObj?.get("payment_gateway") as? JsonPrimitive)?.contentOrNull?.trim()?.lowercase()) {
         "zibal" -> "zibal"
@@ -682,6 +717,7 @@ internal fun parseRemoteConfigSnapshot(obj: JsonObject): RemoteConfigSnapshot {
         navigationSlots = navigationSlots,
         navigationShowLabels = navigationShowLabels,
         copyOverrides = copyOverrides,
+        feedTopics = feedTopics,
         paymentGateway = paymentGateway,
         pricingMeta = pricingMeta,
         premiumFeatures = premiumFeatures,

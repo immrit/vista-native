@@ -7,22 +7,26 @@ import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,7 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.EditNote
@@ -47,25 +51,16 @@ import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -77,13 +72,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -101,6 +94,12 @@ import ir.coffevista.vista_native.core.designsystem.billing.MyketActivityParseRe
 import ir.coffevista.vista_native.core.designsystem.billing.MyketBillingClient
 import ir.coffevista.vista_native.core.designsystem.billing.MyketBuyLaunchResult
 import ir.coffevista.vista_native.core.designsystem.component.VistaCoinIcon
+import ir.coffevista.vista_native.core.designsystem.component.rememberVistaHaptics
+import ir.coffevista.vista_native.core.designsystem.component.rememberVistaScreenColors
+import ir.coffevista.vista_native.core.designsystem.motion.vistaPressScale
+import ir.coffevista.vista_native.features.profile.settings.components.VistaSettingsDivider
+import ir.coffevista.vista_native.features.profile.settings.components.VistaSettingsGlassScaffold
+import ir.coffevista.vista_native.features.profile.settings.components.VistaSettingsGroup
 import ir.coffevista.vista_native.features.profile.settings.components.VistaSettingsSection
 import kotlinx.coroutines.launch
 
@@ -139,17 +138,15 @@ fun PricingScreen(
     onConsumePaymentCallbackQuery: () -> Unit = {},
     viewModel: PricingViewModel = hiltViewModel(),
 ) {
-    val goldGradient = Brush.linearGradient(
-        colors = listOf(Color(0xFFFFD54F), Color(0xFFFFB300), Color(0xFFFFA000)),
-    )
-
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val plans = uiState.plans
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val storeChannel = uiState.storeChannel
     val activeGateway = uiState.activeGateway
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val screenColors = rememberVistaScreenColors()
+    val isDark = screenColors.isDark
+    val haptics = rememberVistaHaptics()
 
     val features = listOf(
         PremiumFeatureUiModel(
@@ -491,205 +488,293 @@ fun PricingScreen(
         }
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "badgePulse")
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 0.98f,
-        targetValue = 1.02f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1200),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "pulse",
-    )
+    val scrollState = rememberScrollState()
+    val champagneGold = if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
 
-    CompositionLocalProvider(LocalLayoutDirection provides LocalLayoutDirection.current) {
-        Scaffold(
-            modifier = modifier.fillMaxSize(),
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            containerColor = MaterialTheme.colorScheme.background,
-            topBar = {
+    VistaSettingsGlassScaffold(
+        title = "ویستا پریمیوم",
+        onBack = onBack,
+        snackbarHostState = snackbarHostState,
+        scrollableState = scrollState,
+        bottomBar = if (selectedTab == 0) {
+            { _, _ ->
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surface),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
-                    TopAppBar(
-                        title = {
-                            Text(
-                                text = "ویستا پریمیوم",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.Bold,
-                                ),
-                                modifier = Modifier.fillMaxWidth(),
-                                textAlign = TextAlign.Center,
-                            )
-                        },
-                        navigationIcon = {
-                            IconButton(onClick = onBack) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "بازگشت",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                )
+                    val ctaBg = if (isDark) Color(0xFFFBBF24) else Color(0xFF111318)
+                    val ctaFg = if (isDark) Color(0xFF1A1405) else Color.White
+                    val disabledBg = if (isDark) Color(0xFF232730) else Color(0xFFE5E7EB)
+                    val disabledFg = if (isDark) Color(0xFF9CA3AF) else Color(0xFF6B7280)
+                    Button(
+                        onClick = {
+                            haptics.tap()
+                            if (uiState.pendingStoreVerification != null) {
+                                viewModel.retryBazaarVerification()
+                            } else {
+                                showPaymentConfirmation = true
                             }
                         },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = Color.Transparent,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .vistaPressScale(0.98f),
+                        shape = RoundedCornerShape(26.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ctaBg,
+                            contentColor = ctaFg,
+                            disabledContainerColor = disabledBg,
+                            disabledContentColor = disabledFg,
                         ),
-                    )
-                }
-            },
-        ) { paddingValues ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                val tabs = listOf("اشتراک ویژه", "بسته‌های سکه")
-                TabRow(
-                    selectedTabIndex = selectedTab.coerceIn(0, 1),
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    contentColor = Color(0xFFFFA000),
-                ) {
-                    tabs.forEachIndexed { index, title ->
-                        Tab(
-                            selected = selectedTab == index,
-                            onClick = { selectedTab = index },
-                            text = {
-                                Text(
-                                    text = title,
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = if (selectedTab == index) FontWeight.Bold else FontWeight.Normal,
-                                        fontSize = 13.sp,
-                                    ),
-                                )
-                            },
-                        )
+                        enabled = !uiState.isLoading && selectedPlan != null && !uiState.isRequestingPayment && !uiState.isVerifyingPayment,
+                    ) {
+                        if (uiState.isRequestingPayment || uiState.isVerifyingPayment) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = ctaFg,
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            val retryStoreTitle = if (uiState.pendingStoreVerification?.first == StoreChannel.Myket) {
+                                "تایید مجدد خرید مایکت"
+                            } else {
+                                "تایید مجدد خرید بازار"
+                            }
+                            Text(
+                                text = when {
+                                    uiState.pendingStoreVerification != null -> retryStoreTitle
+                                    uiState.isLoading -> "در حال دریافت پلن‌ها..."
+                                    else -> selectedPlan?.let { "فعال‌سازی ${it.title} • ${it.price}" }
+                                        ?: "کاتالوگ اشتراک در دسترس نیست"
+                                },
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                ),
+                            )
+                        }
                     }
                 }
+            }
+        } else {
+            null
+        },
+        modifier = modifier,
+    ) { topContentPadding, bottomContentPadding, _ ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(top = topContentPadding, bottom = bottomContentPadding),
+        ) {
+            // Spring-animated segmented pill tab switcher
+            val tabs = listOf("اشتراک ویژه", "بسته‌های سکه")
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(100.dp))
+                    .background(screenColors.card)
+                    .border(0.6.dp, screenColors.cardBorder, RoundedCornerShape(100.dp))
+                    .padding(4.dp),
+            ) {
+                val segmentWidth = maxWidth / 2f
+                val indicatorOffset by animateDpAsState(
+                    targetValue = segmentWidth * selectedTab.coerceIn(0, 1),
+                    animationSpec = spring(
+                        stiffness = Spring.StiffnessMediumLow,
+                        dampingRatio = 0.85f,
+                    ),
+                    label = "pricing-tab-indicator",
+                )
+                Box(
+                    modifier = Modifier
+                        .offset(x = indicatorOffset)
+                        .width(segmentWidth)
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(100.dp))
+                        .background(
+                            if (isDark) Color(0xFF232834) else Color(0xFFF1F3F6),
+                        ),
+                )
+                Row(modifier = Modifier.fillMaxSize()) {
+                    tabs.forEachIndexed { index, title ->
+                        val isSelected = selectedTab == index
+                        val labelColor by animateColorAsState(
+                            targetValue = if (isSelected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
+                            label = "pricing-tab-color-$index",
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(100.dp))
+                                .clickable {
+                                    haptics.tap()
+                                    selectedTab = index
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = title,
+                                fontSize = 13.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = labelColor,
+                            )
+                        }
+                    }
+                }
+            }
 
-                when (selectedTab) {
-                    0 -> {
+            Spacer(modifier = Modifier.height(10.dp))
+
+            when (selectedTab) {
+                0 -> {
+                    // Obsidian & Champagne-Gold Hero
+                    val heroBg = if (isDark) Color(0xFF13161F) else Color(0xFFFFFCF3)
+                    val heroBorder = if (isDark) Color(0x3AFBBF24) else Color(0x36D97706)
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        shape = RoundedCornerShape(24.dp),
+                        color = heroBg,
+                        border = BorderStroke(0.8.dp, heroBorder),
+                    ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp)
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(goldGradient)
-                                .padding(24.dp),
+                                .padding(horizontal = 20.dp, vertical = 22.dp),
                             contentAlignment = Alignment.Center,
                         ) {
+                            Canvas(modifier = Modifier.matchParentSize()) {
+                                val center = Offset(size.width / 2f, size.height * 0.35f)
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(
+                                            champagneGold.copy(alpha = if (isDark) 0.16f else 0.10f),
+                                            Color.Transparent,
+                                        ),
+                                        center = center,
+                                        radius = size.maxDimension * 0.55f,
+                                    ),
+                                    center = center,
+                                    radius = size.maxDimension * 0.55f,
+                                )
+                            }
+
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Box(
                                     modifier = Modifier
-                                        .size(72.dp)
+                                        .size(60.dp)
                                         .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.25f)),
+                                        .background(champagneGold.copy(alpha = if (isDark) 0.18f else 0.13f))
+                                        .border(1.dp, champagneGold.copy(alpha = 0.35f), CircleShape),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.Verified,
                                         contentDescription = null,
-                                        tint = Color(0xFF5D4037),
-                                        modifier = Modifier.size(44.dp),
+                                        tint = champagneGold,
+                                        modifier = Modifier.size(30.dp),
                                     )
                                 }
 
-                                Spacer(modifier = Modifier.height(14.dp))
+                                Spacer(modifier = Modifier.height(12.dp))
 
                                 Text(
                                     text = "ویستا پریمیوم",
                                     style = MaterialTheme.typography.headlineSmall.copy(
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = Color(0xFF3E2723),
-                                        fontSize = 22.sp,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        fontSize = 21.sp,
                                     ),
                                 )
 
-                                Spacer(modifier = Modifier.height(6.dp))
+                                Spacer(modifier = Modifier.height(5.dp))
 
                                 Text(
-                                    text = "تجربه‌ای فراتر از استاندارد با امکانات ویژه + Vista AI",
+                                    text = "تجربه‌ای فراتر از استاندارد با نشان طلایی و Vista AI",
                                     style = MaterialTheme.typography.bodyMedium.copy(
-                                        color = Color(0xFF4E342E),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         fontSize = 13.sp,
                                     ),
                                     textAlign = TextAlign.Center,
                                 )
                             }
                         }
+                    }
 
-                        Card(
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Restrained Vista AI inclusion card (palette-consistent)
+                    VistaSettingsGroup {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
-                                .padding(bottom = 12.dp),
-                            shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = Color(0xFF1E1B2E),
-                            ),
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(
+                            val aiAccent = if (isDark) Color(0xFF56CCF2) else Color(0xFF0088CC)
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(aiAccent.copy(alpha = if (isDark) 0.16f else 0.10f)),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF8B5CF6).copy(alpha = 0.25f)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = Color(0xFFC4B5FD),
-                                        modifier = Modifier.size(22.dp),
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "همراه با اشتراک برنزی Vista AI",
-                                        style = MaterialTheme.typography.titleSmall.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White,
-                                        ),
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = "دسترسی در ai.cafevista.ir، خلاصه نظرات، تحلیل پست و منشن \u2066@vista\u2069 بدون هزینه اضافه.",
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            color = Color(0xFFD1D5DB),
-                                            fontSize = 11.5.sp,
-                                            lineHeight = 18.sp,
-                                        ),
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Outlined.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = aiAccent,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(13.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "همراه با اشتراک برنزی Vista AI",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                    ),
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "دسترسی در ai.cafevista.ir، خلاصه نظرات، تحلیل پست و منشن \u2066@vista\u2069 بدون هزینه اضافه.",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 12.sp,
+                                        lineHeight = 18.sp,
+                                    ),
+                                )
                             }
                         }
+                    }
 
-                        VistaSettingsSection(title = "انتخاب پلن اشتراک")
+                    Spacer(modifier = Modifier.height(12.dp))
+                    VistaSettingsSection(title = "انتخاب پلن اشتراک")
 
-                        if (uiState.isLoading) {
-                            Text(
-                                text = "در حال دریافت کاتالوگ اشتراک…",
-                                modifier = Modifier.padding(horizontal = 20.dp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        } else if (uiState.errorMessage != null) {
-                            Text(
-                                text = uiState.errorMessage!!,
-                                modifier = Modifier.padding(horizontal = 20.dp),
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
+                    if (uiState.isLoading) {
+                        Text(
+                            text = "در حال دریافت کاتالوگ اشتراک…",
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 13.sp,
+                        )
+                    } else if (uiState.errorMessage != null) {
+                        Text(
+                            text = uiState.errorMessage!!,
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 13.sp,
+                        )
+                    }
 
-                        if (plans.isNotEmpty()) Row(
+                    if (plans.isNotEmpty()) {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp),
@@ -697,26 +782,29 @@ fun PricingScreen(
                         ) {
                             plans.forEachIndexed { index, plan ->
                                 val isSelected = selectedPlanIndex == index
-                                Card(
+                                val borderWidth by animateDpAsState(
+                                    targetValue = if (isSelected) 1.5.dp else 0.6.dp,
+                                    label = "plan-border-$index",
+                                )
+                                Surface(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .scale(if (isSelected) pulseScale else 1f)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .border(
-                                            width = if (isSelected) 2.dp else 1.dp,
-                                            color = if (isSelected) Color(0xFFFFB300) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                                            shape = RoundedCornerShape(16.dp),
-                                        )
-                                        .clickable { selectedPlanIndex = index },
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = if (isSelected) {
-                                            if (isDark) Color(0xFF28200D) else Color(0xFFFFF8E1)
-                                        } else {
-                                            MaterialTheme.colorScheme.surface
+                                        .vistaPressScale(0.96f)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .clickable {
+                                            haptics.tap()
+                                            selectedPlanIndex = index
                                         },
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = if (isSelected) {
+                                        if (isDark) Color(0xFF1D1A12) else Color(0xFFFFFBF0)
+                                    } else {
+                                        screenColors.card
+                                    },
+                                    border = BorderStroke(
+                                        borderWidth,
+                                        if (isSelected) champagneGold else screenColors.cardBorder,
                                     ),
-                                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                                 ) {
                                     Column(
                                         modifier = Modifier
@@ -725,19 +813,18 @@ fun PricingScreen(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                     ) {
                                         if (plan.badge != null) {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = Color(0xFFFFB300),
-                                                modifier = Modifier.padding(bottom = 6.dp),
+                                            Box(
+                                                modifier = Modifier
+                                                    .padding(bottom = 6.dp)
+                                                    .clip(RoundedCornerShape(100.dp))
+                                                    .background(champagneGold.copy(alpha = if (isDark) 0.18f else 0.14f))
+                                                    .padding(horizontal = 8.dp, vertical = 2.dp),
                                             ) {
                                                 Text(
                                                     text = plan.badge,
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = Color(0xFF3E2723),
-                                                    ),
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = champagneGold,
                                                 )
                                             }
                                         }
@@ -747,11 +834,7 @@ fun PricingScreen(
                                             style = MaterialTheme.typography.titleMedium.copy(
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 15.sp,
-                                                color = if (isSelected) {
-                                                    if (isDark) Color(0xFFFFD54F) else Color(0xFFE65100)
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurface
-                                                },
+                                                color = MaterialTheme.colorScheme.onBackground,
                                             ),
                                         )
 
@@ -762,11 +845,7 @@ fun PricingScreen(
                                                 text = plan.originalPrice,
                                                 style = MaterialTheme.typography.labelSmall.copy(
                                                     fontSize = 11.sp,
-                                                    color = if (isSelected) {
-                                                        if (isDark) Color(0xFFD6C399) else Color(0xFF6D4C41)
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                                    },
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     textDecoration = TextDecoration.LineThrough,
                                                 ),
                                                 textAlign = TextAlign.Center,
@@ -777,12 +856,8 @@ fun PricingScreen(
                                             text = plan.price,
                                             style = MaterialTheme.typography.bodySmall.copy(
                                                 fontWeight = FontWeight.SemiBold,
-                                                fontSize = 11.5.sp,
-                                                color = if (isSelected) {
-                                                    if (isDark) Color.White else Color(0xFF3E2723)
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurface
-                                                },
+                                                fontSize = 12.sp,
+                                                color = if (isSelected) champagneGold else MaterialTheme.colorScheme.onBackground,
                                             ),
                                             textAlign = TextAlign.Center,
                                         )
@@ -790,307 +865,253 @@ fun PricingScreen(
                                 }
                             }
                         }
-
-                        Spacer(modifier = Modifier.height(24.dp))
-
-                        VistaSettingsSection(title = "ویژگی‌های حساب پریمیوم")
-
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                            ),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                            ) {
-                                displayedFeatures.forEachIndexed { index, feature ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 8.dp),
-                                        verticalAlignment = Alignment.Top,
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(36.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(if (isDark) Color(0xFF2B220E) else Color(0xFFFFF8E1)),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                imageVector = feature.icon,
-                                                contentDescription = null,
-                                                tint = Color(0xFFFFA000),
-                                                modifier = Modifier.size(20.dp),
-                                            )
-                                        }
-
-                                        Spacer(modifier = Modifier.width(12.dp))
-
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = feature.title,
-                                                style = MaterialTheme.typography.titleSmall.copy(
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 14.sp,
-                                                ),
-                                            )
-                                            if (feature.subtitle.isNotBlank()) {
-                                                Spacer(modifier = Modifier.height(2.dp))
-                                                Text(
-                                                    text = feature.subtitle,
-                                                    style = MaterialTheme.typography.bodySmall.copy(
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        fontSize = 12.sp,
-                                                        lineHeight = 18.sp,
-                                                    ),
-                                                )
-                                            }
-                                        }
-                                    }
-                                    if (index < displayedFeatures.size - 1) {
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                    }
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(24.dp))
-
-                        Button(
-                            onClick = {
-                                if (uiState.pendingStoreVerification != null) {
-                                    viewModel.retryBazaarVerification()
-                                } else {
-                                    showPaymentConfirmation = true
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp)
-                                .height(52.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFFFFA000),
-                                contentColor = Color(0xFF3E2723),
-                            ),
-                            enabled = !uiState.isLoading && selectedPlan != null && !uiState.isRequestingPayment && !uiState.isVerifyingPayment,
-                        ) {
-                            if (uiState.isRequestingPayment || uiState.isVerifyingPayment) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    color = Color(0xFF3E2723),
-                                    strokeWidth = 2.dp,
-                                )
-                            } else {
-                                val retryStoreTitle = if (uiState.pendingStoreVerification?.first == StoreChannel.Myket) {
-                                    "تایید مجدد خرید مایکت"
-                                } else {
-                                    "تایید مجدد خرید بازار"
-                                }
-                                Text(
-                                    text = when {
-                                        uiState.pendingStoreVerification != null -> retryStoreTitle
-                                        else -> selectedPlan?.let { "خرید اشتراک ${it.title} (${it.price})" }
-                                            ?: "کاتالوگ اشتراک در دسترس نیست"
-                                    },
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold, fontSize = 15.sp),
-                                )
-                            }
-                        }
                     }
 
-                    1 -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp)
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(Color(0xFF121417), Color(0xFF0097C7)),
-                                    ),
-                                )
-                                .padding(24.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                VistaCoinIcon(size = 68.dp)
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Text(
-                                    text = "بسته‌های سکه ویستا",
-                                    style = MaterialTheme.typography.headlineSmall.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White,
-                                        fontSize = 20.sp,
-                                    ),
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "برای حمایت از سازندگان، هدایای ویژه و قابلیت‌های اختصاصی",
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        color = Color.White.copy(alpha = 0.9f),
-                                        fontSize = 12.5.sp,
-                                    ),
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
-                        }
+                    Spacer(modifier = Modifier.height(18.dp))
 
-                        if (uiState.pendingStoreVerification != null) {
-                            val retryCoinsText = if (uiState.pendingStoreVerification?.first == StoreChannel.Myket) {
-                                "تایید مجدد خرید سکه از مایکت"
-                            } else {
-                                "تایید مجدد خرید سکه از بازار"
-                            }
-                            Button(
-                                onClick = { viewModel.retryBazaarVerification() },
+                    VistaSettingsSection(title = "ویژگی‌های حساب پریمیوم")
+
+                    VistaSettingsGroup {
+                        displayedFeatures.forEachIndexed { index, feature ->
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                                    .height(46.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFA000)),
-                                enabled = !uiState.isVerifyingPayment,
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.Top,
                             ) {
-                                Text(
-                                    text = retryCoinsText,
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF3E2723),
-                                    ),
-                                )
-                            }
-                        }
-
-                        VistaSettingsSection(title = "بسته‌های قابل خرید")
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            uiState.coinPackages.forEach { pkg ->
-                                Card(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = MaterialTheme.colorScheme.surface,
-                                    ),
-                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(champagneGold.copy(alpha = if (isDark) 0.14f else 0.10f)),
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(16.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        VistaCoinIcon(size = 48.dp)
-                                        Spacer(modifier = Modifier.width(14.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text(
-                                                    text = "%,d سکه".format(pkg.coins),
-                                                    style = MaterialTheme.typography.titleMedium.copy(
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 16.sp,
-                                                    ),
-                                                )
-                                                if (pkg.bonus > 0) {
-                                                    Spacer(modifier = Modifier.width(8.dp))
-                                                    Surface(
-                                                        shape = RoundedCornerShape(6.dp),
-                                                        color = Color(0xFF4CAF50).copy(alpha = 0.15f),
-                                                    ) {
-                                                        Text(
-                                                            text = "+%,d هدیه".format(pkg.bonus),
-                                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                                color = Color(0xFF2E7D32),
-                                                                fontWeight = FontWeight.Bold,
-                                                                fontSize = 11.sp,
-                                                            ),
-                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            Spacer(modifier = Modifier.height(4.dp))
-                                            Text(
-                                                text = "%,d تومان".format(pkg.priceToman),
-                                                style = MaterialTheme.typography.bodySmall.copy(
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    fontSize = 13.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                ),
-                                            )
-                                        }
-                                        Button(
-                                            onClick = { launchCheckout(pkg.id, isSubscription = false) },
-                                            shape = RoundedCornerShape(10.dp),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = Color(0xFF0097C7),
+                                    Icon(
+                                        imageVector = feature.icon,
+                                        contentDescription = null,
+                                        tint = champagneGold,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.width(13.dp))
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = feature.title,
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 14.sp,
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                        ),
+                                    )
+                                    if (feature.subtitle.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = feature.subtitle,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                fontSize = 12.sp,
+                                                lineHeight = 18.sp,
                                             ),
-                                            enabled = !uiState.isRequestingPayment && !uiState.isVerifyingPayment,
-                                        ) {
-                                            Text(
-                                                text = "خرید",
-                                                style = MaterialTheme.typography.labelMedium.copy(
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color.White,
-                                                ),
-                                            )
-                                        }
+                                        )
                                     }
                                 }
+                            }
+                            if (index < displayedFeatures.size - 1) {
+                                VistaSettingsDivider()
                             }
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(40.dp))
+                1 -> {
+                    val coinAccent = if (isDark) Color(0xFF56CCF2) else Color(0xFF0088CC)
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        shape = RoundedCornerShape(24.dp),
+                        color = if (isDark) Color(0xFF121822) else Color(0xFFF0F9FF),
+                        border = BorderStroke(0.8.dp, coinAccent.copy(alpha = if (isDark) 0.30f else 0.24f)),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            VistaCoinIcon(size = 60.dp)
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = "بسته‌های سکه ویستا",
+                                style = MaterialTheme.typography.headlineSmall.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    fontSize = 20.sp,
+                                ),
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "برای حمایت از سازندگان، هدایای ویژه و قابلیت‌های اختصاصی",
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 12.5.sp,
+                                ),
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+
+                    if (uiState.pendingStoreVerification != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        val retryCoinsText = if (uiState.pendingStoreVerification?.first == StoreChannel.Myket) {
+                            "تایید مجدد خرید سکه از مایکت"
+                        } else {
+                            "تایید مجدد خرید سکه از بازار"
+                        }
+                        Button(
+                            onClick = { viewModel.retryBazaarVerification() },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                .height(46.dp)
+                                .vistaPressScale(0.98f),
+                            shape = RoundedCornerShape(23.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = champagneGold),
+                            enabled = !uiState.isVerifyingPayment,
+                        ) {
+                            Text(
+                                text = retryCoinsText,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isDark) Color(0xFF1A1405) else Color.White,
+                                ),
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    VistaSettingsSection(title = "بسته‌های قابل خرید")
+
+                    VistaSettingsGroup {
+                        uiState.coinPackages.forEachIndexed { index, pkg ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                VistaCoinIcon(size = 42.dp)
+                                Spacer(modifier = Modifier.width(13.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = "%,d سکه".format(pkg.coins),
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 15.5.sp,
+                                                color = MaterialTheme.colorScheme.onBackground,
+                                            ),
+                                        )
+                                        if (pkg.bonus > 0) {
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            val bonusColor = if (isDark) Color(0xFF34D399) else Color(0xFF059669)
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(100.dp))
+                                                    .background(bonusColor.copy(alpha = if (isDark) 0.16f else 0.12f))
+                                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                                            ) {
+                                                Text(
+                                                    text = "+%,d هدیه".format(pkg.bonus),
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        color = bonusColor,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 11.sp,
+                                                    ),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Text(
+                                        text = "%,d تومان".format(pkg.priceToman),
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        haptics.tap()
+                                        launchCheckout(pkg.id, isSubscription = false)
+                                    },
+                                    shape = RoundedCornerShape(100.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isDark) Color(0xFFF3F4F6) else Color(0xFF111318),
+                                        contentColor = if (isDark) Color(0xFF0E1115) else Color.White,
+                                    ),
+                                    modifier = Modifier.vistaPressScale(0.95f),
+                                    enabled = !uiState.isRequestingPayment && !uiState.isVerifyingPayment,
+                                ) {
+                                    Text(
+                                        text = "خرید",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                        ),
+                                    )
+                                }
+                            }
+                            if (index < uiState.coinPackages.size - 1) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 70.dp, end = 16.dp),
+                                    thickness = 0.5.dp,
+                                    color = screenColors.divider,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
 
-        if (showPaymentConfirmation && selectedPlan != null) {
-            val (dialogTitle, dialogBody, confirmLabel) = when (activeGateway) {
-                "myket" -> Triple(
-                    "خرید از طریق مایکت",
-                    "برای فعال‌سازی اشتراک ${selectedPlan.title} (${selectedPlan.price}) به درگاه پرداخت درون‌برنامه‌ای مایکت منتقل می‌شوید.",
-                    "پرداخت با مایکت",
-                )
-                "zibal" -> Triple(
-                    "پرداخت امن آنلاین",
-                    "برای فعال‌سازی اشتراک ${selectedPlan.title} (${selectedPlan.price}) به درگاه پرداخت امن بانکی منتقل می‌شوید.",
-                    "پرداخت آنلاین",
-                )
-                else -> Triple(
-                    "خرید از طریق کافه‌بازار",
-                    "برای فعال‌سازی اشتراک ${selectedPlan.title} (${selectedPlan.price}) به درگاه پرداخت درون‌برنامه‌ای کافه‌بازار منتقل می‌شوید.",
-                    "پرداخت با بازار",
-                )
-            }
-            AlertDialog(
-                onDismissRequest = { showPaymentConfirmation = false },
-                title = { Text(dialogTitle) },
-                text = { Text(dialogBody) },
-                confirmButton = {
-                    TextButton(onClick = {
-                        showPaymentConfirmation = false
-                        launchCheckout(selectedPlan.id, isSubscription = true)
-                    }) { Text(confirmLabel) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showPaymentConfirmation = false }) { Text("انصراف") }
-                },
+    if (showPaymentConfirmation && selectedPlan != null) {
+        val (dialogTitle, dialogBody, confirmLabel) = when (activeGateway) {
+            "myket" -> Triple(
+                "خرید از طریق مایکت",
+                "برای فعال‌سازی اشتراک ${selectedPlan.title} (${selectedPlan.price}) به درگاه پرداخت درون‌برنامه‌ای مایکت منتقل می‌شوید.",
+                "پرداخت با مایکت",
+            )
+            "zibal" -> Triple(
+                "پرداخت امن آنلاین",
+                "برای فعال‌سازی اشتراک ${selectedPlan.title} (${selectedPlan.price}) به درگاه پرداخت امن بانکی منتقل می‌شوید.",
+                "پرداخت آنلاین",
+            )
+            else -> Triple(
+                "خرید از طریق کافه‌بازار",
+                "برای فعال‌سازی اشتراک ${selectedPlan.title} (${selectedPlan.price}) به درگاه پرداخت درون‌برنامه‌ای کافه‌بازار منتقل می‌شوید.",
+                "پرداخت با بازار",
             )
         }
+        AlertDialog(
+            onDismissRequest = { showPaymentConfirmation = false },
+            containerColor = screenColors.card,
+            shape = RoundedCornerShape(20.dp),
+            title = { Text(dialogTitle, fontWeight = FontWeight.Bold) },
+            text = { Text(dialogBody, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showPaymentConfirmation = false
+                    launchCheckout(selectedPlan.id, isSubscription = true)
+                }) { Text(confirmLabel, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPaymentConfirmation = false }) { Text("انصراف") }
+            },
+        )
     }
 }

@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,16 +16,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -33,10 +30,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import ir.coffevista.vista_native.features.profile.settings.components.VistaSettingsGlassScaffold
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -175,7 +172,6 @@ class ProfileSetupViewModel @Inject constructor(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileSetupWizardScreen(onCompleted: () -> Unit) {
     val viewModel: ProfileSetupViewModel = hiltViewModel()
@@ -195,17 +191,21 @@ fun ProfileSetupWizardScreen(onCompleted: () -> Unit) {
         )
     }
 
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        Scaffold(topBar = { TopAppBar(title = { Text("تکمیل ثبت‌نام") }) }) { padding ->
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Text("مرحله ${page + 1} از ۲", color = MaterialTheme.colorScheme.primary)
+    val scrollState = rememberScrollState()
+    VistaSettingsGlassScaffold(
+        title = "تکمیل ثبت‌نام",
+        subtitle = "مرحله ${page + 1} از ۲",
+        onBack = null,
+        scrollableState = scrollState,
+        layoutDirection = LayoutDirection.Rtl,
+    ) { topPadding, bottomPadding, _ ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(PaddingValues(top = topPadding + 10.dp, bottom = bottomPadding, start = 20.dp, end = 20.dp)),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
                 if (page == 0) {
                     Text("خودتان را معرفی کنید", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     val (bufferedUsername, onUsernameChange) = rememberBufferedTextState(
@@ -298,4 +298,3 @@ fun ProfileSetupWizardScreen(onCompleted: () -> Unit) {
             )
         }
     }
-}

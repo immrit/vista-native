@@ -1,5 +1,6 @@
 package ir.coffevista.vista_native.features.profile.settings.datastorage
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -8,7 +9,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -16,7 +16,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
@@ -25,6 +24,8 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ir.coffevista.vista_native.core.common.toPersianDigits
+import ir.coffevista.vista_native.core.designsystem.component.rememberVistaScreenColors
+import ir.coffevista.vista_native.core.designsystem.motion.vistaPressScale
 import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
 import ir.coffevista.vista_native.features.profile.settings.appearance.AppearanceSettingsViewModel
 import ir.coffevista.vista_native.features.profile.settings.components.*
@@ -66,57 +67,35 @@ fun DataStorageSettingsScreen(
         cacheViewModel.refresh()
     }
 
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        Scaffold(
-            modifier = modifier.fillMaxSize(),
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            containerColor = MaterialTheme.colorScheme.background,
-            topBar = {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = "داده و ذخیره‌سازی",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                            textAlign = TextAlign.Center,
-                        )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "بازگشت",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                    ),
-                )
-            },
-        ) { paddingValues ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                Spacer(modifier = Modifier.height(16.dp))
+    val scrollState = rememberScrollState()
+    val colors = rememberVistaScreenColors()
 
-                // بخش ۱: مصرف حافظه و پاکسازی کش با تفکیک بصری شبیه تلگرام
-                VistaSettingsSection(title = "میزان مصرف حافظه و کش")
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 2.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                ) {
+    VistaSettingsGlassScaffold(
+        title = "داده و ذخیره‌سازی",
+        onBack = onBack,
+        snackbarHostState = snackbarHostState,
+        scrollableState = scrollState,
+        layoutDirection = LayoutDirection.Rtl,
+        modifier = modifier,
+    ) { topPadding, bottomPadding, _ ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(PaddingValues(top = topPadding + 4.dp, bottom = bottomPadding)),
+        ) {
+            Spacer(modifier = Modifier.height(4.dp))
+
+            // بخش ۱: مصرف حافظه و پاکسازی کش با تفکیک بصری شبیه تلگرام
+            VistaSettingsSection(title = "میزان مصرف حافظه و کش")
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = colors.card,
+                border = BorderStroke(0.6.dp, colors.cardBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+            ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -159,8 +138,10 @@ fun DataStorageSettingsScreen(
 
                         Button(
                             onClick = { showClearCacheSheet = true },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .vistaPressScale(0.97f, enabled = !cacheState.isClearing && totalBytes > 0L),
+                            shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                             enabled = !cacheState.isClearing && totalBytes > 0L,
                         ) {
@@ -283,54 +264,53 @@ fun DataStorageSettingsScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(32.dp))
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+
+            // باتم‌شیت انتخاب کیفیت آپلود
+            if (showQualitySheet) {
+                VistaSettingsChoiceBottomSheet(
+                    title = "کیفیت آپلود رسانه",
+                    selectedValue = uploadQuality,
+                    options = listOf(
+                        VistaChoiceOption("high", "کیفیت بالا", "وضوح اصلی با کمترین میزان فشرده‌سازی"),
+                        VistaChoiceOption("standard", "استاندارد", "تعادل مطلوب بین شفافیت تصویر و حجم فایل"),
+                        VistaChoiceOption("data_saver", "صرفه‌جویی در داده", "فشرده‌سازی بیشتر جهت حداقل مصرف ترافیک اینترنت"),
+                    ),
+                    onOptionSelected = viewModel::setMediaQuality,
+                    onDismissRequest = { showQualitySheet = false },
+                )
+            }
+
+            // باتم‌شیت مدت نگهداری رسانه‌ها
+            if (showKeepMediaSheet) {
+                VistaSettingsChoiceBottomSheet(
+                    title = "مدت نگهداری رسانه‌ها در حافظه",
+                    selectedValue = keepMediaPeriod,
+                    options = listOf(
+                        VistaChoiceOption("3_days", "۳ روز", "فایل‌های قدیمی پس از ۳ روز به‌صورت خودکار پاک می‌شوند"),
+                        VistaChoiceOption("1_week", "۱ هفته", "فایل‌های قدیمی پس از ۷ روز پاک می‌شوند"),
+                        VistaChoiceOption("1_month", "۱ ماه", "فایل‌های قدیمی پس از یک ماه پاک می‌شوند"),
+                        VistaChoiceOption("forever", "نامحدود", "رسانه‌ها تا زمان پاکسازی دستی در حافظه می‌مانند"),
+                    ),
+                    onOptionSelected = viewModel::setKeepMediaPeriod,
+                    onDismissRequest = { showKeepMediaSheet = false },
+                )
+            }
+
+            // باتم‌شیت پاکسازی کش با امکان انتخاب دسته‌ها
+            if (showClearCacheSheet) {
+                ClearCacheBottomSheet(
+                    breakdown = cacheState.breakdown,
+                    onDismiss = { showClearCacheSheet = false },
+                    onConfirmClear = { categories ->
+                        showClearCacheSheet = false
+                        cacheViewModel.clear(categories)
+                    },
+                )
             }
         }
-
-        // باتم‌شیت انتخاب کیفیت آپلود
-        if (showQualitySheet) {
-            VistaSettingsChoiceBottomSheet(
-                title = "کیفیت آپلود رسانه",
-                selectedValue = uploadQuality,
-                options = listOf(
-                    VistaChoiceOption("high", "کیفیت بالا", "وضوح اصلی با کمترین میزان فشرده‌سازی"),
-                    VistaChoiceOption("standard", "استاندارد", "تعادل مطلوب بین شفافیت تصویر و حجم فایل"),
-                    VistaChoiceOption("data_saver", "صرفه‌جویی در داده", "فشرده‌سازی بیشتر جهت حداقل مصرف ترافیک اینترنت"),
-                ),
-                onOptionSelected = viewModel::setMediaQuality,
-                onDismissRequest = { showQualitySheet = false },
-            )
-        }
-
-        // باتم‌شیت مدت نگهداری رسانه‌ها
-        if (showKeepMediaSheet) {
-            VistaSettingsChoiceBottomSheet(
-                title = "مدت نگهداری رسانه‌ها در حافظه",
-                selectedValue = keepMediaPeriod,
-                options = listOf(
-                    VistaChoiceOption("3_days", "۳ روز", "فایل‌های قدیمی پس از ۳ روز به‌صورت خودکار پاک می‌شوند"),
-                    VistaChoiceOption("1_week", "۱ هفته", "فایل‌های قدیمی پس از ۷ روز پاک می‌شوند"),
-                    VistaChoiceOption("1_month", "۱ ماه", "فایل‌های قدیمی پس از یک ماه پاک می‌شوند"),
-                    VistaChoiceOption("forever", "نامحدود", "رسانه‌ها تا زمان پاکسازی دستی در حافظه می‌مانند"),
-                ),
-                onOptionSelected = viewModel::setKeepMediaPeriod,
-                onDismissRequest = { showKeepMediaSheet = false },
-            )
-        }
-
-        // باتم‌شیت پاکسازی کش با امکان انتخاب دسته‌ها
-        if (showClearCacheSheet) {
-            ClearCacheBottomSheet(
-                breakdown = cacheState.breakdown,
-                onDismiss = { showClearCacheSheet = false },
-                onConfirmClear = { categories ->
-                    showClearCacheSheet = false
-                    cacheViewModel.clear(categories)
-                },
-            )
-        }
     }
-}
 
 @Composable
 private fun StorageBreakdownBar(breakdown: CacheBreakdown) {

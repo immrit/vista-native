@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.offset
@@ -22,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
@@ -30,7 +32,7 @@ import ir.coffevista.vista_native.core.designsystem.theme.vistaColors
 
 /**
  * Signature Switch used across Vista design system.
- * Features a pill track with custom animated hollow/accent thumb matching the reference design.
+ * Features Telegram/iOS tactile thumb stretch during press and smooth spring travel.
  */
 @Composable
 fun VistaSwitch(
@@ -43,11 +45,12 @@ fun VistaSwitch(
     checkedThumbBorderColor: Color = MaterialTheme.vistaColors.viuBlue,
     uncheckedThumbBorderColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     thumbInnerColor: Color = MaterialTheme.colorScheme.surface,
-    trackWidth: Dp = 40.dp,
-    trackHeight: Dp = 20.dp,
-    thumbSize: Dp = 20.dp,
+    trackWidth: Dp = 44.dp,
+    trackHeight: Dp = 24.dp,
+    thumbSize: Dp = 18.dp,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
     val haptics = rememberVistaHaptics()
 
     val trackColor by animateColorAsState(
@@ -61,28 +64,38 @@ fun VistaSwitch(
 
     val thumbBorderColor by animateColorAsState(
         targetValue = when {
-            !enabled -> (if (checked) checkedThumbBorderColor else uncheckedThumbBorderColor).copy(alpha = 0.38f)
-            checked -> checkedThumbBorderColor
-            else -> uncheckedThumbBorderColor
+            !enabled -> (if (checked) checkedThumbBorderColor else uncheckedThumbBorderColor).copy(alpha = 0.25f)
+            checked -> checkedThumbBorderColor.copy(alpha = 0.2f)
+            else -> uncheckedThumbBorderColor.copy(alpha = 0.35f)
         },
         label = "VistaSwitchThumbBorderColor",
     )
 
     val thumbInnerAnimatedColor by animateColorAsState(
         targetValue = when {
-            !enabled -> thumbInnerColor.copy(alpha = 0.38f)
-            checked -> thumbInnerColor
-            else -> Color(0xFF586675)
+            !enabled -> thumbInnerColor.copy(alpha = 0.45f)
+            checked -> Color.White
+            else -> Color.White.copy(alpha = 0.94f)
         },
         label = "VistaSwitchThumbInnerColor",
     )
 
-    val maxOffset = trackWidth - thumbSize
-    val thumbOffset by animateDpAsState(
-        targetValue = if (checked) maxOffset else 0.dp,
+    val stretchExtra by animateDpAsState(
+        targetValue = if (enabled && pressed) 4.dp else 0.dp,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow,
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "VistaSwitchThumbStretch",
+    )
+    val thumbWidth = thumbSize + stretchExtra
+    val trackPadding = ((trackHeight - thumbSize) / 2f).coerceAtLeast(2.dp)
+    val maxOffset = (trackWidth - thumbWidth - trackPadding).coerceAtLeast(trackPadding)
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) maxOffset else trackPadding,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium,
         ),
         label = "VistaSwitchThumbOffset",
     )
@@ -111,10 +124,11 @@ fun VistaSwitch(
             Box(
                 modifier = Modifier
                     .offset(x = thumbOffset)
-                    .size(thumbSize)
+                    .size(width = thumbWidth, height = thumbSize)
+                    .shadow(elevation = 1.5.dp, shape = CircleShape, clip = false)
                     .clip(CircleShape)
                     .background(thumbInnerAnimatedColor)
-                    .border(width = 2.5.dp, color = thumbBorderColor, shape = CircleShape),
+                    .border(width = 0.75.dp, color = thumbBorderColor, shape = CircleShape),
             )
         }
     }

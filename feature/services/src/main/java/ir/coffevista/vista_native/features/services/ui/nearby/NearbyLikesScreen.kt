@@ -1,8 +1,12 @@
 package ir.coffevista.vista_native.features.services.ui.nearby
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +24,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -32,24 +35,14 @@ import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
-import androidx.compose.material3.TabRowDefaults
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -62,9 +55,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalLayoutDirection
+import ir.coffevista.vista_native.core.designsystem.component.VistaGlassScreenScaffold
 import ir.coffevista.vista_native.core.designsystem.component.VistaViuStateIllustration
 import ir.coffevista.vista_native.core.designsystem.component.VistaViuStateKind
+import ir.coffevista.vista_native.core.designsystem.component.rememberVistaScreenColors
+import ir.coffevista.vista_native.core.designsystem.motion.vistaPressScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,7 +78,6 @@ import ir.coffevista.vista_native.features.services.data.nearby.NearbyMatch
 import ir.coffevista.vista_native.features.services.data.nearby.NearbyReceivedLike
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NearbyLikesScreen(
     onBack: () -> Unit,
@@ -101,96 +95,72 @@ fun NearbyLikesScreen(
         viewModel.loadLikesAndMatches()
     }
 
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        Scaffold(
-            modifier = modifier.fillMaxSize(),
-            containerColor = MaterialTheme.colorScheme.background,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            topBar = {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = "صندوق اطراف من",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontFamily = VistaFontFamily,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 18.sp,
-                                color = MaterialTheme.colorScheme.onBackground,
-                            ),
+    val colors = rememberVistaScreenColors()
+
+    VistaGlassScreenScaffold(
+        title = "صندوق اطراف من",
+        onBack = onBack,
+        snackbarHostState = snackbarHostState,
+        layoutDirection = LayoutDirection.Rtl,
+        modifier = modifier,
+    ) { topPadding, bottomPadding, _ ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = topPadding + 4.dp, bottom = bottomPadding),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = colors.card,
+                border = BorderStroke(0.6.dp, colors.cardBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    val tabs = listOf(
+                        0 to "درخواست چت (${state.pendingChatRequestsCount})",
+                        1 to "لایک‌ها (${state.receivedLikes.size})",
+                        2 to "مَچ‌ها (${state.matches.size})",
+                    )
+                    tabs.forEach { (index, label) ->
+                        val selected = selectedTab == index
+                        val bgColor by animateColorAsState(
+                            targetValue = if (selected) VistaBrandColors.ViuBlueDeep else Color.Transparent,
+                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                            label = "nearby_tab_bg",
                         )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                contentDescription = "بازگشت",
-                                tint = MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.size(24.dp),
+                        val textColor by animateColorAsState(
+                            targetValue = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            label = "nearby_tab_fg",
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(36.dp)
+                                .vistaPressScale(0.97f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(bgColor)
+                                .clickable { selectedTab = index },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = VistaFontFamily,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 12.sp,
+                                    color = textColor,
+                                ),
+                                maxLines = 1,
                             )
                         }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background,
-                    ),
-                )
-            },
-        ) { innerPadding ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-            ) {
-                TabRow(
-                    selectedTabIndex = selectedTab,
-                    containerColor = MaterialTheme.colorScheme.background,
-                    contentColor = VistaBrandColors.ViuBlueDeep,
-                    indicator = { tabPositions ->
-                        TabRowDefaults.SecondaryIndicator(
-                            modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
-                            color = VistaBrandColors.ViuBlueDeep,
-                        )
-                    },
-                ) {
-                    Tab(
-                        selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
-                        text = {
-                            Text(
-                                text = "درخواست چت (${state.pendingChatRequestsCount})",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontFamily = VistaFontFamily,
-                                    fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Medium,
-                                ),
-                            )
-                        },
-                    )
-                    Tab(
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
-                        text = {
-                            Text(
-                                text = "لایک‌ها (${state.receivedLikes.size})",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontFamily = VistaFontFamily,
-                                    fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Medium,
-                                ),
-                            )
-                        },
-                    )
-                    Tab(
-                        selected = selectedTab == 2,
-                        onClick = { selectedTab = 2 },
-                        text = {
-                            Text(
-                                text = "مَچ‌ها (${state.matches.size})",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontFamily = VistaFontFamily,
-                                    fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Medium,
-                                ),
-                            )
-                        },
-                    )
+                    }
                 }
+            }
 
                 if (state.isLoadingLikesMatches) {
                     Box(
@@ -303,7 +273,6 @@ fun NearbyLikesScreen(
                 )
             }
         }
-    }
 }
 
 @Composable

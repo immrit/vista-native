@@ -19,21 +19,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import ir.coffevista.vista_native.core.designsystem.component.VistaGlassScreenScaffold
+import ir.coffevista.vista_native.core.designsystem.motion.vistaPressScale
 import ir.coffevista.vista_native.core.common.toSafeUserError
 import ir.coffevista.vista_native.core.designsystem.component.VistaViuStateIllustration
 import ir.coffevista.vista_native.core.designsystem.component.VistaViuStateKind
@@ -88,7 +87,6 @@ sealed interface TopGroupsUiState {
     data class Error(val message: String) : TopGroupsUiState
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TopGroupsScreen(
     repository: ServicesRepository,
@@ -112,66 +110,34 @@ fun TopGroupsScreen(
         }
     }
 
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        Scaffold(
-            modifier = modifier.fillMaxSize(),
-            containerColor = MaterialTheme.colorScheme.background,
-            topBar = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.background),
-                ) {
-                    TopAppBar(
-                        title = {
-                            Text(
-                                text = "برترین گروه‌ها",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontFamily = VistaFontFamily,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 18.sp,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                ),
-                            )
-                        },
-                        navigationIcon = {
-                            IconButton(onClick = onBack) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                    contentDescription = "بازگشت",
-                                    tint = MaterialTheme.colorScheme.onBackground,
-                                    modifier = Modifier.size(24.dp),
-                                )
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = androidx.compose.ui.graphics.Color.Transparent,
-                        ),
-                    )
-                }
-            },
-        ) { innerPadding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-            ) {
-                when (val uiState = state) {
-                    is TopGroupsUiState.Loading -> {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.5.dp,
-                                color = VistaBrandColors.ViuBlueDeep,
-                            )
-                        }
+    val listState = rememberLazyListState()
+    VistaGlassScreenScaffold(
+        title = "برترین گروه‌ها",
+        onBack = onBack,
+        scrollableState = listState,
+        layoutDirection = LayoutDirection.Rtl,
+        modifier = modifier,
+    ) { topPadding, bottomPadding, _ ->
+        Box(modifier = Modifier.fillMaxSize()) {
+            when (val uiState = state) {
+                is TopGroupsUiState.Loading -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize().padding(top = topPadding),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.5.dp,
+                            color = VistaBrandColors.ViuBlueDeep,
+                        )
                     }
-                    is TopGroupsUiState.Empty -> {
+                }
+                is TopGroupsUiState.Empty -> {
+                    Box(modifier = Modifier.fillMaxSize().padding(top = topPadding)) {
                         EmptyTopGroupsState()
                     }
-                    is TopGroupsUiState.Error -> {
+                }
+                is TopGroupsUiState.Error -> {
+                    Box(modifier = Modifier.fillMaxSize().padding(top = topPadding)) {
                         ErrorTopGroupsState(
                             message = uiState.message,
                             onRetry = {
@@ -180,26 +146,28 @@ fun TopGroupsScreen(
                             },
                         )
                     }
-                    is TopGroupsUiState.Success -> {
-                        val filteredGroups = remember(uiState.groups, searchQuery, selectedTab) {
-                            uiState.groups
-                                .filter { group ->
-                                    searchQuery.isBlank() || group.name.contains(searchQuery, ignoreCase = true)
+                }
+                is TopGroupsUiState.Success -> {
+                    val filteredGroups = remember(uiState.groups, searchQuery, selectedTab) {
+                        uiState.groups
+                            .filter { group ->
+                                searchQuery.isBlank() || group.name.contains(searchQuery, ignoreCase = true)
+                            }
+                            .let { list ->
+                                when (selectedTab) {
+                                    1 -> list.sortedByDescending { it.score }
+                                    2 -> list.filter { it.premiumCount > 0 || it.verifiedCount > 0 }
+                                        .sortedByDescending { it.premiumCount + it.verifiedCount }
+                                    else -> list
                                 }
-                                .let { list ->
-                                    when (selectedTab) {
-                                        1 -> list.sortedByDescending { it.score }
-                                        2 -> list.filter { it.premiumCount > 0 || it.verifiedCount > 0 }
-                                            .sortedByDescending { it.premiumCount + it.verifiedCount }
-                                        else -> list
-                                    }
-                                }
-                        }
+                            }
+                    }
 
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = 32.dp),
-                        ) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(top = topPadding + 6.dp, bottom = bottomPadding),
+                    ) {
                             item {
                                 HeroCompetitionBanner(
                                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
@@ -356,7 +324,6 @@ fun TopGroupsScreen(
                 }
             }
         }
-    }
 }
 
 @Composable

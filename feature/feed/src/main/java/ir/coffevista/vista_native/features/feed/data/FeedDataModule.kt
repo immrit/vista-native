@@ -70,15 +70,36 @@ object FeedApiModule {
     ): FeedApi {
         val remote = retrofit.create(FeedApi::class.java)
         return object : FeedApi {
-            override suspend fun getExploreFeed(limit: Int, offset: Int): FeedResponseDto {
-                fixtures.forEach { fixture ->
-                    fixture.responseOrNull(limit, offset)?.let { return it }
+            override suspend fun getFeedTopics(): FeedTopicsResponseDto = remote.getFeedTopics()
+
+            override suspend fun getExploreFeed(
+                limit: Int,
+                offset: Int,
+                mediaType: String?,
+                topic: String?,
+                tag: String?,
+            ): FeedResponseDto {
+                if (mediaType.isNullOrBlank() && topic.isNullOrBlank() && tag.isNullOrBlank()) {
+                    fixtures.forEach { fixture ->
+                        fixture.responseOrNull(limit, offset)?.let { return it }
+                    }
                 }
-                return remote.getExploreFeed(limit, offset)
+                return remote.getExploreFeed(limit, offset, mediaType, topic, tag)
             }
 
-            override suspend fun getPersonalizedFeed(limit: Int, offset: Int): FeedResponseDto {
-                return remote.getPersonalizedFeed(limit, offset)
+            override suspend fun getPersonalizedFeed(
+                limit: Int,
+                offset: Int,
+                mediaType: String?,
+                topic: String?,
+                tag: String?,
+            ): FeedResponseDto {
+                if (mediaType.isNullOrBlank() && topic.isNullOrBlank() && tag.isNullOrBlank()) {
+                    fixtures.forEach { fixture ->
+                        fixture.responseOrNull(limit, offset)?.let { return it }
+                    }
+                }
+                return remote.getPersonalizedFeed(limit, offset, mediaType, topic, tag)
             }
 
             override suspend fun getFollowingFeed(

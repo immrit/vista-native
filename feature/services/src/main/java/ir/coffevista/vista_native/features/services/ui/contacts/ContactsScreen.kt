@@ -16,21 +16,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import ir.coffevista.vista_native.core.designsystem.component.VistaGlassScreenScaffold
+import ir.coffevista.vista_native.core.designsystem.motion.vistaPressScale
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -86,7 +85,6 @@ import ir.coffevista.vista_native.features.services.data.ContactVistaUser
 import ir.coffevista.vista_native.features.services.ui.ContactsRailUiState
 import ir.coffevista.vista_native.features.services.ui.ServicesViewModel
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ContactsScreen(
     onBack: () -> Unit,
@@ -120,63 +118,31 @@ fun ContactsScreen(
         }
     }
 
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        Scaffold(
-            modifier = modifier.fillMaxSize(),
-            containerColor = MaterialTheme.colorScheme.background,
-            topBar = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.background),
-                ) {
-                    TopAppBar(
-                        title = {
-                            Text(
-                                text = "مخاطبین در ویستا",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontFamily = VistaFontFamily,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 18.sp,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                ),
-                            )
-                        },
-                        navigationIcon = {
-                            IconButton(onClick = onBack) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                    contentDescription = "بازگشت",
-                                    tint = MaterialTheme.colorScheme.onBackground,
-                                    modifier = Modifier.size(24.dp),
-                                )
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = androidx.compose.ui.graphics.Color.Transparent,
-                        ),
-                    )
-                }
-            },
-        ) { innerPadding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-            ) {
-                when (val contactsState = state.contactsState) {
-                    is ContactsRailUiState.Loading -> {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.5.dp,
-                                color = VistaBrandColors.ViuBlueDeep,
-                            )
-                        }
+    val listState = rememberLazyListState()
+    VistaGlassScreenScaffold(
+        title = "مخاطبین در ویستا",
+        onBack = onBack,
+        scrollableState = listState,
+        layoutDirection = LayoutDirection.Rtl,
+        modifier = modifier,
+    ) { topPadding, bottomPadding, _ ->
+        Box(
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            when (val contactsState = state.contactsState) {
+                is ContactsRailUiState.Loading -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize().padding(top = topPadding),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.5.dp,
+                            color = VistaBrandColors.ViuBlueDeep,
+                        )
                     }
-                    is ContactsRailUiState.PermissionRequired -> {
+                }
+                is ContactsRailUiState.PermissionRequired -> {
+                    Box(modifier = Modifier.fillMaxSize().padding(top = topPadding)) {
                         PermissionRequiredCard(
                             onGrantPermission = {
                                 if (ContextCompat.checkSelfPermission(
@@ -193,7 +159,9 @@ fun ContactsScreen(
                             onOpenAppSettings = { openAppSettings(context) },
                         )
                     }
-                    is ContactsRailUiState.Empty -> {
+                }
+                is ContactsRailUiState.Empty -> {
+                    Box(modifier = Modifier.fillMaxSize().padding(top = topPadding)) {
                         EmptyContactsCard(
                             onInvite = {
                                 val intent = Intent(Intent.ACTION_SEND).apply {
@@ -207,6 +175,7 @@ fun ContactsScreen(
                             }
                         )
                     }
+                }
                     is ContactsRailUiState.Success -> {
                         val filteredUsers = remember(contactsState.users, searchQuery) {
                             if (searchQuery.isBlank()) {
@@ -221,8 +190,9 @@ fun ContactsScreen(
                         }
 
                         LazyColumn(
+                            state = listState,
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(vertical = 8.dp),
+                            contentPadding = PaddingValues(top = topPadding + 6.dp, bottom = bottomPadding),
                         ) {
                             // Search bar
                             item {
@@ -347,7 +317,8 @@ fun ContactsScreen(
                             }
                         }
                     }
-                    is ContactsRailUiState.Error -> {
+                is ContactsRailUiState.Error -> {
+                    Box(modifier = Modifier.fillMaxSize().padding(top = topPadding)) {
                         ErrorCard(
                             message = contactsState.message,
                             onRetry = { viewModel.loadHub() },

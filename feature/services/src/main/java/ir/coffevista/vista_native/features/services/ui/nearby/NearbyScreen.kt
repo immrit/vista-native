@@ -81,16 +81,11 @@ import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -108,13 +103,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ir.coffevista.vista_native.core.designsystem.component.VistaGlassCircleAction
+import ir.coffevista.vista_native.core.designsystem.component.VistaGlassScreenScaffold
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -455,130 +451,85 @@ fun NearbyScreen(
         }
     }
 
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        Scaffold(
-            modifier = modifier.fillMaxSize(),
-            containerColor = MaterialTheme.colorScheme.background,
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            topBar = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.background),
+    VistaGlassScreenScaffold(
+        title = "اطراف من",
+        subtitle = state.locationCity?.takeIf { it.isNotBlank() },
+        onBack = onBack,
+        snackbarHostState = snackbarHostState,
+        useGroupedCanvas = false,
+        layoutDirection = LayoutDirection.Rtl,
+        actions = { glassState, isDark ->
+            // Grid <-> Card Deck Toggle
+            VistaGlassCircleAction(
+                glassState = glassState,
+                isDark = isDark,
+                onClick = {
+                    val nextMode = if (state.viewMode == NearbyViewMode.GRID) {
+                        NearbyViewMode.DECK
+                    } else {
+                        NearbyViewMode.GRID
+                    }
+                    viewModel.setViewMode(nextMode)
+                },
+            ) {
+                Icon(
+                    imageVector = if (state.viewMode == NearbyViewMode.GRID) {
+                        Icons.Rounded.ViewAgenda
+                    } else {
+                        Icons.Rounded.GridView
+                    },
+                    contentDescription = if (state.viewMode == NearbyViewMode.GRID) "نمای کارتی" else "نمای شبکه‌ای",
+                    tint = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            // Likes, Chat Requests & Matches Badge Button
+            VistaGlassCircleAction(
+                glassState = glassState,
+                isDark = isDark,
+                onClick = onOpenLikes,
+            ) {
+                VistaBadgedBox(
+                    badge = {
+                        if (state.totalInboxBadge > 0) {
+                            VistaNotificationBadge(
+                                count = state.totalInboxBadge,
+                                borderColor = MaterialTheme.colorScheme.surface,
+                            )
+                        }
+                    },
                 ) {
-                    TopAppBar(
-                        title = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = "اطراف من",
-                                    maxLines = 1,
-                                    style = MaterialTheme.typography.titleLarge.copy(
-                                        fontFamily = VistaFontFamily,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 19.sp,
-                                        color = VistaBrandColors.ViuBlueDeep,
-                                    ),
-                                )
-                                if (!state.locationCity.isNullOrBlank()) {
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = VistaBrandColors.ViuBlueDeep.copy(alpha = 0.10f),
-                                    ) {
-                                        Text(
-                                            text = state.locationCity!!,
-                                            maxLines = 1,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontFamily = VistaFontFamily,
-                                                color = VistaBrandColors.ViuBlueDeep,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                            ),
-                                        )
-                                    }
-                                }
-                            }
-                        },
-                        navigationIcon = {
-                            IconButton(onClick = onBack) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                    contentDescription = "بازگشت",
-                                    tint = MaterialTheme.colorScheme.onBackground,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            }
-                        },
-                        actions = {
-                            // Grid <-> Card Deck Toggle
-                            IconButton(
-                                onClick = {
-                                    val nextMode = if (state.viewMode == NearbyViewMode.GRID) {
-                                        NearbyViewMode.DECK
-                                    } else {
-                                        NearbyViewMode.GRID
-                                    }
-                                    viewModel.setViewMode(nextMode)
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = if (state.viewMode == NearbyViewMode.GRID) {
-                                        Icons.Rounded.ViewAgenda
-                                    } else {
-                                        Icons.Rounded.GridView
-                                    },
-                                    contentDescription = if (state.viewMode == NearbyViewMode.GRID) "نمای کارتی" else "نمای شبکه‌ای",
-                                    tint = MaterialTheme.colorScheme.onBackground,
-                                    modifier = Modifier.size(21.dp),
-                                )
-                            }
-
-                            // Likes, Chat Requests & Matches Badge Button
-                            IconButton(onClick = onOpenLikes) {
-                                VistaBadgedBox(
-                                    badge = {
-                                        if (state.totalInboxBadge > 0) {
-                                            VistaNotificationBadge(
-                                                count = state.totalInboxBadge,
-                                                borderColor = MaterialTheme.colorScheme.surface,
-                                            )
-                                        }
-                                    }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Favorite,
-                                        contentDescription = "درخواست‌ها، لایک‌ها و مچ‌ها",
-                                        tint = VistaBrandColors.ViuBlueDeep,
-                                        modifier = Modifier.size(21.dp),
-                                    )
-                                }
-                            }
-
-                            // Preferences Button
-                            IconButton(onClick = { viewModel.setPreferencesSheetVisible(true) }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Tune,
-                                    contentDescription = "تنظیمات کاوش",
-                                    tint = MaterialTheme.colorScheme.onBackground,
-                                    modifier = Modifier.size(21.dp),
-                                )
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = Color.Transparent,
-                        ),
+                    Icon(
+                        imageVector = Icons.Rounded.Favorite,
+                        contentDescription = "درخواست‌ها، لایک‌ها و مچ‌ها",
+                        tint = VistaBrandColors.ViuBlueDeep,
+                        modifier = Modifier.size(19.dp),
                     )
                 }
-            },
-        ) { innerPadding ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
+            }
+            Spacer(Modifier.width(6.dp))
+            // Preferences Button
+            VistaGlassCircleAction(
+                glassState = glassState,
+                isDark = isDark,
+                onClick = { viewModel.setPreferencesSheetVisible(true) },
             ) {
+                Icon(
+                    imageVector = Icons.Rounded.Tune,
+                    contentDescription = "تنظیمات کاوش",
+                    tint = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+        },
+        modifier = modifier,
+    ) { topPadding, _, _ ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = topPadding),
+        ) {
                 if (!state.isDisabled && state.locationError == null) {
                     NearbyZoneFilterStrip(
                         selected = state.zoneFilter,
@@ -777,7 +728,6 @@ fun NearbyScreen(
                 }
             }
         }
-    }
 }
 
 @Composable

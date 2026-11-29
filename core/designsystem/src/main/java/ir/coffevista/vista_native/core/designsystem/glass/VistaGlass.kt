@@ -94,10 +94,10 @@ class VistaGlassState internal constructor(val layer: GraphicsLayer) {
         internal set
     private var lastFrameMs: Long = 0L
 
-    /** Triggers a draw-only refresh on all subscribed [vistaGlass] surfaces (coalesced per 6ms window). */
+    /** Triggers a draw-only refresh on all subscribed [vistaGlass] surfaces (coalesced per ~1 frame). */
     fun invalidate() {
         val now = android.os.SystemClock.uptimeMillis()
-        if (now - lastFrameMs >= 6L) {
+        if (now - lastFrameMs >= 15L) {
             lastFrameMs = now
             invalidationTick++
         }

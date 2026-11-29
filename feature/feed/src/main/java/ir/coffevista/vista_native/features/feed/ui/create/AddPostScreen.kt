@@ -298,52 +298,74 @@ fun AddPostScreen(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
-                CenterAlignedTopAppBar(
-                    title = {
-                        Text(
-                            text = "پست جدید",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 17.sp,
+                val addPostColors = ir.coffevista.vista_native.core.designsystem.component.rememberVistaScreenColors(useGroupedCanvas = false)
+                Surface(
+                    color = MaterialTheme.colorScheme.background.copy(alpha = 0.94f),
+                    shadowElevation = 0.dp,
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        CenterAlignedTopAppBar(
+                            title = {
+                                Text(
+                                    text = "پست جدید",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 17.sp,
+                                    ),
+                                )
+                            },
+                            navigationIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(start = 8.dp)
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(addPostColors.glassPillTint.copy(alpha = if (addPostColors.isDark) 0.72f else 0.85f))
+                                        .border(0.65.dp, addPostColors.cardBorder, CircleShape)
+                                        .clickable(onClick = ::handleBack),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "بستن",
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                            },
+                            actions = {
+                                if (hasUnsavedContent && !uiState.isUploading) {
+                                    TextButton(
+                                        enabled = !isSavingDraft,
+                                        onClick = {
+                                            haptics.confirm()
+                                            coroutineScope.launch {
+                                                isSavingDraft = true
+                                                val saved = viewModel.saveDraftNow()
+                                                isSavingDraft = false
+                                                if (saved) {
+                                                    Toast.makeText(context, "پیش‌نویس ذخیره شد", Toast.LENGTH_SHORT).show()
+                                                }
+                                                onBack()
+                                            }
+                                        },
+                                    ) {
+                                        Text(
+                                            text = if (isSavingDraft) "در حال ذخیره…" else "پیش‌نویس",
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            },
+                            colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                                containerColor = Color.Transparent,
                             ),
                         )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = ::handleBack) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "بستن",
-                            )
-                        }
-                    },
-                    actions = {
-                        if (hasUnsavedContent && !uiState.isUploading) {
-                            TextButton(
-                                enabled = !isSavingDraft,
-                                onClick = {
-                                    haptics.confirm()
-                                    coroutineScope.launch {
-                                        isSavingDraft = true
-                                        val saved = viewModel.saveDraftNow()
-                                        isSavingDraft = false
-                                        if (saved) {
-                                            Toast.makeText(context, "پیش‌نویس ذخیره شد", Toast.LENGTH_SHORT).show()
-                                        }
-                                        onBack()
-                                    }
-                                },
-                            ) {
-                                Text(
-                                    text = if (isSavingDraft) "در حال ذخیره…" else "پیش‌نویس",
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-                        }
-                    },
-                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background,
-                    ),
-                )
+                        androidx.compose.material3.HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = addPostColors.divider,
+                        )
+                    }
+                }
             },
             bottomBar = {
                 // Docked above the keyboard: slim media bar, then counter ring + send button.

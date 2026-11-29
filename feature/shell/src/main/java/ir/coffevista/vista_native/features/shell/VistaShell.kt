@@ -137,6 +137,7 @@ import ir.coffevista.vista_native.core.designsystem.glass.vistaGlassHalo
 import ir.coffevista.vista_native.core.designsystem.glass.vistaGlassSource
 import ir.coffevista.vista_native.core.designsystem.motion.LocalVistaAnimatedVisibilityScope
 import ir.coffevista.vista_native.core.designsystem.motion.LocalVistaSharedTransitionScope
+import ir.coffevista.vista_native.core.designsystem.motion.VistaMotion
 import ir.coffevista.vista_native.core.designsystem.tokens.VistaLayout
 import ir.coffevista.vista_native.core.designsystem.tokens.VistaRadii
 import ir.coffevista.vista_native.core.designsystem.tokens.VistaSpacing
@@ -459,7 +460,7 @@ fun VistaShell(
                 openPostFromMiniPlayer,
             )
         }
-        val useGlassBackdrop = selectedTab != ShellTab.Ai
+        val useGlassBackdrop = selectedTab != ShellTab.Ai && showBottomIsland && isBottomIslandVisible
         @OptIn(ExperimentalSharedTransitionApi::class)
         SharedTransitionLayout(modifier = modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -471,28 +472,44 @@ fun VistaShell(
             navController = navController,
             startDestination = ShellRoutes.FeedGraph,
             enterTransition = {
-                slideInHorizontally(
-                    initialOffsetX = { fullWidth -> -fullWidth },
-                    animationSpec = tween(320, easing = FastOutSlowInEasing)
-                ) + fadeIn(animationSpec = tween(180))
+                if (initialState.destination.isTabRoot() && targetState.destination.isTabRoot()) {
+                    fadeIn(animationSpec = tween(VistaMotion.TabCrossfadeDurationMs, easing = VistaMotion.QuintEaseOut))
+                } else {
+                    slideInHorizontally(
+                        initialOffsetX = { fullWidth -> -fullWidth },
+                        animationSpec = tween(VistaMotion.ScreenPushDurationMs, easing = VistaMotion.QuintEaseOut),
+                    )
+                }
             },
             exitTransition = {
-                slideOutHorizontally(
-                    targetOffsetX = { fullWidth -> (fullWidth * 0.25f).toInt() },
-                    animationSpec = tween(320, easing = FastOutSlowInEasing)
-                ) + fadeOut(animationSpec = tween(180))
+                if (initialState.destination.isTabRoot() && targetState.destination.isTabRoot()) {
+                    fadeOut(animationSpec = tween(110))
+                } else {
+                    slideOutHorizontally(
+                        targetOffsetX = { fullWidth -> (fullWidth * 0.22f).toInt() },
+                        animationSpec = tween(VistaMotion.ScreenPushDurationMs, easing = VistaMotion.QuintEaseOut),
+                    )
+                }
             },
             popEnterTransition = {
-                slideInHorizontally(
-                    initialOffsetX = { fullWidth -> (fullWidth * 0.25f).toInt() },
-                    animationSpec = tween(320, easing = FastOutSlowInEasing)
-                ) + fadeIn(animationSpec = tween(180))
+                if (initialState.destination.isTabRoot() && targetState.destination.isTabRoot()) {
+                    fadeIn(animationSpec = tween(VistaMotion.TabCrossfadeDurationMs, easing = VistaMotion.QuintEaseOut))
+                } else {
+                    slideInHorizontally(
+                        initialOffsetX = { fullWidth -> (fullWidth * 0.22f).toInt() },
+                        animationSpec = tween(VistaMotion.ScreenPushDurationMs, easing = VistaMotion.QuintEaseOut),
+                    )
+                }
             },
             popExitTransition = {
-                slideOutHorizontally(
-                    targetOffsetX = { fullWidth -> -fullWidth },
-                    animationSpec = tween(320, easing = FastOutSlowInEasing)
-                ) + fadeOut(animationSpec = tween(180))
+                if (initialState.destination.isTabRoot() && targetState.destination.isTabRoot()) {
+                    fadeOut(animationSpec = tween(110))
+                } else {
+                    slideOutHorizontally(
+                        targetOffsetX = { fullWidth -> -fullWidth },
+                        animationSpec = tween(VistaMotion.ScreenPushDurationMs, easing = VistaMotion.QuintEaseOut),
+                    )
+                }
             },
             modifier = Modifier
                 .fillMaxSize()
@@ -1782,12 +1799,27 @@ private fun VistaBottomIslandTabContent(
                 }
             },
         ) {
+            val iconScale = remember { androidx.compose.animation.core.Animatable(1f) }
+            var wasSelected by remember { mutableStateOf(selected) }
+            LaunchedEffect(selected) {
+                if (selected && !wasSelected) {
+                    iconScale.snapTo(0.88f)
+                    iconScale.animateTo(1.10f, VistaMotion.MicroBounceSpring)
+                    iconScale.animateTo(1.0f, VistaMotion.PressSpring)
+                }
+                wasSelected = selected
+            }
             VistaNavigationIcon(
                 tab = tab,
                 selected = selected,
                 color = iconColor,
                 iconOverride = iconOverride,
-                modifier = Modifier.size(iconSize),
+                modifier = Modifier
+                    .size(iconSize)
+                    .graphicsLayer {
+                        scaleX = iconScale.value
+                        scaleY = iconScale.value
+                    },
             )
         }
         if (!visibleLabel.isNullOrBlank()) {

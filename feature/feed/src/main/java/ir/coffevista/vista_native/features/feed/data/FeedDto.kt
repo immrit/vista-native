@@ -327,3 +327,22 @@ data class SocialCommentsSummaryDto(
     val cached: Boolean = false,
     @SerialName("provider_used") val providerUsed: String? = null,
 )
+
+@Serializable
+data class FeedTopicDto(
+    @SerialName("key") val key: String,
+    @SerialName("title") val title: String = "",
+    @SerialName("icon") val icon: String = "",
+    @SerialName("kind") val kind: String = "topic",
+    @SerialName("media_type") val mediaType: String = "",
+    @SerialName("tags") val tags: List<String> = emptyList(),
+    @SerialName("enabled") val enabled: Boolean = true,
+    @SerialName("pinned_by_default") val pinnedByDefault: Boolean = true,
+    @SerialName("sort_order") val sortOrder: Int = 0,
+    @SerialName("accent_hex") val accentHex: String = "",
+)
+
+@Serializable
+data class FeedTopicsResponseDto(
+    @SerialName("topics") val topics: List<FeedTopicDto> = emptyList(),
+)

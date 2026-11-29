@@ -99,6 +99,7 @@ import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassScrollSync
 import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassTokens
 import ir.coffevista.vista_native.core.designsystem.glass.rememberVistaGlassState
 import ir.coffevista.vista_native.core.designsystem.glass.vistaGlass
+import ir.coffevista.vista_native.core.designsystem.glass.vistaGlassHalo
 import ir.coffevista.vista_native.core.designsystem.glass.vistaGlassSource
 import ir.coffevista.vista_native.core.designsystem.icon.VistaIcons
 import ir.coffevista.vista_native.core.designsystem.theme.VistaFontFamily
@@ -319,22 +320,25 @@ fun ServicesScreen(
             modifier = modifier.fillMaxSize(),
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
-                Column(modifier = Modifier.fillMaxWidth()) {
+                val servicesBg = MaterialTheme.colorScheme.background
+                val servicesPillTint = ir.coffevista.vista_native.core.designsystem.component.rememberVistaScreenColors().glassPillTint
+                Box(modifier = Modifier.fillMaxWidth()) {
                     Box(
                         modifier = Modifier
+                            .align(Alignment.TopCenter)
                             .fillMaxWidth()
-                            .vistaGlass(
+                            .height(128.dp)
+                            .vistaGlassHalo(
                                 state = servicesGlassState,
-                                shape = RectangleShape,
-                                tint = if (isDarkServices) Color(0xFF16181C) else Color(0xFFFFFFFF),
                                 isDark = isDarkServices,
-                                blurRadius = VistaGlassTokens.BarBlur,
-                                tintAlphaOverride = if (isDarkServices) 0.72f else 0.78f,
-                                drawHighlight = true,
-                                rimWidth = 0.dp,
-                                shadowElevation = 2.dp,
+                                tint = servicesBg,
+                                blurRadius = 24.dp,
+                                startOffsetFraction = 0f,
+                                maxAlpha = 0.94f,
+                                fromTop = true,
                             ),
-                    ) {
+                    )
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         TopAppBar(
                             title = {
                                 Column {
@@ -375,24 +379,14 @@ fun ServicesScreen(
                                     ),
                                     label = "spin",
                                 )
-                                Box(
+                                ir.coffevista.vista_native.core.designsystem.component.VistaGlassCircleAction(
+                                    glassState = servicesGlassState,
+                                    isDark = isDarkServices,
+                                    pillTint = servicesPillTint,
+                                    onClick = { viewModel.refresh() },
                                     modifier = Modifier
                                         .padding(end = 10.dp)
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            MaterialTheme.colorScheme.surfaceVariant.copy(
-                                                alpha = if (isDarkServices) 0.55f else 0.65f,
-                                            ),
-                                        )
-                                        .border(
-                                            width = 0.75.dp,
-                                            color = MaterialTheme.colorScheme.outlineVariant,
-                                            shape = CircleShape,
-                                        )
-                                        .vistaCardPress { viewModel.refresh() }
                                         .semantics { contentDescription = "به‌روزرسانی" },
-                                    contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
                                         imageVector = VistaIcons.Refresh,
@@ -410,8 +404,8 @@ fun ServicesScreen(
                                 containerColor = Color.Transparent,
                             ),
                         )
+                        VistaMiniPlayerHost(glassState = servicesGlassState)
                     }
-                    VistaMiniPlayerHost(glassState = servicesGlassState)
                 }
             },
         ) { innerPadding ->

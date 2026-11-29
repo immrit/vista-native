@@ -19,6 +19,8 @@ data class SettingsPreferences(
     val autoDownloadCellular: Boolean = true,
     val autoDownloadRoaming: Boolean = false,
     val keepMediaPeriod: String = "forever",
+    val pinnedFeedTopics: List<String> = emptyList(),
+    val feedTopicsCustomized: Boolean = false,
 )
 
 interface SettingsPreferenceStore {
@@ -49,6 +51,9 @@ class ProtoSettingsPreferenceStore(
                 .setAutoDownloadCellular(next.autoDownloadCellular)
                 .setAutoDownloadRoaming(next.autoDownloadRoaming)
                 .setKeepMediaPeriod(next.keepMediaPeriod)
+                .clearPinnedFeedTopics()
+                .addAllPinnedFeedTopics(next.pinnedFeedTopics)
+                .setFeedTopicsCustomized(next.feedTopicsCustomized)
                 .build()
         }
     }
@@ -68,4 +73,6 @@ internal fun AppPreferences.toSettingsPreferences() = SettingsPreferences(
     autoDownloadCellular = if (schemaVersion < 2) true else autoDownloadCellular,
     autoDownloadRoaming = autoDownloadRoaming,
     keepMediaPeriod = keepMediaPeriod.ifBlank { "forever" },
+    pinnedFeedTopics = pinnedFeedTopicsList.map(String::trim).filter(String::isNotEmpty),
+    feedTopicsCustomized = feedTopicsCustomized,
 )
