@@ -21,6 +21,8 @@ object InternalNetworkModule {
     @BootstrapApi
     fun provideBootstrapClient(): OkHttpClient = baseClientBuilder()
         .proxy(Proxy.NO_PROXY)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     @Provides

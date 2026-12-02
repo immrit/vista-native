@@ -199,13 +199,37 @@ object ProfileDataModule {
                 highlightId: String,
             ): retrofit2.Response<Unit> = remote.deleteHighlight(highlightId)
 
-            override suspend fun getOwnNote(): retrofit2.Response<ProfileNoteDto?> = remote.getOwnNote()
+            override suspend fun getOwnNote(): retrofit2.Response<ProfileNoteDto?> {
+                fixtures.forEach { fixture ->
+                    fixture.ownNoteOrNull()?.let { result ->
+                        return result.fold(
+                            onSuccess = { note -> retrofit2.Response.success(note) },
+                            onFailure = { throw it },
+                        )
+                    }
+                }
+                return remote.getOwnNote()
+            }
 
             override suspend fun upsertNote(
                 request: UpsertNoteRequestDto,
-            ): retrofit2.Response<ProfileNoteDto> = remote.upsertNote(request)
+            ): retrofit2.Response<ProfileNoteDto> {
+                fixtures.forEach { fixture ->
+                    fixture.upsertNoteOrNull(request.content)?.let {
+                        return retrofit2.Response.success(it)
+                    }
+                }
+                return remote.upsertNote(request)
+            }
 
-            override suspend fun deleteNote(): retrofit2.Response<Unit> = remote.deleteNote()
+            override suspend fun deleteNote(): retrofit2.Response<Unit> {
+                fixtures.forEach { fixture ->
+                    if (fixture.deleteNoteHandled()) {
+                        return retrofit2.Response.success(Unit)
+                    }
+                }
+                return remote.deleteNote()
+            }
 
             override suspend fun getBatchNotes(
                 request: BatchNotesRequestDto,

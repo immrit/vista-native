@@ -37,16 +37,22 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import ir.coffevista.vista_native.core.designsystem.icon.VistaIcons
 import ir.coffevista.vista_native.features.profile.ui.components.ProfileShareBottomSheet
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontWeight
@@ -90,6 +96,11 @@ fun OtherUserProfileScreen(
     onNavigateToStoryEditor: ((android.net.Uri) -> Unit)? = null,
     onLocationClick: (String) -> Unit = {},
     onAnalyzeAi: (() -> Unit)? = null,
+    onAiAnalyzePost: ((ProfilePostUiModel) -> Unit)? = null,
+    hasActiveStory: Boolean = false,
+    hasUnseenStory: Boolean = false,
+    isCloseFriendsStory: Boolean = false,
+    onAvatarStoryClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -133,6 +144,11 @@ fun OtherUserProfileScreen(
         onNavigateToStoryEditor = onNavigateToStoryEditor,
         onLocationClick = onLocationClick,
         onAnalyzeAi = { viewModel.analyzeProfile("insight") },
+        onAiAnalyzePost = onAiAnalyzePost,
+        hasActiveStory = hasActiveStory,
+        hasUnseenStory = hasUnseenStory,
+        isCloseFriendsStory = isCloseFriendsStory,
+        onAvatarStoryClick = onAvatarStoryClick,
         onAction = viewModel::onAction,
         modifier = modifier,
     )
@@ -176,6 +192,11 @@ internal fun OtherUserProfileContent(
     onNavigateToStoryEditor: ((android.net.Uri) -> Unit)? = null,
     onLocationClick: (String) -> Unit = {},
     onAnalyzeAi: (() -> Unit)? = null,
+    onAiAnalyzePost: ((ProfilePostUiModel) -> Unit)? = null,
+    hasActiveStory: Boolean = false,
+    hasUnseenStory: Boolean = false,
+    isCloseFriendsStory: Boolean = false,
+    onAvatarStoryClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -198,6 +219,13 @@ internal fun OtherUserProfileContent(
     val isDarkOtherProfile = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val topBarHeight = statusBarTop + 56.dp + LocalMiniPlayerSlot.current.extraHeight
+    val collapseThresholdPx = with(LocalDensity.current) { 52.dp.roundToPx() }
+    val showCollapsedTitle by remember(otherProfileListState, collapseThresholdPx) {
+        derivedStateOf {
+            otherProfileListState.firstVisibleItemIndex > 0 ||
+                otherProfileListState.firstVisibleItemScrollOffset > collapseThresholdPx
+        }
+    }
 
     Box(
         modifier = modifier
@@ -274,11 +302,16 @@ internal fun OtherUserProfileContent(
                                 onDeletePost = onDeletePost,
                                 onReportPost = { post -> reportPostTarget = post },
                                 onVisibilityChange = onVisibilityChange,
+                                onAiAnalyzePost = onAiAnalyzePost,
                                 onPremiumPrompt = { feature -> premiumPromptFeature = feature },
                                 onLocationClick = onLocationClick,
                                 onLoadMore = onPostsLoadMore,
                                 onRefresh = onPostsRefresh,
                                 activeNote = activeNote,
+                                hasActiveStory = hasActiveStory,
+                                hasUnseenStory = hasUnseenStory,
+                                isCloseFriendsStory = isCloseFriendsStory,
+                                onAvatarStoryClick = onAvatarStoryClick,
                                 onNoteClick = {
                                     if (onMessage != null) {
                                         onMessage.invoke()
@@ -302,7 +335,6 @@ internal fun OtherUserProfileContent(
                                         pending = state.followMutationPending,
                                         onAction = onAction,
                                         onMessage = onMessage,
-                                        onAnalyzeAi = onAnalyzeAi,
                                     )
                                 },
                                 highlightsContent = {
@@ -370,9 +402,15 @@ internal fun OtherUserProfileContent(
                         isDark = isDarkOtherProfile,
                         pillTint = glassPillTint,
                         username = state.profile?.username,
+                        showTitle = showCollapsedTitle,
                         verified = state.profile?.isVerified == true,
                         verificationType = state.profile?.verificationType,
                         onBack = { onAction(OtherUserProfileAction.BackClicked) },
+                        onAnalyzeAi = if (onAnalyzeAi != null && state.profile != null && !state.profile.isPrivate) {
+                            onAnalyzeAi
+                        } else {
+                            null
+                        },
                         onMoreClick = { showOptionsSheet = true },
                     )
                     VistaMiniPlayerHost(glassState = otherProfileGlassState)
@@ -505,12 +543,24 @@ private fun OtherProfileAppBar(
     isDark: Boolean,
     pillTint: Color,
     username: String?,
+    showTitle: Boolean = false,
     verified: Boolean,
     verificationType: String? = null,
     role: String? = null,
     onBack: () -> Unit,
+    onAnalyzeAi: (() -> Unit)? = null,
     onMoreClick: () -> Unit = {},
 ) {
+    val titleAlpha by animateFloatAsState(
+        targetValue = if (showTitle) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "other-profile-topbar-alpha",
+    )
+    val titleTranslationY by animateFloatAsState(
+        targetValue = if (showTitle) 0f else 8f,
+        animationSpec = tween(durationMillis = 180),
+        label = "other-profile-topbar-offset",
+    )
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -520,7 +570,11 @@ private fun OtherProfileAppBar(
         Row(
             modifier = Modifier
                 .align(Alignment.Center)
-                .padding(horizontal = 56.dp),
+                .graphicsLayer {
+                    alpha = titleAlpha
+                    translationY = titleTranslationY
+                }
+                .padding(horizontal = 96.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -559,19 +613,40 @@ private fun OtherProfileAppBar(
             )
         }
 
-        ProfileGlassCircleButton(
-            glassState = glassState,
-            isDark = isDark,
-            pillTint = pillTint,
-            onClick = onMoreClick,
+        Row(
             modifier = Modifier.align(Alignment.CenterEnd),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(
-                imageVector = ImageVector.vectorResource(R.drawable.ic_profile_more),
-                contentDescription = "گزینه‌های بیشتر",
-                modifier = Modifier.size(20.dp),
-                tint = MaterialTheme.colorScheme.onBackground,
-            )
+            if (onAnalyzeAi != null) {
+                ProfileGlassCircleButton(
+                    glassState = glassState,
+                    isDark = isDark,
+                    pillTint = pillTint,
+                    onClick = onAnalyzeAi,
+                ) {
+                    Icon(
+                        imageVector = VistaIcons.VistaAi,
+                        contentDescription = "تحلیل پروفایل با ویستا AI",
+                        modifier = Modifier.size(21.dp),
+                        tint = MaterialTheme.colorScheme.onBackground,
+                    )
+                }
+            }
+
+            ProfileGlassCircleButton(
+                glassState = glassState,
+                isDark = isDark,
+                pillTint = pillTint,
+                onClick = onMoreClick,
+            ) {
+                Icon(
+                    imageVector = ImageVector.vectorResource(R.drawable.ic_profile_more),
+                    contentDescription = "گزینه‌های بیشتر",
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onBackground,
+                )
+            }
         }
     }
 }
@@ -582,7 +657,6 @@ private fun OtherProfileActions(
     pending: FollowMutationPending?,
     onAction: (OtherUserProfileAction) -> Unit,
     onMessage: (() -> Unit)?,
-    onAnalyzeAi: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -609,7 +683,7 @@ private fun OtherProfileActions(
             primary = profile.followState == FollowState.NotFollowing,
             pending = pending != null,
             modifier = Modifier
-                .weight(1.1f)
+                .weight(1f)
                 .testTag(OtherProfileTestTags.FollowButton),
         )
         if (profile.messagePrivacy != "nobody") {
@@ -617,12 +691,6 @@ private fun OtherProfileActions(
                 label = "پیام",
                 onClick = onMessage,
                 modifier = Modifier.weight(1f),
-            )
-        }
-        if (onAnalyzeAi != null && !profile.isPrivate) {
-            VistaAiProfileButton(
-                onClick = onAnalyzeAi,
-                modifier = Modifier.weight(0.78f),
             )
         }
     }

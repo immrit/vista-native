@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ir.coffevista.vista_native.core.designsystem.component.rememberVistaHaptics
 import ir.coffevista.vista_native.core.designsystem.glass.rememberVistaGlassBlurSupported
+import ir.coffevista.vista_native.core.designsystem.icon.VistaIcons
 import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
 import ir.coffevista.vista_native.features.feed.data.FeedPost
 import ir.coffevista.vista_native.features.feed.data.SocialCommentsSummaryDto
@@ -101,37 +102,12 @@ internal fun VistaAiSparkleIcon(
     tint: Color,
     modifier: Modifier = Modifier,
 ) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val cx = w * 0.45f
-        val cy = h * 0.52f
-        val r = minOf(w, h) * 0.42f
-        val inner = r * 0.28f
-        val star = Path().apply {
-            moveTo(cx, cy - r)
-            quadraticTo(cx + inner * 0.35f, cy - inner * 0.35f, cx + r, cy)
-            quadraticTo(cx + inner * 0.35f, cy + inner * 0.35f, cx, cy + r)
-            quadraticTo(cx - inner * 0.35f, cy + inner * 0.35f, cx - r, cy)
-            quadraticTo(cx - inner * 0.35f, cy - inner * 0.35f, cx, cy - r)
-            close()
-        }
-        drawPath(star, color = tint)
-
-        val sCx = w * 0.80f
-        val sCy = h * 0.22f
-        val sR = minOf(w, h) * 0.16f
-        val sInner = sR * 0.30f
-        val smallStar = Path().apply {
-            moveTo(sCx, sCy - sR)
-            quadraticTo(sCx + sInner * 0.3f, sCy - sInner * 0.3f, sCx + sR, sCy)
-            quadraticTo(sCx + sInner * 0.3f, sCy + sInner * 0.3f, sCx, sCy + sR)
-            quadraticTo(sCx - sInner * 0.3f, sCy + sInner * 0.3f, sCx - sR, sCy)
-            quadraticTo(sCx - sInner * 0.3f, sCy - sInner * 0.3f, sCx, sCy - sR)
-            close()
-        }
-        drawPath(smallStar, color = tint.copy(alpha = 0.85f))
-    }
+    Icon(
+        imageVector = VistaIcons.VistaAi,
+        contentDescription = null,
+        tint = tint,
+        modifier = modifier,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

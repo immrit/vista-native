@@ -53,6 +53,9 @@ class OwnProfileViewModel @Inject constructor(
     private val _activeNote = MutableStateFlow<ir.coffevista.vista_native.features.profile.data.ProfileNoteDto?>(null)
     val activeNote: StateFlow<ir.coffevista.vista_native.features.profile.data.ProfileNoteDto?> = _activeNote.asStateFlow()
 
+    private val _noteEditorState = MutableStateFlow(NoteEditorUiState())
+    val noteEditorState: StateFlow<NoteEditorUiState> = _noteEditorState.asStateFlow()
+
     private val _profileAiState = MutableStateFlow(ProfileAiUiState())
     val profileAiState: StateFlow<ProfileAiUiState> = _profileAiState.asStateFlow()
     private val profileAiCache = mutableMapOf<String, ir.coffevista.vista_native.features.profile.data.SocialProfileAnalysisDto>()
@@ -156,23 +159,62 @@ class OwnProfileViewModel @Inject constructor(
         }
     }
 
+    fun clearNoteError() {
+        _noteEditorState.update { it.copy(errorMessage = null) }
+    }
+
     fun upsertNote(content: String, onResult: (Boolean) -> Unit = {}) {
+        if (_noteEditorState.value.isSaving) return
+        val normalized = content.trim()
+        if (normalized.isEmpty()) {
+            _noteEditorState.value = NoteEditorUiState(
+                isSaving = false,
+                errorMessage = "متن یادداشت نمی‌تواند خالی باشد",
+            )
+            onResult(false)
+            return
+        }
         viewModelScope.launch {
-            val res = userProfileRepository.upsertNote(content)
+            _noteEditorState.value = NoteEditorUiState(isSaving = true, errorMessage = null)
+            val res = userProfileRepository.upsertNote(normalized)
             val success = res.isSuccess
             if (success) {
-                _activeNote.value = res.getOrNull()
+                val saved = res.getOrNull()
+                _activeNote.value = saved
+                if (saved != null) {
+                    ProfileNoteBridge.updateOwnNote(
+                        SharedProfileNote(
+                            userId = saved.userId,
+                            content = saved.content,
+                            createdAt = saved.createdAt,
+                            expiresAt = saved.expiresAt,
+                        )
+                    )
+                }
+                _noteEditorState.value = NoteEditorUiState(isSaving = false, errorMessage = null)
+            } else {
+                val msg = res.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                    ?: "خطا در ثبت یادداشت وضعیت"
+                _noteEditorState.value = NoteEditorUiState(isSaving = false, errorMessage = msg)
             }
             onResult(success)
         }
     }
 
     fun deleteNote(onResult: (Boolean) -> Unit = {}) {
+        if (_noteEditorState.value.isSaving) return
         viewModelScope.launch {
+            _noteEditorState.value = NoteEditorUiState(isSaving = true, errorMessage = null)
             val res = userProfileRepository.deleteNote()
             val success = res.isSuccess
             if (success) {
                 _activeNote.value = null
+                ProfileNoteBridge.updateOwnNote(null)
+                _noteEditorState.value = NoteEditorUiState(isSaving = false, errorMessage = null)
+            } else {
+                val msg = res.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                    ?: "خطا در حذف یادداشت وضعیت"
+                _noteEditorState.value = NoteEditorUiState(isSaving = false, errorMessage = msg)
             }
             onResult(success)
         }
@@ -332,3 +374,8 @@ private object NoOpUserProfileRepository : UserProfileRepository {
     override suspend fun clearAccount(viewerAccountId: String) {}
     override suspend fun reportProfile(profileId: String, reason: String, additionalDetails: String?) = Result.success(Unit)
 }
+
+data class NoteEditorUiState(
+    val isSaving: Boolean = false,
+    val errorMessage: String? = null,
+)

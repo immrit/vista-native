@@ -142,6 +142,11 @@ fun InAppWebScreen(
 
     val bridgeTopInsetDp = remember { AtomicInteger(webTopSafeInsetDp) }
     val bridgeBottomInsetDp = remember { AtomicInteger(webBottomSafeInsetDp) }
+    val bridgeSecret = remember {
+        val bytes = ByteArray(32)
+        java.security.SecureRandom().nextBytes(bytes)
+        bytes.joinToString("") { "%02x".format(it) }
+    }
     SideEffect {
         bridgeTopInsetDp.set(webTopSafeInsetDp)
         bridgeBottomInsetDp.set(webBottomSafeInsetDp)
@@ -172,7 +177,7 @@ fun InAppWebScreen(
                     webView.stopLoading()
                     webView.loadUrl("about:blank")
                     webView.clearHistory()
-                    webView.removeJavascriptInterface("VistaGameBridge")
+                    webView.removeJavascriptInterface("__VistaNativeGameBridgeRaw")
                     webView.destroy()
                 }
             }
@@ -200,7 +205,12 @@ fun InAppWebScreen(
         if (webView == null) return
         val current = webView.url
         if (current.isNullOrBlank() || current == "about:blank") {
-            webView.loadUrl(url)
+            if (isNavigationAllowed(url, restrictHost, allowedPathPrefix)) {
+                webView.loadUrl(url)
+            } else {
+                isLoading = false
+                loadError = "آدرس این سرویس معتبر یا ایمن نیست."
+            }
         } else {
             webView.reload()
         }
@@ -248,11 +258,19 @@ fun InAppWebScreen(
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
 
                             if (allowedPathPrefix == "/game") {
+                                fun verifyBridgeCapability(secret: String?, pageUrl: String?): Boolean {
+                                    if (!isTrustedGameOrigin(pageUrl)) return false
+                                    val supplied = secret?.toByteArray(Charsets.UTF_8) ?: return false
+                                    val expected = bridgeSecret.toByteArray(Charsets.UTF_8)
+                                    return supplied.size == expected.size &&
+                                        java.security.MessageDigest.isEqual(supplied, expected)
+                                }
+
                                 val bridge = object {
                                     @JavascriptInterface
-                                    fun shareDuelToChat(payloadJson: String?) {
+                                    fun shareDuelToChat(secret: String?, payloadJson: String?) {
                                         post {
-                                            if (!isTrustedGameOrigin(this@apply.url)) return@post
+                                            if (!verifyBridgeCapability(secret, this@apply.url)) return@post
                                             val req = parseDuelShareBridgeRequest(payloadJson)
                                             if (req == null) {
                                                 dispatchBridgeResult(
@@ -285,9 +303,9 @@ fun InAppWebScreen(
                                     }
 
                                     @JavascriptInterface
-                                    fun shareExternal(payloadJson: String?) {
+                                    fun shareExternal(secret: String?, payloadJson: String?) {
                                         post {
-                                            if (!isTrustedGameOrigin(this@apply.url)) return@post
+                                            if (!verifyBridgeCapability(secret, this@apply.url)) return@post
                                             val parsed = runCatching { JSONObject(payloadJson.orEmpty()) }.getOrNull()
                                                 ?: return@post
                                             val shareUrl = parsed.optString("url").trim()
@@ -312,9 +330,9 @@ fun InAppWebScreen(
                                     }
 
                                     @JavascriptInterface
-                                    fun openConversation(conversationId: String?) {
+                                    fun openConversation(secret: String?, conversationId: String?) {
                                         post {
-                                            if (!isTrustedGameOrigin(this@apply.url)) return@post
+                                            if (!verifyBridgeCapability(secret, this@apply.url)) return@post
                                             val cleanId = conversationId?.trim()?.takeIf {
                                                 VistaGameUrlHelper.isValidUuid(it)
                                             } ?: return@post
@@ -323,17 +341,17 @@ fun InAppWebScreen(
                                     }
 
                                     @JavascriptInterface
-                                    fun closeGame() {
+                                    fun closeGame(secret: String?) {
                                         post {
-                                            if (!isTrustedGameOrigin(this@apply.url)) return@post
+                                            if (!verifyBridgeCapability(secret, this@apply.url)) return@post
                                             currentOnBack()
                                         }
                                     }
 
                                     @JavascriptInterface
-                                    fun openCoinStore() {
+                                    fun openCoinStore(secret: String?) {
                                         post {
-                                            if (!isTrustedGameOrigin(this@apply.url)) return@post
+                                            if (!verifyBridgeCapability(secret, this@apply.url)) return@post
                                             internalNavigator?.openUrl("vista://payment/coins")
                                         }
                                     }
@@ -344,7 +362,7 @@ fun InAppWebScreen(
                                     @JavascriptInterface
                                     fun getSafeAreaBottomDp(): Int = bridgeBottomInsetDp.get()
                                 }
-                                addJavascriptInterface(bridge, "VistaGameBridge")
+                                addJavascriptInterface(bridge, "__VistaNativeGameBridgeRaw")
                             }
 
                             webChromeClient = object : WebChromeClient() {
@@ -369,6 +387,26 @@ fun InAppWebScreen(
 
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     isLoading = false
+                                    if (allowedPathPrefix == "/game" && isTrustedGameOrigin(url)) {
+                                        val wrapperJs = """
+                                            (function() {
+                                              if (window !== window.top) return;
+                                              var raw = window.__VistaNativeGameBridgeRaw;
+                                              if (!raw) return;
+                                              var sec = '$bridgeSecret';
+                                              window.VistaGameBridge = Object.freeze({
+                                                shareDuelToChat: function(p) { return raw.shareDuelToChat(sec, p); },
+                                                shareExternal: function(p) { return raw.shareExternal(sec, p); },
+                                                openConversation: function(id) { return raw.openConversation(sec, id); },
+                                                closeGame: function() { return raw.closeGame(sec); },
+                                                openCoinStore: function() { return raw.openCoinStore(sec); },
+                                                getSafeAreaTopDp: function() { return raw.getSafeAreaTopDp(); },
+                                                getSafeAreaBottomDp: function() { return raw.getSafeAreaBottomDp(); }
+                                              });
+                                            })();
+                                        """.trimIndent()
+                                        view?.evaluateJavascript(wrapperJs, null)
+                                    }
                                     if (miniAppMode) {
                                         injectGameSafeAreaCssVars(
                                             webView = view,
@@ -391,11 +429,15 @@ fun InAppWebScreen(
 
                                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                                     val requestedUrl = request?.url?.toString()
+                                    val currentHost = runCatching { java.net.URI(view?.url.orEmpty()).host?.lowercase() }.getOrNull()
+                                    val isCurrentVistaOrigin = VistaGameUrlHelper.isVistaWebHost(currentHost)
                                     if (!requestedUrl.isNullOrBlank()) {
                                         val requestedHost = runCatching { java.net.URI(requestedUrl).host?.lowercase() }.getOrNull()
-                                        if (requestedHost == "gateway.zibal.ir" ||
-                                            requestedHost?.endsWith(".zibal.ir") == true ||
-                                            requestedHost == "zibal.ir"
+                                        if (request?.isForMainFrame != false &&
+                                            isCurrentVistaOrigin &&
+                                            (requestedHost == "gateway.zibal.ir" ||
+                                                requestedHost?.endsWith(".zibal.ir") == true ||
+                                                requestedHost == "zibal.ir")
                                         ) {
                                             internalNavigator?.openUrl("vista://payment/coins")
                                             return true
@@ -408,7 +450,9 @@ fun InAppWebScreen(
                                                 allowedPathPrefix = allowedPathPrefix,
                                             ) &&
                                                 VistaGameUrlHelper.isVistaWebHost(requestedHost)
-                                        if ((isVistaCustomScheme || isNonGameVistaLink) &&
+                                        if (request?.isForMainFrame != false &&
+                                            isCurrentVistaOrigin &&
+                                            (isVistaCustomScheme || isNonGameVistaLink) &&
                                             internalNavigator?.openUrl(requestedUrl) == true
                                         ) {
                                             return true
@@ -444,7 +488,14 @@ fun InAppWebScreen(
                             }
 
                             webViewInstance = this
-                            val startLoad = { loadUrl(url) }
+                            val startLoad = {
+                                if (isNavigationAllowed(url, restrictHost, allowedPathPrefix)) {
+                                    loadUrl(url)
+                                } else {
+                                    isLoading = false
+                                    loadError = "آدرس این سرویس معتبر یا ایمن نیست."
+                                }
+                            }
                             if (restrictHost == null) {
                                 startLoad()
                             } else {
@@ -744,9 +795,15 @@ internal fun isNavigationAllowed(
     if (scheme != "https") {
         return false
     }
+    if (!uri.userInfo.isNullOrEmpty()) {
+        return false
+    }
+    val host = uri.host.orEmpty().lowercase().trimEnd('.')
+    if (host.isBlank() || isPrivateOrLocalWebHost(host)) {
+        return false
+    }
     if (restrictHost == null) return true
 
-    val host = uri.host.orEmpty().lowercase()
     val target = restrictHost.lowercase()
     val isAllowedHost = host == target ||
         host.endsWith(".$target") ||
@@ -761,6 +818,21 @@ internal fun isNavigationAllowed(
     val normalizedPath = runCatching { uri.normalize().path.orEmpty().ifBlank { "/" } }.getOrDefault(rawPath)
     if (normalizedPath.contains("..")) return false
     return normalizedPath == prefix || normalizedPath.startsWith("$prefix/")
+}
+
+private fun isPrivateOrLocalWebHost(host: String): Boolean {
+    val clean = host.removePrefix("[").removeSuffix("]")
+    if (clean == "localhost" || clean.endsWith(".localhost") || clean.endsWith(".local")) return true
+    if (clean == "::1" || clean.startsWith("fe80:") || clean.startsWith("fc") || clean.startsWith("fd")) return true
+    val ipv4 = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$").matchEntire(clean) ?: return false
+    val a = ipv4.groupValues[1].toIntOrNull() ?: return true
+    val b = ipv4.groupValues[2].toIntOrNull() ?: return true
+    return a == 0 ||
+        a == 10 ||
+        a == 127 ||
+        (a == 169 && b == 254) ||
+        (a == 172 && b in 16..31) ||
+        (a == 192 && b == 168)
 }
 
 internal fun isTrustedGameOrigin(currentUrl: String?): Boolean {

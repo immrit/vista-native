@@ -263,53 +263,74 @@ class OfflineFirstUserProfileRepository @Inject constructor(
         }
     }
 
-    override suspend fun getOwnNote(): Result<ProfileNoteDto?> = runCatching {
-        val response = api.getOwnNote()
-        if (response.isSuccessful) {
-            val body = response.body()
-            ProfileNoteBridge.updateOwnNote(
-                body?.let {
-                    SharedProfileNote(
-                        userId = it.userId,
-                        content = it.content,
-                        createdAt = it.createdAt,
-                        expiresAt = it.expiresAt,
-                    )
-                }
-            )
-            body
-        } else if (response.code() == 404) {
-            ProfileNoteBridge.updateOwnNote(null)
-            null
-        } else {
-            throw IllegalStateException(response.message())
-        }
-    }
-
-    override suspend fun upsertNote(content: String): Result<ProfileNoteDto> = runCatching {
-        val response = api.upsertNote(UpsertNoteRequestDto(content = content))
-        if (response.isSuccessful && response.body() != null) {
-            val body = response.body()!!
-            ProfileNoteBridge.updateOwnNote(
-                SharedProfileNote(
-                    userId = body.userId,
-                    content = body.content,
-                    createdAt = body.createdAt,
-                    expiresAt = body.expiresAt,
+    override suspend fun getOwnNote(): Result<ProfileNoteDto?> {
+        return try {
+            val response = api.getOwnNote()
+            if (response.isSuccessful) {
+                val body = response.body()
+                ProfileNoteBridge.updateOwnNote(
+                    body?.let {
+                        SharedProfileNote(
+                            userId = it.userId,
+                            content = it.content,
+                            createdAt = it.createdAt,
+                            expiresAt = it.expiresAt,
+                        )
+                    }
                 )
-            )
-            body
-        } else {
-            throw IllegalStateException(response.message())
+                Result.success(body)
+            } else if (response.code() == 404) {
+                ProfileNoteBridge.updateOwnNote(null)
+                Result.success(null)
+            } else {
+                val appError = response.toAppError("دریافت یادداشت وضعیت")
+                Result.failure(Exception(appError.messageFa))
+            }
+        } catch (error: Exception) {
+            Result.failure(Exception(ErrorClassifier.classify(error, "دریافت یادداشت وضعیت").messageFa, error))
         }
     }
 
-    override suspend fun deleteNote(): Result<Unit> = runCatching {
-        val response = api.deleteNote()
-        if (!response.isSuccessful && response.code() != 404) {
-            throw IllegalStateException(response.message())
+    override suspend fun upsertNote(content: String): Result<ProfileNoteDto> {
+        val normalized = content.trim()
+        if (normalized.isEmpty() || normalized.length > 60) {
+            return Result.failure(IllegalArgumentException("یادداشت باید بین ۱ تا ۶۰ کاراکتر باشد"))
         }
-        ProfileNoteBridge.updateOwnNote(null)
+        return try {
+            val response = api.upsertNote(UpsertNoteRequestDto(content = normalized))
+            val body = response.body()
+            if (response.isSuccessful && body != null) {
+                ProfileNoteBridge.updateOwnNote(
+                    SharedProfileNote(
+                        userId = body.userId,
+                        content = body.content,
+                        createdAt = body.createdAt,
+                        expiresAt = body.expiresAt,
+                    )
+                )
+                Result.success(body)
+            } else {
+                val appError = response.toAppError("ثبت یادداشت وضعیت")
+                Result.failure(Exception(appError.messageFa))
+            }
+        } catch (error: Exception) {
+            Result.failure(Exception(ErrorClassifier.classify(error, "ثبت یادداشت وضعیت").messageFa, error))
+        }
+    }
+
+    override suspend fun deleteNote(): Result<Unit> {
+        return try {
+            val response = api.deleteNote()
+            if (!response.isSuccessful && response.code() != 404) {
+                val appError = response.toAppError("حذف یادداشت وضعیت")
+                Result.failure(Exception(appError.messageFa))
+            } else {
+                ProfileNoteBridge.updateOwnNote(null)
+                Result.success(Unit)
+            }
+        } catch (error: Exception) {
+            Result.failure(Exception(ErrorClassifier.classify(error, "حذف یادداشت وضعیت").messageFa, error))
+        }
     }
 
     override suspend fun getBatchNotes(userIds: List<String>): Result<Map<String, ProfileNoteDto>> = runCatching {

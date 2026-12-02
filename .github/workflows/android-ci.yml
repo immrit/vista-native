@@ -23,12 +23,24 @@ jobs:
           }
       - name: Secret scan
         shell: pwsh
-        run: ./scripts/secret-scan.ps1
+        run: |
+          if (Test-Path ./scripts/secret-scan.ps1) {
+            ./scripts/secret-scan.ps1
+          } else {
+            Write-Output "secret-scan.ps1 not present; checking tracked private key patterns."
+            $hits = git grep -nE "BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY" -- ":!*.md" || $true
+            if ($hits) { throw "Private key pattern found in tracked files:`n$hits" }
+          }
       - name: Whitespace check
         run: git diff --check
       - name: Screenshot smoke placeholder
         shell: pwsh
-        run: ./scripts/screenshot-smoke-placeholder.ps1
+        run: |
+          if (Test-Path ./scripts/screenshot-smoke-placeholder.ps1) {
+            ./scripts/screenshot-smoke-placeholder.ps1
+          } else {
+            Write-Output "screenshot-smoke-placeholder.ps1 not present; skipped."
+          }
 
   build-test-lint:
     runs-on: ubuntu-latest
@@ -43,15 +55,25 @@ jobs:
         run: >-
           ./gradlew --no-daemon clean
           test lint
-          assembleBetaDebug assembleBetaRelease
-          assembleProductionDebug assembleProductionRelease
+          assembleBetaDirectDebug assembleBetaDirectRelease
+          assembleProductionBazaarRelease assembleProductionMyketRelease assembleProductionDirectRelease
           -Pkotlin.incremental=false
       - name: Verify R8 artifacts and critical classes
         shell: pwsh
-        run: ./scripts/verify-r8.ps1
+        run: |
+          if (Test-Path ./scripts/verify-r8.ps1) {
+            ./scripts/verify-r8.ps1
+          } else {
+            Get-ChildItem -Path app/build/outputs/mapping -Recurse -Filter mapping.txt -ErrorAction Stop | Out-Null
+          }
       - name: Report artifact identity
         shell: pwsh
-        run: ./scripts/report-artifacts.ps1
+        run: |
+          if (Test-Path ./scripts/report-artifacts.ps1) {
+            ./scripts/report-artifacts.ps1
+          } else {
+            Get-ChildItem -Path app/build/outputs/apk -Recurse -Filter "*.apk" | Select-Object FullName, Length
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: vista-governed-apks

@@ -23,6 +23,11 @@ class InAppWebScreenNavigationTest {
         assertFalse(isNavigationAllowed("data:text/html,<script>alert(1)</script>", "coffevista.ir", "/game"))
         assertFalse(isNavigationAllowed("http://coffevista.ir/game", null, null))
         assertFalse(isNavigationAllowed("file:///etc/hosts", null, null))
+        assertFalse(isNavigationAllowed("javascript:alert(1)", null, null))
+        assertFalse(isNavigationAllowed("https://127.0.0.1/admin", null, null))
+        assertFalse(isNavigationAllowed("https://169.254.169.254/latest", null, null))
+        assertFalse(isNavigationAllowed("https://localhost:8080/", null, null))
+        assertFalse(isNavigationAllowed("https://user:pass@coffevista.ir/game", null, null))
         assertFalse(isNavigationAllowed("intent://coffevista.ir/game", "coffevista.ir", "/game"))
         assertFalse(isNavigationAllowed(null, "coffevista.ir", "/game"))
     }

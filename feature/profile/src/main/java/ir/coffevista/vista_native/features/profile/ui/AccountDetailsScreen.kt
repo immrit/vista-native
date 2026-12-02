@@ -129,13 +129,6 @@ internal fun AccountDetailsScreen(
     val showHeroNameInBar = scrollState.value > scrolledPastHeroThresholdPx
 
     var showVistaIdCard by remember { mutableStateOf(false) }
-    var copiedUserId by remember { mutableStateOf(false) }
-    LaunchedEffect(copiedUserId) {
-        if (copiedUserId) {
-            delay(1800)
-            copiedUserId = false
-        }
-    }
 
     val resolvedType = resolveVerificationBadgeType(
         isVerified = profile.isVerified,
@@ -432,8 +425,8 @@ internal fun AccountDetailsScreen(
 
                 Spacer(Modifier.height(18.dp))
 
-                // Group 3: Digital Identity & User ID
-                PassportSectionLabel("کارت هویت و شناسه")
+                // Group 3: Digital Identity
+                PassportSectionLabel("کارت هویت دیجیتال")
                 PassportGroupCard(
                     cardColor = cardColor,
                     borderColor = cardBorderColor,
@@ -484,83 +477,6 @@ internal fun AccountDetailsScreen(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                             modifier = Modifier.size(18.dp),
                         )
-                    }
-
-                    InsetHairlineDivider(dividerColor)
-
-                    val copyAccent = if (copiedUserId) {
-                        if (isDark) Color(0xFF34D399) else Color(0xFF059669)
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                haptics.tap()
-                                copyToClipboard(context, "User ID", userId)
-                                copiedUserId = true
-                                Toast.makeText(context, "شناسه کاربری کپی شد", Toast.LENGTH_SHORT).show()
-                            }
-                            .padding(horizontal = 16.dp, vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(11.dp))
-                                .background(copyAccent.copy(alpha = if (isDark) 0.15f else 0.10f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (copiedUserId) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = "کپی شد",
-                                    tint = copyAccent,
-                                    modifier = Modifier.size(19.dp),
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = ImageVector.vectorResource(R.drawable.ic_detail_copy),
-                                    contentDescription = "کپی شناسه",
-                                    tint = copyAccent,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(13.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "شناسه یکتای کاربری",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onBackground,
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = userId,
-                                fontSize = 11.5.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = TextStyle(textDirection = TextDirection.Ltr),
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(100.dp))
-                                .background(copyAccent.copy(alpha = if (isDark) 0.14f else 0.09f))
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                        ) {
-                            Text(
-                                text = if (copiedUserId) "کپی شد" else "کپی",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = copyAccent,
-                            )
-                        }
                     }
                 }
 

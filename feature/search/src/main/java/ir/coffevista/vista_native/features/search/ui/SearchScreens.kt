@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Tag
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -90,6 +89,7 @@ import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassTokens
 import ir.coffevista.vista_native.core.designsystem.glass.rememberVistaGlassState
 import ir.coffevista.vista_native.core.designsystem.glass.vistaGlass
 import ir.coffevista.vista_native.core.designsystem.glass.vistaGlassSource
+import ir.coffevista.vista_native.core.designsystem.icon.VistaIcons
 import ir.coffevista.vista_native.core.designsystem.motion.vistaPressScale
 import ir.coffevista.vista_native.core.designsystem.motion.vistaSharedBounds
 import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
@@ -800,10 +800,10 @@ private fun ExploreTopicPillChip(
     ) {
         if (leadingAiIcon) {
             Icon(
-                imageVector = Icons.Rounded.AutoAwesome,
+                imageVector = VistaIcons.VistaAi,
                 contentDescription = null,
                 tint = fgColor,
-                modifier = Modifier.size(14.dp),
+                modifier = Modifier.size(15.dp),
             )
         }
         Text(

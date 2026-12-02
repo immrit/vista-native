@@ -110,6 +110,39 @@ class OwnProfileViewModelTest {
         assertTrue(state is OwnProfileUiState.Error)
         assertEquals("خطای شبکه", (state as OwnProfileUiState.Error).error.messageFa)
     }
+
+    @Test
+    fun upsertAndDeleteNote_updatesStateAndNoteEditorUiState() = runTest {
+        val fakeUserRepo = FakeNoteUserProfileRepository()
+        val viewModel = OwnProfileViewModel(fakeRepository, authStateProvider, fakeUserRepo)
+
+        var saveResult: Boolean? = null
+        viewModel.upsertNote("  حالم عالیه امروز  ") { saveResult = it }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(true, saveResult)
+        assertEquals("حالم عالیه امروز", viewModel.activeNote.value?.content)
+        assertEquals(false, viewModel.noteEditorState.value.isSaving)
+        assertEquals(null, viewModel.noteEditorState.value.errorMessage)
+
+        fakeUserRepo.failNext = true
+        var failResult: Boolean? = null
+        viewModel.upsertNote("خطای آزمایشی") { failResult = it }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(false, failResult)
+        assertEquals("خطا در اتصال", viewModel.noteEditorState.value.errorMessage)
+
+        viewModel.clearNoteError()
+        assertEquals(null, viewModel.noteEditorState.value.errorMessage)
+
+        var deleteResult: Boolean? = null
+        viewModel.deleteNote { deleteResult = it }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(true, deleteResult)
+        assertEquals(null, viewModel.activeNote.value)
+    }
 }
 
 class FakeAuthenticationStateProvider : AuthenticationStateProvider {
@@ -151,4 +184,51 @@ class FakeOwnProfileRepository : OwnProfileRepository {
         cleared = true
         _profileFlow.value = null
     }
+}
+
+private class FakeNoteUserProfileRepository : ir.coffevista.vista_native.features.profile.data.UserProfileRepository {
+    var storedNote: ir.coffevista.vista_native.features.profile.data.ProfileNoteDto? = null
+    var failNext = false
+
+    override fun observeProfile(viewerAccountId: String, profileUserId: String) =
+        kotlinx.coroutines.flow.emptyFlow<ir.coffevista.vista_native.features.profile.data.PublicProfile?>()
+
+    override suspend fun refreshProfile(viewerAccountId: String, profileUserId: String) =
+        ir.coffevista.vista_native.features.profile.data.ProfileRefreshResult.Success
+
+    override suspend fun follow(viewerAccountId: String, profileUserId: String) =
+        ir.coffevista.vista_native.features.profile.data.FollowMutationResult.Failure(
+            AppError(ErrorKind.UNKNOWN, "noop"),
+        )
+
+    override suspend fun unfollow(viewerAccountId: String, profileUserId: String) =
+        ir.coffevista.vista_native.features.profile.data.FollowMutationResult.Failure(
+            AppError(ErrorKind.UNKNOWN, "noop"),
+        )
+
+    override suspend fun clearAccount(viewerAccountId: String) = Unit
+
+    override suspend fun getOwnNote() = Result.success(storedNote)
+
+    override suspend fun upsertNote(content: String): Result<ir.coffevista.vista_native.features.profile.data.ProfileNoteDto> {
+        if (failNext) {
+            failNext = false
+            return Result.failure(IllegalStateException("خطا در اتصال"))
+        }
+        val dto = ir.coffevista.vista_native.features.profile.data.ProfileNoteDto(
+            userId = "test_user_id",
+            content = content.trim(),
+            expiresAt = "2026-12-02T12:00:00Z",
+        )
+        storedNote = dto
+        return Result.success(dto)
+    }
+
+    override suspend fun deleteNote(): Result<Unit> {
+        storedNote = null
+        return Result.success(Unit)
+    }
+
+    override suspend fun reportProfile(profileId: String, reason: String, additionalDetails: String?) =
+        Result.success(Unit)
 }

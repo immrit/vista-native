@@ -1782,7 +1782,7 @@ private fun VistaBottomIslandTabContent(
                         borderColor = chatBadgeBorderColor,
                         modifier = Modifier.testTag("shell-chat-badge"),
                     )
-                } else if (badgeText.isNotBlank()) {
+                } else if (badgeText.isNotBlank() && !(tab == ShellTab.Ai && badgeText.equals("AI", ignoreCase = true))) {
                     Surface(
                         shape = RoundedCornerShape(VistaRadii.Small),
                         color = ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors.ViuBlueDeep,

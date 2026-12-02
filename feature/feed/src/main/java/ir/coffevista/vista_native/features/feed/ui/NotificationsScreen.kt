@@ -30,7 +30,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AlternateEmail
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Close
@@ -52,6 +51,7 @@ import ir.coffevista.vista_native.core.designsystem.component.VistaMiniPlayerHos
 import ir.coffevista.vista_native.core.designsystem.component.rememberVistaShimmerBrush
 import ir.coffevista.vista_native.core.designsystem.component.VistaViuStateIllustration
 import ir.coffevista.vista_native.core.designsystem.component.VistaViuStateKind
+import ir.coffevista.vista_native.core.designsystem.icon.VistaIcons
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -752,7 +752,7 @@ private fun notificationTabs(): List<NotificationTabData> = listOf(
     NotificationTabData("کامنت‌ها", NotificationFilter.Comment.type, Icons.Default.Comment),
     NotificationTabData("پاسخ‌ها", NotificationFilter.CommentReply.type, Icons.Default.Reply),
     NotificationTabData("منشن‌ها", NotificationFilter.Mention.type, Icons.Default.AlternateEmail),
-    NotificationTabData("پیشنهادها", NotificationFilter.Suggestions.type, Icons.Default.AutoAwesome),
+    NotificationTabData("پیشنهادها", NotificationFilter.Suggestions.type, VistaIcons.VistaAi),
 )
 
 private data class NotificationTabData(
@@ -884,7 +884,7 @@ private fun notificationIcon(type: String): ImageVector = when (type) {
     "mention" -> Icons.Default.AlternateEmail
     "message" -> Icons.Default.ChatBubble
     "suggest_follow" -> Icons.Default.GroupAdd
-    "suggest_post" -> Icons.Default.AutoAwesome
+    "suggest_post" -> VistaIcons.VistaAi
     "daily_suggestion_digest" -> Icons.Default.WbSunny
     else -> Icons.Default.Notifications
 }

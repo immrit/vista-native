@@ -659,6 +659,121 @@ object VistaIcons {
         }
     }
 
+    val VistaAi: ImageVector by lazy {
+        strokeIcon("VistaAi") {
+            path(
+                stroke = DefaultFill,
+                strokeLineWidth = 1.75f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(18.7f, 13.0f)
+                curveTo(18.9f, 12.2f, 19.0f, 11.4f, 19.0f, 10.6f)
+                curveTo(19.0f, 6.07f, 15.33f, 2.4f, 10.8f, 2.4f)
+                curveTo(6.27f, 2.4f, 2.6f, 6.07f, 2.6f, 10.6f)
+                curveTo(2.6f, 13.7f, 4.25f, 16.4f, 6.8f, 17.8f)
+                quadTo(9.0f, 19.2f, 10.8f, 21.8f)
+                quadTo(12.2f, 19.7f, 13.5f, 18.4f)
+            }
+            path(fill = DefaultFill) {
+                moveTo(5.6f, 7.6f)
+                lineTo(8.3f, 7.6f)
+                lineTo(10.8f, 13.0f)
+                lineTo(12.6f, 9.2f)
+                lineTo(15.2f, 9.2f)
+                lineTo(10.8f, 17.5f)
+                close()
+            }
+            path(fill = DefaultFill) {
+                moveTo(14.3f, 4.45f)
+                quadTo(14.78f, 5.92f, 16.25f, 6.4f)
+                quadTo(14.78f, 6.88f, 14.3f, 8.35f)
+                quadTo(13.82f, 6.88f, 12.35f, 6.4f)
+                quadTo(13.82f, 5.92f, 14.3f, 4.45f)
+                close()
+            }
+            path(fill = DefaultFill, pathFillType = PathFillType.EvenOdd) {
+                moveTo(15.8f, 13.4f)
+                horizontalLineTo(19.6f)
+                curveTo(21.1f, 13.4f, 22.3f, 14.6f, 22.3f, 16.1f)
+                curveTo(22.3f, 17.6f, 21.1f, 18.8f, 19.6f, 18.8f)
+                horizontalLineTo(13.8f)
+                curveTo(13.3f, 18.8f, 13.1f, 18.3f, 13.3f, 17.8f)
+                lineTo(14.4f, 14.6f)
+                curveTo(14.7f, 13.8f, 15.2f, 13.4f, 15.8f, 13.4f)
+                close()
+                moveTo(16.5f, 14.5f)
+                horizontalLineTo(17.2f)
+                lineTo(18.3f, 17.7f)
+                horizontalLineTo(17.5f)
+                lineTo(17.27f, 17.0f)
+                horizontalLineTo(16.43f)
+                lineTo(16.2f, 17.7f)
+                horizontalLineTo(15.4f)
+                close()
+                moveTo(16.61f, 16.35f)
+                horizontalLineTo(17.09f)
+                lineTo(16.85f, 15.45f)
+                close()
+                moveTo(19.1f, 14.5f)
+                horizontalLineTo(20.0f)
+                verticalLineTo(17.7f)
+                horizontalLineTo(19.1f)
+                close()
+            }
+        }
+    }
+
+    val VistaAiFilled: ImageVector by lazy {
+        strokeIcon("VistaAiFilled") {
+            path(fill = DefaultFill, pathFillType = PathFillType.EvenOdd) {
+                moveTo(10.8f, 2.0f)
+                curveTo(15.7f, 2.0f, 19.6f, 5.8f, 19.6f, 10.6f)
+                curveTo(19.6f, 11.6f, 19.4f, 12.5f, 19.1f, 13.4f)
+                horizontalLineTo(19.6f)
+                curveTo(21.1f, 13.4f, 22.3f, 14.6f, 22.3f, 16.1f)
+                curveTo(22.3f, 17.6f, 21.1f, 18.8f, 19.6f, 18.8f)
+                horizontalLineTo(13.8f)
+                quadTo(12.3f, 20.0f, 10.8f, 22.0f)
+                quadTo(9.0f, 19.4f, 6.6f, 18.1f)
+                curveTo(3.9f, 16.6f, 2.0f, 13.8f, 2.0f, 10.6f)
+                curveTo(2.0f, 5.8f, 5.9f, 2.0f, 10.8f, 2.0f)
+                close()
+                moveTo(5.6f, 7.6f)
+                lineTo(8.3f, 7.6f)
+                lineTo(10.8f, 13.0f)
+                lineTo(12.6f, 9.2f)
+                lineTo(15.2f, 9.2f)
+                lineTo(10.8f, 17.5f)
+                close()
+                moveTo(14.3f, 4.45f)
+                quadTo(14.78f, 5.92f, 16.25f, 6.4f)
+                quadTo(14.78f, 6.88f, 14.3f, 8.35f)
+                quadTo(13.82f, 6.88f, 12.35f, 6.4f)
+                quadTo(13.82f, 5.92f, 14.3f, 4.45f)
+                close()
+                moveTo(16.5f, 14.5f)
+                horizontalLineTo(17.2f)
+                lineTo(18.3f, 17.7f)
+                horizontalLineTo(17.5f)
+                lineTo(17.27f, 17.0f)
+                horizontalLineTo(16.43f)
+                lineTo(16.2f, 17.7f)
+                horizontalLineTo(15.4f)
+                close()
+                moveTo(16.61f, 16.35f)
+                horizontalLineTo(17.09f)
+                lineTo(16.85f, 15.45f)
+                close()
+                moveTo(19.1f, 14.5f)
+                horizontalLineTo(20.0f)
+                verticalLineTo(17.7f)
+                horizontalLineTo(19.1f)
+                close()
+            }
+        }
+    }
+
     val ChevronBack: ImageVector by lazy {
         strokeIcon("VistaChevronBack", autoMirror = true) {
             path(

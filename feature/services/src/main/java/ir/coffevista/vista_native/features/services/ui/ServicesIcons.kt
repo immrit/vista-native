@@ -12,8 +12,8 @@ import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Article
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
+import ir.coffevista.vista_native.core.designsystem.icon.VistaIcons
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Circle
 import androidx.compose.material.icons.rounded.Close
@@ -120,7 +120,7 @@ internal fun resolveServiceIconVector(
     "shopping_bag", "shop" -> Icons.Rounded.ShoppingBag
     "store", "storefront" -> Icons.Rounded.Storefront
     "music", "music_note" -> Icons.Rounded.MusicNote
-    "sparkles", "ai", "auto_awesome" -> Icons.Rounded.AutoAwesome
+    "sparkles", "ai", "auto_awesome", "vista_ai" -> VistaIcons.VistaAi
     "news", "article" -> Icons.Rounded.Article
     "wallet", "payments" -> Icons.Rounded.AccountBalanceWallet
     "gift", "card_giftcard" -> Icons.Rounded.CardGiftcard

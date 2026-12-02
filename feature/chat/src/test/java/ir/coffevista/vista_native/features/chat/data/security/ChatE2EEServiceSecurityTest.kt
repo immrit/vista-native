@@ -110,6 +110,136 @@ class ChatE2EEServiceSecurityTest {
         assertTrue(wrongFieldResult.isFailure)
     }
 
+    @Test
+    fun `v5 ratcheted envelope supports forward secrecy, opk consumption, out-of-order window, and no self wrap`() {
+        val rng = SecureRandom()
+        val alicePriv = generateRandomClampedScalar(rng)
+        val alicePub = X25519.scalarMultBase(alicePriv)
+        val bobPriv = generateRandomClampedScalar(rng)
+        val bobPub = X25519.scalarMultBase(bobPriv)
+        val bobSpkId = 1001L
+        val bobSpkPriv = generateRandomClampedScalar(rng)
+        val bobSpkPub = X25519.scalarMultBase(bobSpkPriv)
+        val bobOpkId = 2002L
+        val bobOpkPriv = generateRandomClampedScalar(rng)
+        val bobOpkPub = X25519.scalarMultBase(bobOpkPriv)
+
+        val aliceState = initRatchetStateV5(alicePriv, bobPub).apply {
+            peerSpkId = bobSpkId
+            peerSpkPublicKey = bobSpkPub
+            peerOpkId = bobOpkId
+            peerOpkPublicKey = bobOpkPub
+        }
+        val bobState = initRatchetStateV5(bobPriv, alicePub)
+
+        val initialSendChain = aliceState.sendChainKey.copyOf()
+        val msg0 = encryptV5Payload(
+            plainText = "first ratchet msg",
+            myPrivateKey = alicePriv,
+            peerPublicKey = bobPub,
+            state = aliceState,
+            conversationId = "conv-v5",
+            senderId = "alice",
+            messageId = "m-0",
+            secureRandom = rng,
+        )
+        assertTrue(msg0.startsWith(ChatE2EEService.PREFIX_V5))
+        // Chain key must have ratcheted forward and overwritten previous state
+        assertFalse(initialSendChain.contentEquals(aliceState.sendChainKey))
+        // Clear transient OPK on sender side after message 0
+        aliceState.peerOpkId = 0L
+        aliceState.peerOpkPublicKey = null
+
+        val msg1 = encryptV5Payload(
+            plainText = "second ratchet msg",
+            myPrivateKey = alicePriv,
+            peerPublicKey = bobPub,
+            state = aliceState,
+            conversationId = "conv-v5",
+            senderId = "alice",
+            messageId = "m-1",
+            secureRandom = rng,
+        )
+        val msg2 = encryptV5Payload(
+            plainText = "third out-of-order",
+            myPrivateKey = alicePriv,
+            peerPublicKey = bobPub,
+            state = aliceState,
+            conversationId = "conv-v5",
+            senderId = "alice",
+            messageId = "m-2",
+            secureRandom = rng,
+        )
+
+        var opkConsumedCount = 0
+        var opkAvailable = true
+        val bobDecrypt: (String, String) -> String = { env, msgId ->
+            decryptV5Payload(
+                encrypted = env,
+                myPrivateKey = bobPriv,
+                peerPublicKey = alicePub,
+                state = bobState,
+                conversationId = "conv-v5",
+                senderId = "alice",
+                messageId = msgId,
+                spkPrivateLookup = { id -> if (id == bobSpkId) bobSpkPriv.copyOf() else null },
+                opkPrivateLookup = { id -> if (id == bobOpkId && opkAvailable) bobOpkPriv.copyOf() else null },
+                onOpkConsumed = { id ->
+                    if (id == bobOpkId) {
+                        opkAvailable = false
+                        opkConsumedCount++
+                    }
+                },
+            )
+        }
+
+        // Bob receives msg0 -> OPK consumed once, step 0 passes
+        assertEquals("first ratchet msg", bobDecrypt(msg0, "m-0"))
+        assertEquals(1, opkConsumedCount)
+        assertFalse(opkAvailable)
+
+        // Replay of msg0 fails because step=0 key and OPK were consumed
+        assertTrue(runCatching { bobDecrypt(msg0, "m-0") }.isFailure)
+
+        // Receive msg2 before msg1 (out-of-order skipped key cached)
+        assertEquals("third out-of-order", bobDecrypt(msg2, "m-2"))
+        assertEquals("second ratchet msg", bobDecrypt(msg1, "m-1"))
+        // Replay of skipped msg1 fails
+        assertTrue(runCatching { bobDecrypt(msg1, "m-1") }.isFailure)
+
+        // Tampered AAD rejected
+        assertTrue(runCatching {
+            decryptV5Payload(
+                encrypted = msg2,
+                myPrivateKey = bobPriv,
+                peerPublicKey = alicePub,
+                state = initRatchetStateV5(bobPriv, alicePub),
+                conversationId = "conv-wrong",
+                senderId = "alice",
+                messageId = "m-2",
+            )
+        }.isFailure)
+
+        // State serialization round-trip preserves step counters
+        val encoded = encodeRatchetState(aliceState)
+        val decoded = decodeRatchetState(encoded)
+        assertEquals(aliceState.sendStep, decoded.sendStep)
+        assertArrayEquals(aliceState.sendChainKey, decoded.sendChainKey)
+    }
+
+    @Test
+    fun `canonical safety number is symmetric and produces 8 five-digit groups`() {
+        val rng = SecureRandom()
+        val k1 = X25519.scalarMultBase(generateRandomClampedScalar(rng))
+        val k2 = X25519.scalarMultBase(generateRandomClampedScalar(rng))
+        val s12 = computeCanonicalSafetyNumber(k1, k2)
+        val s21 = computeCanonicalSafetyNumber(k2, k1)
+        assertEquals(s12, s21)
+        val groups = s12.trim().split(Regex("\\s+"))
+        assertEquals(8, groups.size)
+        assertTrue(groups.all { it.length == 5 && it.all(Char::isDigit) })
+    }
+
     private fun hexToBytes(hex: String): ByteArray {
         val clean = hex.trim()
         return ByteArray(clean.length / 2) { i ->

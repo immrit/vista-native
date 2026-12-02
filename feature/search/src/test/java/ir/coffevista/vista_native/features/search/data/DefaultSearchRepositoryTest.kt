@@ -336,6 +336,9 @@ private class FakeHistoryDao : SearchHistoryDao {
         flow(accountId).value = flow(accountId).value.take(maxSize)
     }
 
+    override suspend fun getAllForAccount(accountId: String): List<SearchHistoryEntity> =
+        flow(accountId).value
+
     override suspend fun delete(accountId: String, query: String) {
         flow(accountId).value = flow(accountId).value.filterNot { it.query == query }
     }

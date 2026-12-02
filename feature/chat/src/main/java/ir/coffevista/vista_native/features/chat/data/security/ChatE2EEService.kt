@@ -662,6 +662,192 @@ class ChatE2EEService(
         )
     }.getOrDefault(encrypted)
 
+    fun savePeerPreKeysForConversation(
+        userId: String,
+        conversationId: String,
+        signedPreKeyId: Long,
+        signedPreKeyB64: String,
+        oneTimePreKeyId: Long = 0L,
+        oneTimePreKeyB64: String? = null,
+    ) {
+        if (userId.isBlank() || conversationId.isBlank()) return
+        val spkBytes = runCatching { Base64.decode(signedPreKeyB64.trim(), Base64.DEFAULT) }.getOrNull()
+            ?.takeIf { it.size == X25519_KEY_LENGTH } ?: return
+        val opkBytes = oneTimePreKeyB64?.trim()?.takeIf { it.isNotEmpty() }?.let { encoded ->
+            runCatching { Base64.decode(encoded, Base64.DEFAULT) }.getOrNull()?.takeIf { it.size == X25519_KEY_LENGTH }
+        }
+        val state = loadOrInitRatchetState(userId, conversationId, myPrivateKey = null, peerPublicKey = null)
+        if (state != null) {
+            state.peerSpkId = if (signedPreKeyId > 0L) signedPreKeyId else 0L
+            state.peerSpkPublicKey = spkBytes
+            if (oneTimePreKeyId > 0L && opkBytes != null) {
+                state.peerOpkId = oneTimePreKeyId
+                state.peerOpkPublicKey = opkBytes
+            } else {
+                state.peerOpkId = 0L
+                state.peerOpkPublicKey = null
+            }
+            persistRatchetState(userId, conversationId, state)
+        } else {
+            val editor = prefs.edit()
+                .putLong("e2e_v5_peer_spk_id_${userId}_$conversationId", if (signedPreKeyId > 0L) signedPreKeyId else 0L)
+                .putString("e2e_v5_peer_spk_pub_${userId}_$conversationId", Base64.encodeToString(spkBytes, Base64.NO_WRAP))
+            if (oneTimePreKeyId > 0L && opkBytes != null) {
+                editor.putLong("e2e_v5_peer_opk_id_${userId}_$conversationId", oneTimePreKeyId)
+                editor.putString("e2e_v5_peer_opk_pub_${userId}_$conversationId", Base64.encodeToString(opkBytes, Base64.NO_WRAP))
+            } else {
+                editor.remove("e2e_v5_peer_opk_id_${userId}_$conversationId")
+                editor.remove("e2e_v5_peer_opk_pub_${userId}_$conversationId")
+            }
+            editor.apply()
+        }
+    }
+
+    @Synchronized
+    fun encryptMessageV5(
+        plainText: String,
+        userId: String,
+        myPrivateKey: ByteArray,
+        peerPublicKey: ByteArray,
+        conversationId: String,
+        senderId: String,
+        messageId: String,
+        field: String = "content",
+    ): String {
+        val state = loadOrInitRatchetState(userId, conversationId, myPrivateKey, peerPublicKey)
+            ?: throw IllegalStateException("Cannot initialize VE2E5 ratchet state")
+        val envelope = encryptV5Payload(
+            plainText = plainText,
+            myPrivateKey = myPrivateKey,
+            peerPublicKey = peerPublicKey,
+            state = state,
+            conversationId = conversationId,
+            senderId = senderId,
+            messageId = messageId,
+            field = field,
+            secureRandom = secureRandom,
+        )
+        // One-time prekey is consumed strictly on the initial message.
+        if (state.peerOpkId != 0L || state.peerOpkPublicKey != null) {
+            state.peerOpkPublicKey?.fill(0)
+            state.peerOpkId = 0L
+            state.peerOpkPublicKey = null
+        }
+        persistRatchetState(userId, conversationId, state)
+        rememberCachedPlaintextV5(userId, envelope, plainText)
+        return envelope
+    }
+
+    @Synchronized
+    fun decryptMessageV5(
+        encrypted: String,
+        userId: String,
+        myPrivateKey: ByteArray,
+        peerPublicKey: ByteArray,
+        conversationId: String,
+        senderId: String,
+        messageId: String,
+        isMine: Boolean,
+        field: String = "content",
+    ): String = runCatching {
+        recallCachedPlaintextV5(userId, encrypted)?.let { return@runCatching it }
+        if (isMine) {
+            // VE2E5 intentionally omits static self-DH wrapping for true forward secrecy;
+            // if local encrypted cache was wiped (reinstall / logout), history cannot be recovered.
+            return@runCatching encrypted
+        }
+        val state = loadOrInitRatchetState(userId, conversationId, myPrivateKey, peerPublicKey)
+            ?: return@runCatching encrypted
+        val clear = decryptV5Payload(
+            encrypted = encrypted,
+            myPrivateKey = myPrivateKey,
+            peerPublicKey = peerPublicKey,
+            state = state,
+            conversationId = conversationId,
+            senderId = senderId,
+            messageId = messageId,
+            field = field,
+            spkPrivateLookup = { spkId -> getSignedPreKeyPrivate(userId, spkId) },
+            opkPrivateLookup = { opkId -> peekOneTimePreKeyPrivate(userId, opkId) },
+            onOpkConsumed = { opkId -> consumeOneTimePreKeyPrivate(userId, opkId)?.fill(0) },
+        )
+        persistRatchetState(userId, conversationId, state)
+        rememberCachedPlaintextV5(userId, encrypted, clear)
+        clear
+    }.getOrDefault(encrypted)
+
+    private fun rememberCachedPlaintextV5(userId: String, envelope: String, plainText: String) {
+        if (userId.isBlank() || envelope.isBlank()) return
+        val digestHex = envelopeDigestHex(envelope)
+        runCatching {
+            val enc = encryptScopedSecret("v5msg|$userId|$digestHex", plainText.toByteArray(Charsets.UTF_8))
+            prefs.edit().putString("e2e_v5_msg_${userId}_$digestHex", enc).apply()
+        }
+    }
+
+    private fun recallCachedPlaintextV5(userId: String, envelope: String): String? {
+        if (userId.isBlank() || envelope.isBlank()) return null
+        val digestHex = envelopeDigestHex(envelope)
+        val enc = prefs.getString("e2e_v5_msg_${userId}_$digestHex", null) ?: return null
+        return runCatching {
+            String(decryptScopedSecret("v5msg|$userId|$digestHex", enc), Charsets.UTF_8)
+        }.getOrNull()
+    }
+
+    private fun loadOrInitRatchetState(
+        userId: String,
+        conversationId: String,
+        myPrivateKey: ByteArray?,
+        peerPublicKey: ByteArray?,
+    ): RatchetConversationState? {
+        val prefKey = "e2e_v5_ratchet_${userId}_$conversationId"
+        val enc = prefs.getString(prefKey, null)
+        if (!enc.isNullOrBlank()) {
+            val raw = runCatching { decryptScopedSecret("v5ratchet|$userId|$conversationId", enc) }.getOrNull()
+            val decoded = raw?.let { runCatching { decodeRatchetState(it) }.getOrNull() }
+            if (decoded != null) return decoded
+        }
+        if (myPrivateKey == null || peerPublicKey == null) return null
+        val init = initRatchetStateV5(myPrivateKey, peerPublicKey)
+        val pendingSpkId = prefs.getLong("e2e_v5_peer_spk_id_${userId}_$conversationId", 0L)
+        val pendingSpkPub = prefs.getString("e2e_v5_peer_spk_pub_${userId}_$conversationId", null)?.let {
+            runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull()?.takeIf { b -> b.size == X25519_KEY_LENGTH }
+        }
+        val pendingOpkId = prefs.getLong("e2e_v5_peer_opk_id_${userId}_$conversationId", 0L)
+        val pendingOpkPub = prefs.getString("e2e_v5_peer_opk_pub_${userId}_$conversationId", null)?.let {
+            runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull()?.takeIf { b -> b.size == X25519_KEY_LENGTH }
+        }
+        if (pendingSpkId > 0L && pendingSpkPub != null) {
+            init.peerSpkId = pendingSpkId
+            init.peerSpkPublicKey = pendingSpkPub
+            if (pendingOpkId > 0L && pendingOpkPub != null) {
+                init.peerOpkId = pendingOpkId
+                init.peerOpkPublicKey = pendingOpkPub
+            }
+        }
+        prefs.edit()
+            .remove("e2e_v5_peer_spk_id_${userId}_$conversationId")
+            .remove("e2e_v5_peer_spk_pub_${userId}_$conversationId")
+            .remove("e2e_v5_peer_opk_id_${userId}_$conversationId")
+            .remove("e2e_v5_peer_opk_pub_${userId}_$conversationId")
+            .apply()
+        persistRatchetState(userId, conversationId, init)
+        return init
+    }
+
+    private fun persistRatchetState(userId: String, conversationId: String, state: RatchetConversationState) {
+        val raw = encodeRatchetState(state)
+        val enc = encryptScopedSecret("v5ratchet|$userId|$conversationId", raw)
+        raw.fill(0)
+        prefs.edit().putString("e2e_v5_ratchet_${userId}_$conversationId", enc).apply()
+    }
+
+    private fun envelopeDigestHex(envelope: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(envelope.toByteArray(Charsets.UTF_8))
+            .take(16)
+            .joinToString("") { "%02x".format(it) }
+
     data class GeneratedPreKeyBundle(
         val identityKey: String,
         val signingKey: String,
@@ -702,6 +888,14 @@ class ChatE2EEService(
     fun getSignedPreKeyPrivate(userId: String, spkId: Long): ByteArray? {
         val enc = prefs.getString("e2e_spk_priv_enc_${userId}_$spkId", null) ?: return null
         return runCatching { decryptScopedSecret("spk|$userId|$spkId", enc) }
+            .getOrNull()
+            ?.takeIf { it.size == X25519_KEY_LENGTH }
+    }
+
+    private fun peekOneTimePreKeyPrivate(userId: String, keyId: Long): ByteArray? {
+        val prefKey = "e2e_otpk_priv_enc_${userId}_$keyId"
+        val enc = prefs.getString(prefKey, null) ?: return null
+        return runCatching { decryptScopedSecret("otpk|$userId|$keyId", enc) }
             .getOrNull()
             ?.takeIf { it.size == X25519_KEY_LENGTH }
     }
@@ -972,7 +1166,8 @@ class ChatE2EEService(
 
     fun isEncryptedEnvelope(content: String): Boolean {
         val trimmed = content.trim()
-        return trimmed.startsWith(PREFIX_V4) ||
+        return trimmed.startsWith(PREFIX_V5) ||
+            trimmed.startsWith(PREFIX_V4) ||
             trimmed.startsWith(PREFIX_V3) ||
             trimmed.startsWith(PREFIX_V1) ||
             trimmed.startsWith(PREFIX_V2) ||
@@ -993,42 +1188,8 @@ class ChatE2EEService(
         return hasLegacyEncryptedPayloadShape(decoded)
     }
 
-    fun computeSafetyNumber(myPublicKey: ByteArray, peerPublicKey: ByteArray): String {
-        val (first, second) = if (compareBytes(myPublicKey, peerPublicKey) <= 0) {
-            myPublicKey to peerPublicKey
-        } else {
-            peerPublicKey to myPublicKey
-        }
-        val combined = ByteArray(first.size + second.size)
-        System.arraycopy(first, 0, combined, 0, first.size)
-        System.arraycopy(second, 0, combined, first.size, second.size)
-
-        val digest = MessageDigest.getInstance("SHA-256").digest(combined)
-        return formatSafetyNumber(digest)
-    }
-
-    private fun compareBytes(a: ByteArray, b: ByteArray): Int {
-        val minLen = minOf(a.size, b.size)
-        for (i in 0 until minLen) {
-            val diff = (a[i].toInt() and 0xFF) - (b[i].toInt() and 0xFF)
-            if (diff != 0) return diff
-        }
-        return a.size - b.size
-    }
-
-    private fun formatSafetyNumber(digest: ByteArray): String {
-        val chunks = mutableListOf<String>()
-        for (i in 0 until 6) {
-            val offset = i * 4
-            val value = ((digest[offset].toInt() and 0xFF) shl 24) or
-                ((digest[offset + 1].toInt() and 0xFF) shl 16) or
-                ((digest[offset + 2].toInt() and 0xFF) shl 8) or
-                (digest[offset + 3].toInt() and 0xFF)
-            val num = (value and 0x7FFFFFFF) % 100000
-            chunks.add(String.format("%05d", num))
-        }
-        return chunks.chunked(3).joinToString("\n") { it.joinToString(" ") }
-    }
+    fun computeSafetyNumber(myPublicKey: ByteArray, peerPublicKey: ByteArray): String =
+        computeCanonicalSafetyNumber(myPublicKey, peerPublicKey)
 
     /**
      * Encrypts a file using AES-256-GCM authenticated encryption.
@@ -1160,14 +1321,20 @@ class ChatE2EEService(
         const val PREFIX_V2 = "VE2E2:"
         const val PREFIX_V3 = "VE2E3:"
         const val PREFIX_V4 = "VE2E4:"
+        const val PREFIX_V5 = "VE2E5:"
         const val PREFIX_LEGACY_V1 = "e2ee:v1:"
         const val PREFIX_GROUP_V1 = "VE2E_GROUP_V1:"
         const val HKDF_INFO = "vista-e2e-msg-v1"
         const val HKDF_INFO_V3 = "vista-e2e-msg-v3"
         const val HKDF_INFO_V4_PEER = "vista-e2e-msg-v4-peer"
         const val HKDF_INFO_V4_SELF = "vista-e2e-msg-v4-self"
+        const val HKDF_INFO_V5 = "vista-e2e-msg-v5"
+        const val HKDF_INFO_V5_CHAIN_AB = "VISTA-E2EE-CHAIN-AB-V5"
+        const val HKDF_INFO_V5_CHAIN_BA = "VISTA-E2EE-CHAIN-BA-V5"
+        const val HKDF_INFO_V5_RATCHET = "VISTA-E2EE-RATCHET-V5"
         const val GROUP_HKDF_INFO = "vista-e2e-group-v1"
         const val SALT_LENGTH = 16
+        internal const val V5_MAX_SKIP = 64
         private const val X25519_KEY_LENGTH = 32
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
         private const val PRIVATE_KEYSTORE_ALIAS = "vista_native_e2ee_private_key_v1"
@@ -1189,6 +1356,17 @@ class ChatE2EEService(
             ephemeralPubB64: String,
             field: String = "content",
         ): String = "vista-e2ee-v3|$conversationId|$senderId|$messageId|$field|$ephemeralPubB64"
+
+        fun messageBindingV5(
+            conversationId: String,
+            senderId: String,
+            messageId: String,
+            ephemeralPubB64: String,
+            step: Int,
+            spkId: Long,
+            opkId: Long,
+            field: String = "content",
+        ): String = "vista-e2ee-v5|$conversationId|$senderId|$messageId|$field|$step|$spkId|$opkId|$ephemeralPubB64"
 
         internal fun hkdf(ikm: ByteArray, salt: ByteArray, info: ByteArray, length: Int): ByteArray {
             val hmac = Mac.getInstance("HmacSHA256")
@@ -1726,4 +1904,388 @@ object X25519 {
  * Thrown when a v1 group envelope fails authentication (tamper/wrong key).
  */
 class GroupE2ETamperException(message: String = "Group E2EE verification failed") : Exception(message)
+
+internal class RatchetConversationState(
+    var sendChainKey: ByteArray,
+    var sendStep: Int = 0,
+    var recvChainKey: ByteArray,
+    var recvStep: Int = 0,
+    val skippedRecvKeys: LinkedHashMap<Int, ByteArray> = LinkedHashMap(),
+    var peerSpkId: Long = 0L,
+    var peerSpkPublicKey: ByteArray? = null,
+    var peerOpkId: Long = 0L,
+    var peerOpkPublicKey: ByteArray? = null,
+)
+
+private fun compareUnsignedBytes(a: ByteArray, b: ByteArray): Int {
+    val minLen = minOf(a.size, b.size)
+    for (i in 0 until minLen) {
+        val diff = (a[i].toInt() and 0xFF) - (b[i].toInt() and 0xFF)
+        if (diff != 0) return diff
+    }
+    return a.size - b.size
+}
+
+internal fun computeCanonicalSafetyNumber(myPublicKey: ByteArray, peerPublicKey: ByteArray): String {
+    val (first, second) = if (compareUnsignedBytes(myPublicKey, peerPublicKey) <= 0) {
+        myPublicKey to peerPublicKey
+    } else {
+        peerPublicKey to myPublicKey
+    }
+    val prefix = "VISTA-SAFETY-V1|".toByteArray(Charsets.UTF_8)
+    val sep = byteArrayOf('|'.code.toByte())
+    val input = ByteArray(prefix.size + first.size + 1 + second.size)
+    System.arraycopy(prefix, 0, input, 0, prefix.size)
+    System.arraycopy(first, 0, input, prefix.size, first.size)
+    System.arraycopy(sep, 0, input, prefix.size + first.size, 1)
+    System.arraycopy(second, 0, input, prefix.size + first.size + 1, second.size)
+
+    val digest = MessageDigest.getInstance("SHA-256").digest(input)
+    val chunks = ArrayList<String>(8)
+    for (i in 0 until 8) {
+        val offset = i * 4
+        val value = ((digest[offset].toInt() and 0xFF) shl 24) or
+            ((digest[offset + 1].toInt() and 0xFF) shl 16) or
+            ((digest[offset + 2].toInt() and 0xFF) shl 8) or
+            (digest[offset + 3].toInt() and 0xFF)
+        val num = (value and 0x7FFFFFFF) % 100000
+        chunks.add(String.format(java.util.Locale.US, "%05d", num))
+    }
+    return chunks.chunked(4).joinToString("\n") { it.joinToString(" ") }
+}
+
+internal fun initRatchetStateV5(myPrivateKey: ByteArray, peerPublicKey: ByteArray): RatchetConversationState {
+    require(myPrivateKey.size == 32 && peerPublicKey.size == 32) { "Invalid X25519 key size" }
+    val myPublicKey = X25519.scalarMultBase(myPrivateKey)
+    val pairSecret = X25519.scalarMult(myPrivateKey, peerPublicKey)
+    if (MessageDigest.isEqual(pairSecret, ByteArray(32))) {
+        throw SecurityException("Rejected low-order X25519 peer public key")
+    }
+    val isFirst = compareUnsignedBytes(myPublicKey, peerPublicKey) <= 0
+    val sendInfo = if (isFirst) ChatE2EEService.HKDF_INFO_V5_CHAIN_AB else ChatE2EEService.HKDF_INFO_V5_CHAIN_BA
+    val recvInfo = if (isFirst) ChatE2EEService.HKDF_INFO_V5_CHAIN_BA else ChatE2EEService.HKDF_INFO_V5_CHAIN_AB
+    val sendChain = ChatE2EEService.hkdf(pairSecret, ByteArray(0), sendInfo.toByteArray(Charsets.UTF_8), 32)
+    val recvChain = ChatE2EEService.hkdf(pairSecret, ByteArray(0), recvInfo.toByteArray(Charsets.UTF_8), 32)
+    pairSecret.fill(0)
+    return RatchetConversationState(
+        sendChainKey = sendChain,
+        sendStep = 0,
+        recvChainKey = recvChain,
+        recvStep = 0,
+    )
+}
+
+internal fun advanceChainKeyV5(chainKey: ByteArray): Pair<ByteArray, ByteArray> {
+    require(chainKey.size == 32) { "Invalid ratchet chain key size" }
+    val derived = ChatE2EEService.hkdf(
+        ikm = chainKey,
+        salt = ByteArray(0),
+        info = ChatE2EEService.HKDF_INFO_V5_RATCHET.toByteArray(Charsets.UTF_8),
+        length = 64,
+    )
+    val nextChain = derived.copyOfRange(0, 32)
+    val stepKey = derived.copyOfRange(32, 64)
+    derived.fill(0)
+    chainKey.fill(0)
+    return nextChain to stepKey
+}
+
+internal fun encodeRatchetState(state: RatchetConversationState): ByteArray {
+    val spkBytes = state.peerSpkPublicKey?.takeIf { it.size == 32 } ?: ByteArray(0)
+    val opkBytes = state.peerOpkPublicKey?.takeIf { it.size == 32 } ?: ByteArray(0)
+    val skipCount = minOf(state.skippedRecvKeys.size, ChatE2EEService.V5_MAX_SKIP)
+    val cap = 1 + 32 + 4 + 32 + 4 + 1 + 8 + (if (spkBytes.isNotEmpty()) 32 else 0) + 8 + (if (opkBytes.isNotEmpty()) 32 else 0) + 4 + skipCount * (4 + 32)
+    val buf = ByteBuffer.allocate(cap)
+    buf.put(0x05.toByte())
+    buf.put(state.sendChainKey)
+    buf.putInt(state.sendStep)
+    buf.put(state.recvChainKey)
+    buf.putInt(state.recvStep)
+    var flags = 0
+    if (state.peerSpkId > 0L && spkBytes.size == 32) flags = flags or 0x01
+    if (state.peerOpkId > 0L && opkBytes.size == 32) flags = flags or 0x02
+    buf.put(flags.toByte())
+    buf.putLong(if ((flags and 0x01) != 0) state.peerSpkId else 0L)
+    if ((flags and 0x01) != 0) buf.put(spkBytes)
+    buf.putLong(if ((flags and 0x02) != 0) state.peerOpkId else 0L)
+    if ((flags and 0x02) != 0) buf.put(opkBytes)
+    val entries = state.skippedRecvKeys.entries.take(skipCount)
+    buf.putInt(entries.size)
+    for ((step, key) in entries) {
+        buf.putInt(step)
+        buf.put(key)
+    }
+    return buf.array()
+}
+
+internal fun decodeRatchetState(raw: ByteArray): RatchetConversationState {
+    val buf = ByteBuffer.wrap(raw)
+    require(buf.remaining() >= 1 + 32 + 4 + 32 + 4 + 1 + 8 + 8 + 4) { "Truncated ratchet state" }
+    require(buf.get() == 0x05.toByte()) { "Unsupported ratchet state version" }
+    val sendChain = ByteArray(32).also(buf::get)
+    val sendStep = buf.int
+    val recvChain = ByteArray(32).also(buf::get)
+    val recvStep = buf.int
+    val flags = buf.get().toInt() and 0xFF
+    val spkId = buf.long
+    val spkPub = if ((flags and 0x01) != 0) ByteArray(32).also(buf::get) else null
+    val opkId = buf.long
+    val opkPub = if ((flags and 0x02) != 0) ByteArray(32).also(buf::get) else null
+    val skipCount = buf.int
+    require(skipCount in 0..ChatE2EEService.V5_MAX_SKIP) { "Invalid skipped key count" }
+    val skipped = LinkedHashMap<Int, ByteArray>(skipCount)
+    repeat(skipCount) {
+        val step = buf.int
+        val key = ByteArray(32).also(buf::get)
+        skipped[step] = key
+    }
+    return RatchetConversationState(
+        sendChainKey = sendChain,
+        sendStep = sendStep,
+        recvChainKey = recvChain,
+        recvStep = recvStep,
+        skippedRecvKeys = skipped,
+        peerSpkId = spkId,
+        peerSpkPublicKey = spkPub,
+        peerOpkId = opkId,
+        peerOpkPublicKey = opkPub,
+    )
+}
+
+internal fun encryptV5Payload(
+    plainText: String,
+    myPrivateKey: ByteArray,
+    peerPublicKey: ByteArray,
+    state: RatchetConversationState,
+    conversationId: String,
+    senderId: String,
+    messageId: String,
+    field: String = "content",
+    secureRandom: SecureRandom = SecureRandom(),
+): String {
+    require(myPrivateKey.size == 32 && peerPublicKey.size == 32) { "Invalid X25519 key size" }
+    val step = state.sendStep
+    val (nextSendChain, stepKey) = advanceChainKeyV5(state.sendChainKey)
+    state.sendChainKey = nextSendChain
+    state.sendStep = step + 1
+
+    val ephPriv = generateRandomClampedScalar(secureRandom)
+    val ephPub = X25519.scalarMultBase(ephPriv)
+    val ephDh = X25519.scalarMult(ephPriv, peerPublicKey)
+    if (MessageDigest.isEqual(ephDh, ByteArray(32))) {
+        ephPriv.fill(0)
+        stepKey.fill(0)
+        throw SecurityException("Rejected low-order X25519 peer public key")
+    }
+
+    val useSpk = state.peerSpkId > 0L && state.peerSpkPublicKey?.size == 32
+    val spkId = if (useSpk) state.peerSpkId else 0L
+    val spkDh = if (useSpk) X25519.scalarMult(ephPriv, state.peerSpkPublicKey!!) else null
+    if (spkDh != null && MessageDigest.isEqual(spkDh, ByteArray(32))) {
+        ephPriv.fill(0); stepKey.fill(0); ephDh.fill(0)
+        throw SecurityException("Rejected low-order peer signed prekey")
+    }
+
+    val useOpk = useSpk && state.peerOpkId > 0L && state.peerOpkPublicKey?.size == 32
+    val opkId = if (useOpk) state.peerOpkId else 0L
+    val opkDh = if (useOpk) X25519.scalarMult(ephPriv, state.peerOpkPublicKey!!) else null
+    ephPriv.fill(0)
+    if (opkDh != null && MessageDigest.isEqual(opkDh, ByteArray(32))) {
+        stepKey.fill(0); ephDh.fill(0); spkDh?.fill(0)
+        throw SecurityException("Rejected low-order peer one-time prekey")
+    }
+
+    val flags = (if (useSpk) 0x01 else 0) or (if (useOpk) 0x02 else 0)
+    val ikmSize = 32 + 32 + (if (spkDh != null) 32 else 0) + (if (opkDh != null) 32 else 0)
+    val ikm = ByteArray(ikmSize)
+    var pos = 0
+    System.arraycopy(stepKey, 0, ikm, pos, 32); pos += 32
+    System.arraycopy(ephDh, 0, ikm, pos, 32); pos += 32
+    if (spkDh != null) { System.arraycopy(spkDh, 0, ikm, pos, 32); pos += 32; spkDh.fill(0) }
+    if (opkDh != null) { System.arraycopy(opkDh, 0, ikm, pos, 32); opkDh.fill(0) }
+    stepKey.fill(0)
+    ephDh.fill(0)
+
+    val salt = ByteArray(ChatE2EEService.SALT_LENGTH).also { secureRandom.nextBytes(it) }
+    val msgNonce = ByteArray(12).also { secureRandom.nextBytes(it) }
+    val msgKey = ChatE2EEService.hkdf(ikm, salt, ChatE2EEService.HKDF_INFO_V5.toByteArray(Charsets.UTF_8), 32)
+    ikm.fill(0)
+
+    val ephPubB64 = java.util.Base64.getEncoder().encodeToString(ephPub)
+    val aad = ChatE2EEService.messageBindingV5(
+        conversationId = conversationId,
+        senderId = senderId,
+        messageId = messageId,
+        ephemeralPubB64 = ephPubB64,
+        step = step,
+        spkId = spkId,
+        opkId = opkId,
+        field = field,
+    ).toByteArray(Charsets.UTF_8)
+
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(msgKey, "AES"), GCMParameterSpec(128, msgNonce))
+    cipher.updateAAD(aad)
+    val bodyCipherAndTag = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
+    msgKey.fill(0)
+
+    // Wire format: 0x05(1) | flags(1) | spkId(8) | opkId(8) | ephPub(32) | step(4) | salt(16) | nonce(12) | cipher+tag
+    val out = ByteBuffer.allocate(1 + 1 + 8 + 8 + 32 + 4 + ChatE2EEService.SALT_LENGTH + 12 + bodyCipherAndTag.size)
+        .put(0x05.toByte())
+        .put(flags.toByte())
+        .putLong(spkId)
+        .putLong(opkId)
+        .put(ephPub)
+        .putInt(step)
+        .put(salt)
+        .put(msgNonce)
+        .put(bodyCipherAndTag)
+        .array()
+    return ChatE2EEService.PREFIX_V5 + java.util.Base64.getEncoder().encodeToString(out)
+}
+
+internal fun decryptV5Payload(
+    encrypted: String,
+    myPrivateKey: ByteArray,
+    peerPublicKey: ByteArray,
+    state: RatchetConversationState,
+    conversationId: String,
+    senderId: String,
+    messageId: String,
+    field: String = "content",
+    spkPrivateLookup: (Long) -> ByteArray? = { null },
+    opkPrivateLookup: (Long) -> ByteArray? = { null },
+    onOpkConsumed: (Long) -> Unit = {},
+): String {
+    val trimmed = encrypted.trim()
+    require(trimmed.startsWith(ChatE2EEService.PREFIX_V5)) { "Not a VE2E5 payload" }
+    require(myPrivateKey.size == 32 && peerPublicKey.size == 32) { "Invalid X25519 key size" }
+    val raw = java.util.Base64.getDecoder().decode(trimmed.removePrefix(ChatE2EEService.PREFIX_V5))
+    val headerLen = 1 + 1 + 8 + 8 + 32 + 4 + ChatE2EEService.SALT_LENGTH + 12
+    require(raw.size >= headerLen + 16 && raw[0] == 0x05.toByte()) { "Malformed VE2E5 envelope" }
+
+    val buf = ByteBuffer.wrap(raw)
+    buf.get() // 0x05
+    val flags = buf.get().toInt() and 0xFF
+    val spkId = buf.long
+    val opkId = buf.long
+    val ephPub = ByteArray(32).also(buf::get)
+    val step = buf.int
+    val salt = ByteArray(ChatE2EEService.SALT_LENGTH).also(buf::get)
+    val msgNonce = ByteArray(12).also(buf::get)
+    val bodyCipherAndTag = ByteArray(buf.remaining()).also(buf::get)
+
+    require(step >= 0) { "Negative VE2E5 ratchet step" }
+    if (step - state.recvStep > ChatE2EEService.V5_MAX_SKIP) {
+        throw SecurityException("VE2E5 ratchet skip window exceeded")
+    }
+
+    val ephDh = X25519.scalarMult(myPrivateKey, ephPub)
+    if (MessageDigest.isEqual(ephDh, ByteArray(32))) {
+        ephDh.fill(0)
+        throw SecurityException("Rejected low-order X25519 ephemeral public key")
+    }
+
+    var spkDh: ByteArray? = null
+    if ((flags and 0x01) != 0) {
+        val spkPriv = spkPrivateLookup(spkId)
+            ?: throw IllegalStateException("Missing local signed prekey $spkId")
+        spkDh = X25519.scalarMult(spkPriv, ephPub)
+        spkPriv.fill(0)
+        if (MessageDigest.isEqual(spkDh, ByteArray(32))) {
+            ephDh.fill(0); spkDh.fill(0)
+            throw SecurityException("Rejected low-order SPK DH")
+        }
+    }
+
+    var opkDh: ByteArray? = null
+    if ((flags and 0x02) != 0) {
+        val opkPriv = opkPrivateLookup(opkId)
+            ?: throw IllegalStateException("Missing or already consumed one-time prekey $opkId")
+        opkDh = X25519.scalarMult(opkPriv, ephPub)
+        opkPriv.fill(0)
+        if (MessageDigest.isEqual(opkDh, ByteArray(32))) {
+            ephDh.fill(0); spkDh?.fill(0); opkDh.fill(0)
+            throw SecurityException("Rejected low-order OPK DH")
+        }
+    }
+
+    // Obtain the stepKey without mutating permanent ratchet state until GCM authentication passes!
+    var stagedChain = state.recvChainKey.copyOf()
+    var stagedStep = state.recvStep
+    val newlySkipped = LinkedHashMap<Int, ByteArray>()
+    var usedSkipped = false
+    val stepKey: ByteArray = if (step < state.recvStep) {
+        usedSkipped = true
+        state.skippedRecvKeys[step]?.copyOf()
+            ?: throw IllegalStateException("Ratchet key for step $step already consumed or unavailable")
+    } else {
+        while (stagedStep < step) {
+            val (nextChain, skippedKey) = advanceChainKeyV5(stagedChain)
+            stagedChain = nextChain
+            newlySkipped[stagedStep] = skippedKey
+            stagedStep++
+        }
+        val (nextChain, targetKey) = advanceChainKeyV5(stagedChain)
+        stagedChain = nextChain
+        stagedStep++
+        targetKey
+    }
+
+    val ikmSize = 32 + 32 + (if (spkDh != null) 32 else 0) + (if (opkDh != null) 32 else 0)
+    val ikm = ByteArray(ikmSize)
+    var pos = 0
+    System.arraycopy(stepKey, 0, ikm, pos, 32); pos += 32
+    System.arraycopy(ephDh, 0, ikm, pos, 32); pos += 32
+    if (spkDh != null) { System.arraycopy(spkDh, 0, ikm, pos, 32); pos += 32 }
+    if (opkDh != null) { System.arraycopy(opkDh, 0, ikm, pos, 32) }
+
+    val msgKey = ChatE2EEService.hkdf(ikm, salt, ChatE2EEService.HKDF_INFO_V5.toByteArray(Charsets.UTF_8), 32)
+    ikm.fill(0)
+
+    val ephPubB64 = java.util.Base64.getEncoder().encodeToString(ephPub)
+    val aad = ChatE2EEService.messageBindingV5(
+        conversationId = conversationId,
+        senderId = senderId,
+        messageId = messageId,
+        ephemeralPubB64 = ephPubB64,
+        step = step,
+        spkId = spkId,
+        opkId = opkId,
+        field = field,
+    ).toByteArray(Charsets.UTF_8)
+
+    val clear = try {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(msgKey, "AES"), GCMParameterSpec(128, msgNonce))
+        cipher.updateAAD(aad)
+        cipher.doFinal(bodyCipherAndTag)
+    } finally {
+        msgKey.fill(0)
+        stepKey.fill(0)
+        ephDh.fill(0)
+        spkDh?.fill(0)
+        opkDh?.fill(0)
+    }
+
+    // Commit ratchet advance & consume single-use step key ONLY after authenticated GCM verification
+    if ((flags and 0x02) != 0 && opkId > 0L) {
+        onOpkConsumed(opkId)
+    }
+    if (usedSkipped) {
+        state.skippedRecvKeys.remove(step)?.fill(0)
+    } else {
+        state.recvChainKey.fill(0)
+        state.recvChainKey = stagedChain
+        state.recvStep = stagedStep
+        newlySkipped.forEach { (s, k) ->
+            if (state.skippedRecvKeys.size >= ChatE2EEService.V5_MAX_SKIP) {
+                val oldestKey = state.skippedRecvKeys.keys.firstOrNull()
+                if (oldestKey != null) state.skippedRecvKeys.remove(oldestKey)?.fill(0)
+            }
+            state.skippedRecvKeys[s] = k
+        }
+    }
+    return String(clear, Charsets.UTF_8)
+}
 

@@ -36,11 +36,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.MusicNote
-import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.TextSnippet
 import androidx.compose.material.icons.outlined.Timelapse
 import androidx.compose.material.icons.outlined.TrendingUp
@@ -95,6 +93,7 @@ import ir.coffevista.vista_native.core.designsystem.billing.MyketBillingClient
 import ir.coffevista.vista_native.core.designsystem.billing.MyketBuyLaunchResult
 import ir.coffevista.vista_native.core.designsystem.component.VistaCoinIcon
 import ir.coffevista.vista_native.core.designsystem.component.rememberVistaHaptics
+import ir.coffevista.vista_native.core.designsystem.icon.VistaIcons
 import ir.coffevista.vista_native.core.designsystem.component.rememberVistaScreenColors
 import ir.coffevista.vista_native.core.designsystem.motion.vistaPressScale
 import ir.coffevista.vista_native.features.profile.settings.components.VistaSettingsDivider
@@ -150,12 +149,12 @@ fun PricingScreen(
 
     val features = listOf(
         PremiumFeatureUiModel(
-            Icons.Outlined.AutoAwesome,
+            VistaIcons.VistaAi,
             "دسترسی به هوش مصنوعی Vista AI",
             "سهمیه اشتراک برنزی در ai.cafevista.ir و اولویت در مدل‌های Vista-1 Flash و Vista-1 Social.",
         ),
         PremiumFeatureUiModel(
-            Icons.Outlined.Psychology,
+            VistaIcons.VistaAi,
             "تحلیل هوشمند پست، نظرات و پروفایل",
             "خلاصه‌سازی نظرات، راستی‌آزمایی پست‌ها، سنجش تفاهم پروفایل و منشن \u2066@vista\u2069.",
         ),
@@ -281,13 +280,14 @@ fun PricingScreen(
         }
     }
     var pendingMyketSku by remember { mutableStateOf("") }
+    var pendingMyketPayload by remember { mutableStateOf("") }
     fun handleMyketActivityResult(resultCode: Int, data: Intent?) {
         val client = myketClient
         if (client == null) {
             viewModel.onBazaarPurchaseFailed("سرویس پرداخت مایکت آماده نیست.")
             return
         }
-        when (val parsed = client.parseActivityResult(resultCode, data, pendingMyketSku)) {
+        when (val parsed = client.parseActivityResult(resultCode, data, pendingMyketSku, pendingMyketPayload)) {
             is MyketActivityParseResult.Success -> {
                 viewModel.verifyMyketPurchase(
                     productId = parsed.purchase.productId,
@@ -403,9 +403,11 @@ fun PricingScreen(
             return
         }
         viewModel.onStorePurchaseStarted()
+        val devPayload = viewModel.resolveBazaarPayload()
         pendingMyketSku = productId
+        pendingMyketPayload = devPayload
         scope.launch {
-            when (val launchResult = client.startPurchase(sku = productId, developerPayload = viewModel.resolveBazaarPayload())) {
+            when (val launchResult = client.startPurchase(sku = productId, developerPayload = devPayload)) {
                 is MyketBuyLaunchResult.LaunchIntent -> {
                     runCatching {
                         myketV2ActivityLauncher.launch(launchResult.intent)
@@ -726,10 +728,10 @@ fun PricingScreen(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.AutoAwesome,
+                                    imageVector = VistaIcons.VistaAi,
                                     contentDescription = null,
                                     tint = aiAccent,
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(21.dp),
                                 )
                             }
                             Spacer(modifier = Modifier.width(13.dp))

@@ -70,4 +70,19 @@ object DatabaseModule {
         database: VistaFoundationDatabase,
     ): ir.coffevista.vista_native.core.database.chat.ConversationDao =
         database.conversationDao()
+
+    @Provides
+    @Singleton
+    fun provideLocalDatabaseWiper(
+        database: VistaFoundationDatabase,
+    ): LocalDatabaseWiper = LocalDatabaseWiper(database)
+}
+
+/** Exposes local Room table wipe without leaking RoomDatabase onto downstream classpaths. */
+class LocalDatabaseWiper internal constructor(
+    private val database: VistaFoundationDatabase,
+) {
+    fun clearAllTables() {
+        database.clearAllTables()
+    }
 }

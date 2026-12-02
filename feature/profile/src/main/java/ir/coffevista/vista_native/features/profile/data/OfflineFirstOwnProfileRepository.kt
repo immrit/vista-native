@@ -4,6 +4,7 @@ import ir.coffevista.vista_native.core.common.AppError
 import ir.coffevista.vista_native.core.common.Outcome
 import ir.coffevista.vista_native.core.database.profile.OwnProfileDao
 import ir.coffevista.vista_native.core.database.profile.OwnProfileEntity
+import ir.coffevista.vista_native.core.database.security.DatabaseFieldCipher
 import ir.coffevista.vista_native.core.network.BackendErrorParser
 import ir.coffevista.vista_native.core.network.ErrorClassifier
 import ir.coffevista.vista_native.core.network.RemoteFailure
@@ -17,7 +18,15 @@ class OfflineFirstOwnProfileRepository @Inject constructor(
     private val dao: OwnProfileDao
 ) : OwnProfileRepository {
     override fun getOwnProfileFlow(userId: String): Flow<OwnProfileEntity?> {
-        return dao.getOwnProfile(userId)
+        return dao.getOwnProfile(userId).map { entity ->
+            entity?.let {
+                val scope = "profile|${it.userId}"
+                it.copy(
+                    email = DatabaseFieldCipher.decryptOrNull(it.email, scope),
+                    phoneNumber = DatabaseFieldCipher.decryptOrNull(it.phoneNumber, scope),
+                )
+            }
+        }
     }
 
     override suspend fun fetchAndCacheOwnProfile(userId: String): Outcome<Unit> {
@@ -140,8 +149,8 @@ class OfflineFirstOwnProfileRepository @Inject constructor(
         username = username,
         fullName = fullName,
         bio = bio,
-        email = email,
-        phoneNumber = phoneNumber,
+        email = DatabaseFieldCipher.encryptOrNull(email, "profile|$userId"),
+        phoneNumber = DatabaseFieldCipher.encryptOrNull(phoneNumber, "profile|$userId"),
         websiteUrl = websiteUrl,
         birthDate = birthDate,
         gender = gender,

@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ir.coffevista.vista_native.core.designsystem.component.rememberVistaHaptics
 import ir.coffevista.vista_native.core.designsystem.glass.rememberVistaGlassBlurSupported
+import ir.coffevista.vista_native.core.designsystem.icon.VistaIcons
 import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
 import ir.coffevista.vista_native.features.profile.data.SocialProfileAnalysisDto
 import kotlinx.coroutines.delay
@@ -94,93 +95,12 @@ internal fun ProfileAiSparkleIcon(
     tint: Color,
     modifier: Modifier = Modifier,
 ) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val cx = w * 0.45f
-        val cy = h * 0.52f
-        val r = minOf(w, h) * 0.42f
-        val inner = r * 0.28f
-        val star = Path().apply {
-            moveTo(cx, cy - r)
-            quadraticTo(cx + inner * 0.35f, cy - inner * 0.35f, cx + r, cy)
-            quadraticTo(cx + inner * 0.35f, cy + inner * 0.35f, cx, cy + r)
-            quadraticTo(cx - inner * 0.35f, cy + inner * 0.35f, cx - r, cy)
-            quadraticTo(cx - inner * 0.35f, cy - inner * 0.35f, cx, cy - r)
-            close()
-        }
-        drawPath(star, color = tint)
-
-        val sCx = w * 0.80f
-        val sCy = h * 0.22f
-        val sR = minOf(w, h) * 0.16f
-        val sInner = sR * 0.30f
-        val smallStar = Path().apply {
-            moveTo(sCx, sCy - sR)
-            quadraticTo(sCx + sInner * 0.3f, sCy - sInner * 0.3f, sCx + sR, sCy)
-            quadraticTo(sCx + sInner * 0.3f, sCy + sInner * 0.3f, sCx, sCy + sR)
-            quadraticTo(sCx - sInner * 0.3f, sCy + sInner * 0.3f, sCx - sR, sCy)
-            quadraticTo(sCx - sInner * 0.3f, sCy - sInner * 0.3f, sCx, sCy - sR)
-            close()
-        }
-        drawPath(smallStar, color = tint.copy(alpha = 0.85f))
-    }
-}
-
-@Composable
-internal fun VistaAiProfileButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    label: String = "تحلیل",
-) {
-    val haptics = rememberVistaHaptics()
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.96f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "ai-pill-scale",
+    Icon(
+        imageVector = VistaIcons.VistaAi,
+        contentDescription = null,
+        tint = tint,
+        modifier = modifier,
     )
-    Surface(
-        onClick = {
-            haptics.tap()
-            onClick()
-        },
-        interactionSource = interactionSource,
-        shape = RoundedCornerShape(22.dp),
-        color = if (isDark) Color(0xFF1A1E26) else Color(0xFFF1F3F6),
-        border = BorderStroke(
-            0.75.dp,
-            if (isDark) Color(0x26FFFFFF) else Color(0x14000000),
-        ),
-        modifier = modifier
-            .height(42.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            },
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            ProfileAiSparkleIcon(
-                tint = if (isDark) Color(0xFF56CCF2) else Color(0xFF0088CC),
-                modifier = Modifier.size(14.dp),
-            )
-            Spacer(Modifier.width(5.dp))
-            Text(
-                text = label,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            )
-        }
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

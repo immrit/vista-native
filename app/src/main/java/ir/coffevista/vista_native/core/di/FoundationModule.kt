@@ -42,6 +42,9 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 object FoundationModule {
+    private const val DEFAULT_TLS_POLICY_PUBLIC_KEY_B64 =
+        "2tG7BX+v087CIYLlJfnp8Y3nIishjZ9lC1fBxOc6LpY="
+
     @Provides
     @InternalEnvironment
     fun provideInternalEnvironment(): AppEnvironment = AppEnvironment(
@@ -53,7 +56,9 @@ object FoundationModule {
         internalBaseUrl = BuildConfig.API_BASE_URL,
         debugBuild = BuildConfig.DEBUG,
         appVersion = BuildConfig.VERSION_NAME,
-        tlsPolicyPublicKeyBase64 = BuildConfig.TLS_POLICY_PUBLIC_KEY,
+        tlsPolicyPublicKeyBase64 = BuildConfig.TLS_POLICY_PUBLIC_KEY.ifBlank {
+            DEFAULT_TLS_POLICY_PUBLIC_KEY_B64
+        },
     )
 
     @Provides

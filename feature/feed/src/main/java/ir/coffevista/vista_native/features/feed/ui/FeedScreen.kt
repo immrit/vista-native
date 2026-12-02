@@ -65,7 +65,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Memory
@@ -1435,10 +1434,10 @@ private fun CustomizeFeedTopicsBottomSheet(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
+                            imageVector = VistaIcons.VistaAi,
                             contentDescription = null,
                             tint = VistaBrandColors.ViuBlue,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(19.dp),
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -1604,7 +1603,7 @@ private fun CustomizeFeedTopicsBottomSheet(
 
 private fun feedTopicIcon(iconKey: String, kind: String): androidx.compose.ui.graphics.vector.ImageVector? =
     when (iconKey.trim().lowercase()) {
-        "sparkles" -> Icons.Rounded.AutoAwesome
+        "sparkles", "ai", "vista_ai" -> VistaIcons.VistaAi
         "people" -> Icons.Rounded.People
         "music_note" -> Icons.Rounded.MusicNote
         "play_circle" -> Icons.Rounded.PlayCircle
@@ -1615,7 +1614,7 @@ private fun feedTopicIcon(iconKey: String, kind: String): androidx.compose.ui.gr
         "palette" -> Icons.Rounded.Palette
         "tag" -> Icons.Rounded.Tag
         else -> when (kind) {
-            "for_you" -> Icons.Rounded.AutoAwesome
+            "for_you" -> VistaIcons.VistaAi
             "following" -> Icons.Rounded.People
             "media" -> Icons.Rounded.PlayCircle
             "tag" -> Icons.Rounded.Tag
@@ -2762,7 +2761,7 @@ private fun PostActionRow(
         ) {
             VistaAiSparkleIcon(
                 tint = Color(0xFF8B5CF6),
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(19.dp),
             )
         }
         Spacer(Modifier.weight(1f))

@@ -121,6 +121,7 @@ import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassTokens
 import ir.coffevista.vista_native.core.designsystem.glass.vistaGlass
 import ir.coffevista.vista_native.core.designsystem.motion.VistaRollingCount
 import ir.coffevista.vista_native.core.designsystem.motion.vistaPressScale
+import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -196,6 +197,7 @@ internal fun ProfileParityList(
     onDeletePost: (String) -> Unit = {},
     onReportPost: (ProfilePostUiModel) -> Unit = {},
     onVisibilityChange: (ProfilePostUiModel, Boolean?, Boolean?) -> Unit = { _, _, _ -> },
+    onAiAnalyzePost: ((ProfilePostUiModel) -> Unit)? = null,
     onPremiumPrompt: (String) -> Unit = {},
     onHashtagClick: (String) -> Unit = {},
     onMentionClick: (String) -> Unit = {},
@@ -424,6 +426,7 @@ internal fun ProfileParityList(
                                 onDeletePost = { onDeletePost(post.id) },
                                 onReportPost = { onReportPost(post) },
                                 onVisibilityChange = { hideLike, hideComment -> onVisibilityChange(post, hideLike, hideComment) },
+                                onAiAnalyzeClick = onAiAnalyzePost?.let { cb -> { cb(post) } },
                                 onPremiumPrompt = onPremiumPrompt,
                                 onHashtagClick = onHashtagClick,
                                 onMentionClick = onMentionClick,
@@ -938,25 +941,25 @@ internal fun ProfileAvatar(
             )
         }
 
+        val showColoredStoryRing = hasActiveStory && hasUnseenStory
+
         Box(
-            modifier = Modifier.size(if (hasActiveStory) 86.dp else 80.dp),
+            modifier = Modifier.size(if (showColoredStoryRing) 86.dp else 80.dp),
             contentAlignment = Alignment.Center,
         ) {
-            val storyRingModifier = if (hasActiveStory) {
+            val storyRingModifier = if (showColoredStoryRing) {
                 val ringBrush = if (isCloseFriendsStory) {
-                    Brush.sweepGradient(listOf(Color(0xFF2ECC71), Color(0xFF27AE60), Color(0xFF2ECC71)))
-                } else if (hasUnseenStory) {
-                    Brush.sweepGradient(
-                        listOf(
-                            Color(0xFF962FBF),
-                            Color(0xFFD62976),
-                            Color(0xFFFA7E1E),
-                            Color(0xFFFEDA75),
-                            Color(0xFF962FBF),
-                        )
+                    Brush.linearGradient(
+                        colors = listOf(Color(0xFF2ECC71), Color(0xFF00C853)),
                     )
                 } else {
-                    SolidColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    Brush.linearGradient(
+                        colors = listOf(
+                            VistaBrandColors.Coral,
+                            VistaBrandColors.CoralSoft,
+                            VistaBrandColors.ViuBlue,
+                        ),
+                    )
                 }
                 Modifier
                     .size(86.dp)
@@ -1188,6 +1191,7 @@ internal fun ProfilePostCard(
     onSaveClick: () -> Unit,
     onCommentClick: () -> Unit = onClick,
     onShareClick: () -> Unit = {},
+    onAiAnalyzeClick: (() -> Unit)? = null,
     onEditPost: () -> Unit = {},
     onDeletePost: () -> Unit = {},
     onReportPost: () -> Unit = {},
@@ -1565,6 +1569,29 @@ internal fun ProfilePostCard(
                     modifier = Modifier.size(19.dp),
                     colorFilter = ColorFilter.tint(actionTint),
                 )
+            }
+            if (onAiAnalyzeClick != null) {
+                Spacer(Modifier.width(4.dp))
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = ripple(bounded = false, radius = 22.dp),
+                            onClick = {
+                                actionHaptics.tap()
+                                onAiAnalyzeClick()
+                            },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = VistaIcons.VistaAi,
+                        contentDescription = "تحلیل پست با ویستا AI",
+                        tint = Color(0xFF8B5CF6),
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
             }
             Spacer(Modifier.weight(1f))
             Box {

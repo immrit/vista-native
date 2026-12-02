@@ -963,6 +963,7 @@ class OfflineFirstChatRepository(
     }
 
     private fun decryptSecretPayloadWithKey(
+        accountId: String,
         payload: String,
         myPrivateKey: ByteArray,
         peerPublicKey: ByteArray,
@@ -973,6 +974,38 @@ class OfflineFirstChatRepository(
         isMine: Boolean = false,
         field: String = "content",
     ): String? {
+        if (payload.startsWith(ir.coffevista.vista_native.features.chat.data.security.ChatE2EEService.PREFIX_V5)) {
+            val v5Attempt = runCatching {
+                e2eeService.decryptMessageV5(
+                    encrypted = payload,
+                    userId = accountId,
+                    myPrivateKey = myPrivateKey,
+                    peerPublicKey = peerPublicKey,
+                    conversationId = conversationId,
+                    senderId = senderId,
+                    messageId = messageId,
+                    isMine = isMine,
+                    field = field,
+                )
+            }.getOrNull() ?: if (field != "content") {
+                runCatching {
+                    e2eeService.decryptMessageV5(
+                        encrypted = payload,
+                        userId = accountId,
+                        myPrivateKey = myPrivateKey,
+                        peerPublicKey = peerPublicKey,
+                        conversationId = conversationId,
+                        senderId = senderId,
+                        messageId = messageId,
+                        isMine = isMine,
+                        field = "content",
+                    )
+                }.getOrNull()
+            } else {
+                null
+            }
+            return v5Attempt?.takeUnless { e2eeService.isEncryptedPayload(it) }
+        }
         if (payload.startsWith(ir.coffevista.vista_native.features.chat.data.security.ChatE2EEService.PREFIX_V4)) {
             val v4Attempt = runCatching {
                 e2eeService.decryptMessageV4(
@@ -1106,6 +1139,14 @@ class OfflineFirstChatRepository(
                     conversationId = conversationId,
                     peerId = peerId,
                     newKeyBytes = bundleKeyBytes,
+                )
+                e2eeService.savePeerPreKeysForConversation(
+                    userId = account.accountId,
+                    conversationId = conversationId,
+                    signedPreKeyId = bundle!!.signedPreKeyId,
+                    signedPreKeyB64 = bundle.signedPreKey,
+                    oneTimePreKeyId = bundle.oneTimePreKey?.keyId ?: 0L,
+                    oneTimePreKeyB64 = bundle.oneTimePreKey?.publicKey,
                 )
                 redecryptSecretMessages(account.accountId, conversationId)
                 return ChatResult.Success(Unit)
@@ -1364,6 +1405,7 @@ class OfflineFirstChatRepository(
                     secretLoop@ for ((candPeerKey, secret) in candidatePairs) {
                         for (candId in candidateIds) {
                             val attempt = decryptSecretPayloadWithKey(
+                                accountId = accountId,
                                 payload = plaintext,
                                 myPrivateKey = myKeyPair.privateKey,
                                 peerPublicKey = candPeerKey,
@@ -1575,6 +1617,7 @@ class OfflineFirstChatRepository(
             if (sharedSecret != null) {
                 if (e2eeService.isEncryptedPayload(contentText)) {
                     decryptSecretPayloadWithKey(
+                        accountId = accountId,
                         payload = contentText,
                         myPrivateKey = myKeyPair.privateKey,
                         peerPublicKey = peerPub,
@@ -1587,6 +1630,7 @@ class OfflineFirstChatRepository(
                 }
                 if (replyText != null && e2eeService.isEncryptedPayload(replyText)) {
                     decryptSecretPayloadWithKey(
+                        accountId = accountId,
                         payload = replyText,
                         myPrivateKey = myKeyPair.privateKey,
                         peerPublicKey = peerPub,
@@ -2354,8 +2398,9 @@ class OfflineFirstChatRepository(
             var replyContentToSend = payload.reply?.content
 
             if (secretSharedKey != null && secretKeyPair != null && peerPub != null) {
-                contentToSend = e2eeService.encryptMessageV4(
+                contentToSend = e2eeService.encryptMessageV5(
                     plainText = payload.text,
+                    userId = local.accountId,
                     myPrivateKey = secretKeyPair.privateKey,
                     peerPublicKey = peerPub,
                     conversationId = local.conversationId,
@@ -2364,8 +2409,9 @@ class OfflineFirstChatRepository(
                     field = "content",
                 )
                 if (replyContentToSend != null) {
-                    replyContentToSend = e2eeService.encryptMessageV4(
+                    replyContentToSend = e2eeService.encryptMessageV5(
                         plainText = replyContentToSend,
+                        userId = local.accountId,
                         myPrivateKey = secretKeyPair.privateKey,
                         peerPublicKey = peerPub,
                         conversationId = local.conversationId,
@@ -2414,8 +2460,9 @@ class OfflineFirstChatRepository(
                     }
                     ?: throw IllegalStateException("کلید مخاطب برای GIF محرمانه آماده نیست")
                 val keyPair = e2eeService.getOrGenerateKeyPair(local.accountId)
-                e2eeService.encryptMessageV4(
+                e2eeService.encryptMessageV5(
                     plainText = "",
+                    userId = local.accountId,
                     myPrivateKey = keyPair.privateKey,
                     peerPublicKey = peerPub,
                     conversationId = local.conversationId,
@@ -2535,8 +2582,9 @@ class OfflineFirstChatRepository(
                 ?: throw IllegalStateException("کلید مخاطب برای رسانه محرمانه آماده نیست")
             val keyPair = e2eeService.getOrGenerateKeyPair(local.accountId)
             val safeCaption = if (draft.caption.startsWith("wf:")) "" else draft.caption
-            e2eeService.encryptMessageV4(
+            e2eeService.encryptMessageV5(
                 plainText = safeCaption,
+                userId = local.accountId,
                 myPrivateKey = keyPair.privateKey,
                 peerPublicKey = peerPub,
                 conversationId = local.conversationId,
@@ -2754,8 +2802,9 @@ class OfflineFirstChatRepository(
             val localKey = e2eeService.getOrGenerateKeyPair(account.accountId)
             runCatching { e2eeService.computeSharedSecret(localKey.privateKey, peerPub) }.getOrNull()
                 ?: return ChatResult.Failure("خطا در ایجاد کلید مشترک", retryable = false)
-            e2eeService.encryptMessageV4(
+            e2eeService.encryptMessageV5(
                 plainText = normalized,
+                userId = account.accountId,
                 myPrivateKey = localKey.privateKey,
                 peerPublicKey = peerPub,
                 conversationId = message.conversationId,

@@ -2,6 +2,7 @@ package ir.coffevista.vista_native.features.search.data
 
 import ir.coffevista.vista_native.core.database.search.SearchHistoryDao
 import ir.coffevista.vista_native.core.database.search.SearchHistoryEntity
+import ir.coffevista.vista_native.core.database.security.DatabaseFieldCipher
 import ir.coffevista.vista_native.core.network.BackendErrorParser
 import ir.coffevista.vista_native.core.network.RemoteFailure
 import kotlinx.coroutines.flow.Flow
@@ -111,12 +112,18 @@ class DefaultSearchRepository(
 
     override fun observeHistory(accountId: String): Flow<List<SearchHistoryItem>> =
         historyDao.observeRecent(accountId).map { entities ->
-            entities.map { entity ->
-                SearchHistoryItem(
-                    query = entity.query,
-                    type = SearchHistoryType.fromWireName(entity.searchType),
-                    timestampEpochMillis = entity.timestampEpochMillis,
-                )
+            val scope = "search|$accountId"
+            entities.mapNotNull { entity ->
+                val clearQuery = DatabaseFieldCipher.decrypt(entity.query, scope).trim()
+                if (clearQuery.isEmpty()) {
+                    null
+                } else {
+                    SearchHistoryItem(
+                        query = clearQuery,
+                        type = SearchHistoryType.fromWireName(entity.searchType),
+                        timestampEpochMillis = entity.timestampEpochMillis,
+                    )
+                }
             }
         }
 
@@ -127,10 +134,18 @@ class DefaultSearchRepository(
     ) {
         val normalized = query.trim()
         if (accountId.isBlank() || normalized.isBlank()) return
+        val scope = "search|$accountId"
+        historyDao.getAllForAccount(accountId).forEach { existing ->
+            val existingClear = DatabaseFieldCipher.decrypt(existing.query, scope)
+            if (existingClear == normalized || existing.query == normalized) {
+                historyDao.delete(accountId, existing.query)
+            }
+        }
+        val encryptedQuery = DatabaseFieldCipher.encrypt(normalized, scope)
         historyDao.addAndTrim(
             SearchHistoryEntity(
                 accountId = accountId,
-                query = normalized,
+                query = encryptedQuery,
                 searchType = type.wireName,
                 timestampEpochMillis = nowEpochMillis(),
             ),
@@ -139,7 +154,14 @@ class DefaultSearchRepository(
 
     override suspend fun deleteHistory(accountId: String, query: String) {
         if (accountId.isBlank()) return
-        historyDao.delete(accountId, query.trim())
+        val target = query.trim()
+        val scope = "search|$accountId"
+        historyDao.getAllForAccount(accountId).forEach { existing ->
+            val clear = DatabaseFieldCipher.decrypt(existing.query, scope)
+            if (clear == target || existing.query == target) {
+                historyDao.delete(accountId, existing.query)
+            }
+        }
     }
 
     override suspend fun clearHistory(accountId: String) {

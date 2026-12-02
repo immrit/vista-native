@@ -167,7 +167,7 @@ class MyketBillingClient(
 
         val code = buyBundle.getInt(RESPONSE_CODE, -1)
         if (code == BILLING_RESPONSE_RESULT_ITEM_ALREADY_OWNED) {
-            val recovered = findOwnedPurchase(serviceBinder, sku)
+            val recovered = findOwnedPurchase(serviceBinder, sku, safePayload)
             if (recovered != null) {
                 return@withContext MyketBuyLaunchResult.RecoveredOwnedPurchase(recovered)
             }
@@ -190,6 +190,13 @@ class MyketBillingClient(
                 buyBundle.getParcelable(RESPONSE_BUY_INTENT)
             }
             if (launchIntent != null) {
+                val targetPkg = launchIntent.`package` ?: launchIntent.component?.packageName
+                if (targetPkg != null && targetPkg != MYKET_PACKAGE_NAME) {
+                    return@withContext MyketBuyLaunchResult.Error("مسیر درگاه پرداخت مایکت نامعتبر است.")
+                }
+                if (launchIntent.`package` == null && launchIntent.component == null) {
+                    launchIntent.setPackage(MYKET_PACKAGE_NAME)
+                }
                 return@withContext MyketBuyLaunchResult.LaunchIntent(
                     intent = launchIntent,
                     productId = sku,
@@ -220,6 +227,7 @@ class MyketBillingClient(
         resultCode: Int,
         data: Intent?,
         expectedSku: String,
+        expectedDeveloperPayload: String? = null,
     ): MyketActivityParseResult {
         if (resultCode == Activity.RESULT_CANCELED) {
             return MyketActivityParseResult.Canceled
@@ -242,7 +250,8 @@ class MyketBillingClient(
             return MyketActivityParseResult.Error("اطلاعات رسید مایکت دریافت نشد.")
         }
 
-        if (publicKeyBase64.isNotBlank() && !verifySignature(publicKeyBase64, purchaseData, signature)) {
+        // Fail closed: never accept unverified/unsigned purchases when publicKeyBase64 is missing or invalid
+        if (publicKeyBase64.isBlank() || !verifySignature(publicKeyBase64, purchaseData, signature)) {
             return MyketActivityParseResult.Error("امضای دیجیتال رسید مایکت نامعتبر است.")
         }
 
@@ -254,9 +263,20 @@ class MyketBillingClient(
             return MyketActivityParseResult.Error("پرداخت در مایکت نهایی نشد.")
         }
 
-        val sku = parsed.optString("productId").ifBlank { expectedSku }
+        val sku = parsed.optString("productId").trim()
+        val pkg = parsed.optString("packageName").trim()
+        val payload = parsed.optString("developerPayload").trim()
         val token = parsed.optString("purchaseToken").trim()
-        val pkg = parsed.optString("packageName").ifBlank { appContext.packageName }
+        if (sku.isBlank() || (expectedSku.isNotBlank() && sku != expectedSku.trim())) {
+            return MyketActivityParseResult.Error("شناسه محصول در رسید مایکت مطابقت ندارد.")
+        }
+        if (pkg.isBlank() || pkg != appContext.packageName) {
+            return MyketActivityParseResult.Error("نام بسته در رسید مایکت مطابقت ندارد.")
+        }
+        val cleanExpectedPayload = expectedDeveloperPayload?.trim().orEmpty()
+        if (cleanExpectedPayload.isNotEmpty() && payload != cleanExpectedPayload) {
+            return MyketActivityParseResult.Error("شناسه پرداخت کاربر با رسید مایکت مطابقت ندارد.")
+        }
         if (token.isBlank()) {
             return MyketActivityParseResult.Error("توکن تراکنش مایکت خالی است.")
         }
@@ -470,7 +490,12 @@ class MyketBillingClient(
         return null
     }
 
-    private fun findOwnedPurchase(binder: IBinder, sku: String): MyketPurchaseResult? {
+    private fun findOwnedPurchase(
+        binder: IBinder,
+        sku: String,
+        expectedDeveloperPayload: String? = null,
+    ): MyketPurchaseResult? {
+        if (publicKeyBase64.isBlank()) return null
         val ownedBundle = runCatching {
             transactGetPurchases(binder, API_VERSION, appContext.packageName, ITEM_TYPE_INAPP, null)
         }.getOrNull() ?: return null
@@ -478,21 +503,25 @@ class MyketBillingClient(
 
         val dataList = ownedBundle.getStringArrayList(RESPONSE_INAPP_PURCHASE_DATA_LIST) ?: return null
         val sigList = ownedBundle.getStringArrayList(RESPONSE_INAPP_SIGNATURE_LIST).orEmpty()
+        val cleanExpectedPayload = expectedDeveloperPayload?.trim().orEmpty()
 
         for (index in dataList.indices) {
             val raw = dataList[index]
             val sig = sigList.getOrNull(index).orEmpty()
+            if (!verifySignature(publicKeyBase64, raw, sig)) {
+                continue
+            }
             val json = runCatching { JSONObject(raw) }.getOrNull() ?: continue
-            val itemSku = json.optString("productId")
+            val itemSku = json.optString("productId").trim()
+            val itemPkg = json.optString("packageName").trim()
+            val itemPayload = json.optString("developerPayload").trim()
             val token = json.optString("purchaseToken").trim()
-            if (itemSku == sku && token.isNotBlank()) {
-                if (publicKeyBase64.isNotBlank() && !verifySignature(publicKeyBase64, raw, sig)) {
-                    continue
-                }
+            val payloadMatches = cleanExpectedPayload.isEmpty() || itemPayload == cleanExpectedPayload
+            if (itemSku == sku.trim() && itemPkg == appContext.packageName && token.isNotBlank() && payloadMatches) {
                 return MyketPurchaseResult(
                     productId = itemSku,
                     purchaseToken = token,
-                    packageName = json.optString("packageName").ifBlank { appContext.packageName },
+                    packageName = itemPkg,
                 )
             }
         }

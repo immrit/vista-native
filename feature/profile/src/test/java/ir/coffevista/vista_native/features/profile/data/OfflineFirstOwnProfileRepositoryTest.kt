@@ -132,9 +132,11 @@ class OfflineFirstOwnProfileRepositoryTest {
         )
 
         assertTrue(result is Outcome.Success)
-        val cachedEntity = fakeDao.getOwnProfile("test-user-id").first()
-        assertEquals("نام تازه", cachedEntity?.fullName)
-        assertEquals("test@example.com", cachedEntity?.email)
+        val rawCached = fakeDao.getOwnProfile("test-user-id").first()
+        assertEquals("نام تازه", rawCached?.fullName)
+        assertTrue(rawCached?.email?.startsWith(ir.coffevista.vista_native.core.database.security.DatabaseFieldCipher.PREFIX) == true)
+        val decrypted = repository.getOwnProfileFlow("test-user-id").first()
+        assertEquals("test@example.com", decrypted?.email)
     }
 
     @Test

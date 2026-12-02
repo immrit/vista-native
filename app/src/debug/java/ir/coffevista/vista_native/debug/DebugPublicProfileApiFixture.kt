@@ -8,12 +8,15 @@ import dagger.hilt.components.SingletonComponent
 import dagger.multibindings.IntoSet
 import ir.coffevista.vista_native.core.database.profile.PublicProfileDao
 import ir.coffevista.vista_native.features.profile.data.FollowActionResponseDto
+import ir.coffevista.vista_native.features.profile.data.ProfileNoteDto
 import ir.coffevista.vista_native.features.profile.data.PublicProfileApiFixture
 import ir.coffevista.vista_native.features.profile.data.PublicProfileDto
 import ir.coffevista.vista_native.features.profile.data.SocialProfileAnalysisDto
 import ir.coffevista.vista_native.features.profile.data.UnfollowResponseDto
 import ir.coffevista.vista_native.features.profile.data.UserProfileRepository
 import java.io.IOException
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
@@ -23,12 +26,15 @@ import javax.inject.Singleton
 class DebugPublicProfileApiFixture @Inject constructor() : PublicProfileApiFixture {
     @Volatile
     private var scenario: String? = null
+    @Volatile
+    private var ownNote: ProfileNoteDto? = null
     private val relationship = ConcurrentHashMap<String, String>()
     private val failNextMutation = AtomicBoolean(false)
 
     override fun configure(rawScenario: String?) {
         if (scenario != rawScenario) {
             relationship.clear()
+            ownNote = null
             failNextMutation.set(false)
         }
         scenario = rawScenario
@@ -112,6 +118,35 @@ class DebugPublicProfileApiFixture @Inject constructor() : PublicProfileApiFixtu
                 providerUsed = "Vista-1 Flash",
             )
         }
+    }
+
+    override suspend fun ownNoteOrNull(): Result<ProfileNoteDto?>? {
+        return when (scenario) {
+            "valid-session" -> Result.success(ownNote)
+            "offline-valid-session" -> Result.failure(IOException("debug own note offline"))
+            else -> null
+        }
+    }
+
+    override suspend fun upsertNoteOrNull(content: String): ProfileNoteDto? {
+        if (scenario != "valid-session") return null
+        failIfRequested()
+        val now = Instant.now()
+        val note = ProfileNoteDto(
+            userId = "debug-current-user",
+            content = content.trim(),
+            createdAt = now.toString(),
+            expiresAt = now.plus(24, ChronoUnit.HOURS).toString(),
+        )
+        ownNote = note
+        return note
+    }
+
+    override suspend fun deleteNoteHandled(): Boolean {
+        if (scenario != "valid-session") return false
+        failIfRequested()
+        ownNote = null
+        return true
     }
 
     fun failNextMutation() {

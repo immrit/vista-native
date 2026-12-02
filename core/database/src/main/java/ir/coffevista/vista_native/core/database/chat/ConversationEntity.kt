@@ -3,6 +3,7 @@ package ir.coffevista.vista_native.core.database.chat
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import ir.coffevista.vista_native.core.database.security.DatabaseFieldCipher
 import ir.coffevista.vista_native.core.model.chat.Conversation
 import kotlinx.datetime.Instant
 
@@ -39,11 +40,15 @@ data class ConversationEntity(
     val otherUserId: String?
 )
 
+fun ConversationEntity.withEncryptedSensitiveFields(): ConversationEntity = copy(
+    lastMessage = DatabaseFieldCipher.encryptOrNull(lastMessage, "conv|$id"),
+)
+
 fun ConversationEntity.asExternalModel() = Conversation(
     id = id,
     createdAt = createdAt,
     updatedAt = updatedAt,
-    lastMessage = lastMessage,
+    lastMessage = DatabaseFieldCipher.decryptOrNull(lastMessage, "conv|$id"),
     lastMessageTime = lastMessageTime,
     unreadCount = unreadCount,
     hasUnreadMessages = hasUnreadMessages,

@@ -56,6 +56,45 @@ class ProfilePostsViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(ProfilePostsUiState())
     val uiState: StateFlow<ProfilePostsUiState> = _uiState.asStateFlow()
 
+    private val _postAiState = MutableStateFlow(PostAiUiState())
+    val postAiState: StateFlow<PostAiUiState> = _postAiState.asStateFlow()
+
+    fun requestPostAnalysis(post: FeedPost, mode: String = "explain") {
+        _postAiState.value = PostAiUiState(
+            post = post,
+            mode = mode,
+            isLoading = true,
+        )
+        viewModelScope.launch {
+            repository.analyzePost(post.id, mode)
+                .onSuccess { dto ->
+                    _postAiState.update { current ->
+                        if (current.post?.id == post.id && current.mode == mode) {
+                            current.copy(isLoading = false, result = dto, error = null)
+                        } else {
+                            current
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    _postAiState.update { current ->
+                        if (current.post?.id == post.id && current.mode == mode) {
+                            current.copy(
+                                isLoading = false,
+                                error = err.message ?: "تحلیل هوشمند پست با خطا مواجه شد",
+                            )
+                        } else {
+                            current
+                        }
+                    }
+                }
+        }
+    }
+
+    fun dismissPostAnalysis() {
+        _postAiState.value = PostAiUiState()
+    }
+
     private var targetUserId: String? = null
     private var accountId: String? = null
     private var bindJob: Job? = null

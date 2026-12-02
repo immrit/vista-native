@@ -218,13 +218,14 @@ fun NearbyScreen(
         }
     }
     var pendingMyketSku by remember { mutableStateOf("") }
+    var pendingMyketPayload by remember { mutableStateOf("vista_coins") }
     fun handleMyketActivityResult(resultCode: Int, data: Intent?) {
         val client = myketClient
         if (client == null) {
             viewModel.onBazaarCoinPurchaseFailed("سرویس پرداخت مایکت آماده نیست.")
             return
         }
-        when (val parsed = client.parseActivityResult(resultCode, data, pendingMyketSku)) {
+        when (val parsed = client.parseActivityResult(resultCode, data, pendingMyketSku, pendingMyketPayload)) {
             is MyketActivityParseResult.Success -> {
                 viewModel.verifyMyketCoinPurchase(
                     productId = parsed.purchase.productId,
@@ -259,9 +260,11 @@ fun NearbyScreen(
             return
         }
         viewModel.onBazaarCoinPurchaseStarted(packageId)
+        val devPayload = "vista_coins"
         pendingMyketSku = packageId
+        pendingMyketPayload = devPayload
         coroutineScope.launch {
-            when (val launchResult = client.startPurchase(sku = packageId, developerPayload = "vista_coins")) {
+            when (val launchResult = client.startPurchase(sku = packageId, developerPayload = devPayload)) {
                 is MyketBuyLaunchResult.LaunchIntent -> {
                     runCatching {
                         myketV2ActivityLauncher.launch(launchResult.intent)

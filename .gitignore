@@ -41,6 +41,8 @@ dist/
 *.apk
 *.aab
 *AUDIT*.md
+*SECURITY_AUDIT*.md
+*WHITEHAT*AUDIT*.md
 SECURITY_AUDIT_REPORT.md
 VISTA_WHITEHAT_SECURITY_AUDIT.md
 replay_pid*.log

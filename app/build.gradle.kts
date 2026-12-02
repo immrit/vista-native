@@ -58,8 +58,8 @@ check(configuredSigningValues == 0 || configuredSigningValues == signingValues.s
 }
 val vistaVersionCode = injectedValue("vista.versionCode", "VISTA_VERSION_CODE")
     ?.toIntOrNull()
-    ?: 4055
-val vistaVersionName = injectedValue("vista.versionName", "VISTA_VERSION_NAME") ?: "3.0.5"
+    ?: 4056
+val vistaVersionName = injectedValue("vista.versionName", "VISTA_VERSION_NAME") ?: "3.0.6"
 val flutterReferenceApplicationId = "ir.coffevista.vista"
 val nativeBetaApplicationId = injectedValue("vista.applicationId.beta", "VISTA_BETA_APPLICATION_ID")
     ?: "ir.coffevista.vista_native.beta"
@@ -74,13 +74,14 @@ android {
 
     lint {
         checkReleaseBuilds = true
-        abortOnError = false
-        error += setOf(
+        abortOnError = true
+        fatal += setOf(
             "TrustAllX509TrustManager",
             "BadHostnameVerifier",
             "ExportedReceiver",
             "ExportedService",
             "ExportedContentProvider",
+            "HardcodedDebugMode",
             "InsecureBaseConfiguration",
         )
     }
@@ -95,7 +96,7 @@ android {
         buildConfigField(
             "String",
             "TLS_POLICY_PUBLIC_KEY",
-            "\"${injectedValue("vista.tlsPolicyPublicKey", "VISTA_TLS_POLICY_PUBLIC_KEY") ?: ""}\"",
+            "\"${injectedValue("vista.tlsPolicyPublicKey", "VISTA_TLS_POLICY_PUBLIC_KEY", "tlsPolicyPublicKey") ?: "2tG7BX+v087CIYLlJfnp8Y3nIishjZ9lC1fBxOc6LpY="}\"",
         )
         buildConfigField(
             "String",

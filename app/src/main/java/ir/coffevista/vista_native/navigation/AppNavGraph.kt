@@ -46,6 +46,7 @@ import ir.coffevista.vista_native.features.feed.ui.CommentsViewModel
 import ir.coffevista.vista_native.features.feed.ui.FeedScreen
 import ir.coffevista.vista_native.features.feed.ui.FeedViewModel
 import ir.coffevista.vista_native.features.feed.ui.NotificationsScreen
+import ir.coffevista.vista_native.features.feed.ui.PostAiAnalysisBottomSheet
 import ir.coffevista.vista_native.features.feed.ui.PostDetailScreen
 import ir.coffevista.vista_native.features.feed.ui.PostDetailViewModel
 import ir.coffevista.vista_native.features.feed.ui.ProfilePostsViewModel
@@ -167,6 +168,12 @@ fun VistaApp(
         runCatching {
             EntryPointAccessors.fromApplication(appContext, ActiveSessionEntryPoint::class.java)
                 .storyDynamicContextService()
+        }.getOrNull()
+    }
+    val localDatabaseWiper = remember(appContext) {
+        runCatching {
+            EntryPointAccessors.fromApplication(appContext, ActiveSessionEntryPoint::class.java)
+                .localDatabaseWiper()
         }.getOrNull()
     }
 
@@ -500,6 +507,12 @@ fun VistaApp(
                         applicationScope.launch {
                             runCatching { onBeforeClearSession() }
                             sessionStore.clear()
+                            runCatching { sessionLifecycleManager?.clearLocalSession() }
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    localDatabaseWiper?.clearAllTables()
+                                }
+                            }
                             authenticationStateOwner.signOut()
                             navController.navigate(AppRoute.Authentication) {
                                 popUpTo<AppRoute.BiometricLogin> { inclusive = true }
@@ -574,6 +587,14 @@ fun VistaApp(
                             }
                             runCatching {
                                 chatRepository.clearAccount(signedIn.context.userId)
+                            }
+                            runCatching {
+                                sessionLifecycleManager?.clearLocalSession()
+                            }
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    localDatabaseWiper?.clearAllTables()
+                                }
                             }
                             withContext(Dispatchers.Main.immediate) {
                                 runCatching {
@@ -776,19 +797,46 @@ fun VistaApp(
                             )
                         },
                         ownProfile = { onPostClick, onSettingsClick, logout, onOpenFollowers, onOpenQrScanner, onEditProfile, onAddStory, onReelClick, onAddPost, onNavigateToStoryEditor, onOpenPricing, onOpenUserProfile, onOpenHashtag, onOpenLink, onOpenLocation ->
+                            val profileViewModel = hiltViewModel<OwnProfileViewModel>()
+                            val profileUiState by profileViewModel.uiState.collectAsStateWithLifecycle()
+                            val ownProfileDto = (profileUiState as? OwnProfileUiState.Content)?.profile
                             val postsViewModel = hiltViewModel<ProfilePostsViewModel>()
                             val postsState by postsViewModel.uiState.collectAsStateWithLifecycle()
+                            val postAiState by postsViewModel.postAiState.collectAsStateWithLifecycle()
                             val storyPlayerViewModel = hiltViewModel<StoryPlayerViewModel>()
                             val storyRepo = storyPlayerViewModel.repository
+                            val activeStoryUsers by storyRepo.activeStoryUsers.collectAsStateWithLifecycle()
                             val coroutineScope = rememberCoroutineScope()
                             val context = LocalContext.current
                             var activeHighlightUser by remember { mutableStateOf<StoryUser?>(null) }
+                            var userProfileStories by remember(signedIn.context.userId) {
+                                mutableStateOf<List<ir.coffevista.vista_native.features.stories.domain.Story>>(emptyList())
+                            }
 
                             LaunchedEffect(signedIn.context.userId) {
                                 postsViewModel.bind(signedIn.context.userId)
+                                launch {
+                                    storyRepo.getUserStories(signedIn.context.userId).getOrNull()?.let {
+                                        userProfileStories = it
+                                    }
+                                }
+                                launch {
+                                    storyRepo.refreshActiveStories(signedIn.context.userId)
+                                }
+                            }
+                            val cachedOwnStoryUser = activeStoryUsers.firstOrNull {
+                                it.userId.equals(signedIn.context.userId, ignoreCase = true) ||
+                                    it.id.equals(signedIn.context.userId, ignoreCase = true)
+                            }
+                            val ownResolvedStories = cachedOwnStoryUser?.stories?.takeIf { it.isNotEmpty() } ?: userProfileStories
+                            val ownHasActiveStory = ownResolvedStories.isNotEmpty()
+                            val ownHasUnseenStory = ownResolvedStories.any { !it.isViewed }
+                            val ownIsCloseFriendsStory = ownResolvedStories.any {
+                                !it.isViewed &&
+                                    it.privacyType == ir.coffevista.vista_native.features.stories.domain.StoryPrivacyType.CloseFriends
                             }
                             OwnProfileScreen(
-                                viewModel = hiltViewModel(),
+                                viewModel = profileViewModel,
                                 onLogout = logout,
                                 onSettingsClick = onSettingsClick,
                                 onOpenFollowers = onOpenFollowers,
@@ -797,7 +845,30 @@ fun VistaApp(
                                 onAddStory = onAddStory,
                                 onAddPost = onAddPost,
                                 postsState = postsState.toPresentationState(),
-                                onPostsRefresh = postsViewModel::refresh,
+                                onPostsRefresh = {
+                                    postsViewModel.refresh()
+                                    coroutineScope.launch {
+                                        storyRepo.getUserStories(signedIn.context.userId).getOrNull()?.let {
+                                            userProfileStories = it
+                                        }
+                                        storyRepo.refreshActiveStories(signedIn.context.userId)
+                                    }
+                                },
+                                hasActiveStory = ownHasActiveStory,
+                                hasUnseenStory = ownHasUnseenStory,
+                                isCloseFriendsStory = ownIsCloseFriendsStory,
+                                onAvatarStoryClick = if (ownHasActiveStory) {
+                                    {
+                                        activeHighlightUser = cachedOwnStoryUser?.copy(stories = ownResolvedStories) ?: StoryUser(
+                                            id = signedIn.context.userId,
+                                            username = ownProfileDto?.username ?: signedIn.context.displayName,
+                                            avatarUrl = ownProfileDto?.avatarUrl,
+                                            stories = ownResolvedStories,
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
                                 onPostsLoadMore = postsViewModel::loadMore,
                                 onPostClick = onPostClick,
                                 onReelClick = onReelClick,
@@ -812,6 +883,11 @@ fun VistaApp(
                                 },
                                 onVisibilityChange = { post, hideLike, hideComment ->
                                     postsViewModel.updateEngagementVisibility(post.id, hideLike, hideComment)
+                                },
+                                onAiAnalyzePost = { post ->
+                                    postsState.posts.firstOrNull { it.id == post.id }?.let { feedPost ->
+                                        postsViewModel.requestPostAnalysis(feedPost)
+                                    }
                                 },
                                 onNavigateToPricing = onOpenPricing,
                                 onNavigateToStoryEditor = onNavigateToStoryEditor,
@@ -841,6 +917,19 @@ fun VistaApp(
                                 },
                             )
 
+                            if (postAiState.post != null) {
+                                PostAiAnalysisBottomSheet(
+                                    state = postAiState,
+                                    onSelectMode = { mode ->
+                                        postAiState.post?.let { postsViewModel.requestPostAnalysis(it, mode) }
+                                    },
+                                    onRetry = {
+                                        postAiState.post?.let { postsViewModel.requestPostAnalysis(it, postAiState.mode) }
+                                    },
+                                    onDismiss = postsViewModel::dismissPostAnalysis,
+                                )
+                            }
+
                             activeHighlightUser?.let { highlightUser ->
                                 Dialog(
                                     onDismissRequest = { activeHighlightUser = null },
@@ -852,7 +941,15 @@ fun VistaApp(
                                     ir.coffevista.vista_native.features.stories.ui.player.StoryPlayerScreen(
                                         initialUserIndex = 0,
                                         customStoryUsers = listOf(highlightUser),
-                                        onClose = { activeHighlightUser = null },
+                                        onClose = {
+                                            activeHighlightUser = null
+                                            coroutineScope.launch {
+                                                storyRepo.getUserStories(signedIn.context.userId).getOrNull()?.let {
+                                                    userProfileStories = it
+                                                }
+                                                storyRepo.refreshActiveStories(signedIn.context.userId)
+                                            }
+                                        },
                                         onOpenProfile = { uid ->
                                             activeHighlightUser = null
                                             onOpenUserProfile(uid)
@@ -1040,14 +1137,40 @@ fun VistaApp(
                         userProfile = { userId, onBack, onSelfProfile, onPostClick, onOpenFollowers, onOpenChat, onReelClick, onNavigateToStoryEditor, onOpenPricing, onOpenUserProfile, onOpenHashtag, onOpenLink, onOpenLocation ->
                             val postsViewModel = hiltViewModel<ProfilePostsViewModel>()
                             val postsState by postsViewModel.uiState.collectAsStateWithLifecycle()
+                            val postAiState by postsViewModel.postAiState.collectAsStateWithLifecycle()
                             val storyPlayerViewModel = hiltViewModel<StoryPlayerViewModel>()
                             val storyRepo = storyPlayerViewModel.repository
+                            val activeStoryUsers by storyRepo.activeStoryUsers.collectAsStateWithLifecycle()
                             val coroutineScope = rememberCoroutineScope()
                             val context = LocalContext.current
                             var activeHighlightUser by remember { mutableStateOf<StoryUser?>(null) }
+                            var userProfileStories by remember(userId) {
+                                mutableStateOf<List<ir.coffevista.vista_native.features.stories.domain.Story>>(emptyList())
+                            }
 
                             LaunchedEffect(userId) {
-                                if (userId.isNotBlank()) postsViewModel.bind(userId)
+                                if (userId.isNotBlank()) {
+                                    postsViewModel.bind(userId)
+                                    launch {
+                                        storyRepo.getUserStories(userId).getOrNull()?.let {
+                                            userProfileStories = it
+                                        }
+                                    }
+                                    launch {
+                                        storyRepo.refreshActiveStories(signedIn.context.userId)
+                                    }
+                                }
+                            }
+                            val cachedUserStoryUser = activeStoryUsers.firstOrNull {
+                                userId.isNotBlank() &&
+                                    (it.userId.equals(userId, ignoreCase = true) || it.id.equals(userId, ignoreCase = true))
+                            }
+                            val userResolvedStories = cachedUserStoryUser?.stories?.takeIf { it.isNotEmpty() } ?: userProfileStories
+                            val userHasActiveStory = userResolvedStories.isNotEmpty()
+                            val userHasUnseenStory = userResolvedStories.any { !it.isViewed }
+                            val userIsCloseFriendsStory = userResolvedStories.any {
+                                !it.isViewed &&
+                                    it.privacyType == ir.coffevista.vista_native.features.stories.domain.StoryPrivacyType.CloseFriends
                             }
                             OtherUserProfileScreen(
                                 viewModel = hiltViewModel(),
@@ -1055,7 +1178,33 @@ fun VistaApp(
                                 onSelfProfile = onSelfProfile,
                                 onOpenFollowers = onOpenFollowers,
                                 postsState = postsState.toPresentationState(),
-                                onPostsRefresh = postsViewModel::refresh,
+                                onPostsRefresh = {
+                                    postsViewModel.refresh()
+                                    if (userId.isNotBlank()) {
+                                        coroutineScope.launch {
+                                            storyRepo.getUserStories(userId).getOrNull()?.let {
+                                                userProfileStories = it
+                                            }
+                                            storyRepo.refreshActiveStories(signedIn.context.userId)
+                                        }
+                                    }
+                                },
+                                hasActiveStory = userHasActiveStory,
+                                hasUnseenStory = userHasUnseenStory,
+                                isCloseFriendsStory = userIsCloseFriendsStory,
+                                onAvatarStoryClick = if (userHasActiveStory) {
+                                    {
+                                        val samplePost = postsState.posts.firstOrNull { it.userId == userId }
+                                        activeHighlightUser = cachedUserStoryUser?.copy(stories = userResolvedStories) ?: StoryUser(
+                                            id = userId,
+                                            username = samplePost?.authorUsername ?: samplePost?.authorFullName ?: "",
+                                            avatarUrl = samplePost?.authorAvatarUrl,
+                                            stories = userResolvedStories,
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
                                 onPostsLoadMore = postsViewModel::loadMore,
                                 onPostClick = onPostClick,
                                 onReelClick = onReelClick,
@@ -1070,6 +1219,11 @@ fun VistaApp(
                                 },
                                 onVisibilityChange = { post, hideLike, hideComment ->
                                     postsViewModel.updateEngagementVisibility(post.id, hideLike, hideComment)
+                                },
+                                onAiAnalyzePost = { post ->
+                                    postsState.posts.firstOrNull { it.id == post.id }?.let { feedPost ->
+                                        postsViewModel.requestPostAnalysis(feedPost)
+                                    }
                                 },
                                 onNavigateToPricing = onOpenPricing,
                                 onNavigateToStoryEditor = onNavigateToStoryEditor,
@@ -1119,6 +1273,19 @@ fun VistaApp(
                                 },
                             )
 
+                            if (postAiState.post != null) {
+                                PostAiAnalysisBottomSheet(
+                                    state = postAiState,
+                                    onSelectMode = { mode ->
+                                        postAiState.post?.let { postsViewModel.requestPostAnalysis(it, mode) }
+                                    },
+                                    onRetry = {
+                                        postAiState.post?.let { postsViewModel.requestPostAnalysis(it, postAiState.mode) }
+                                    },
+                                    onDismiss = postsViewModel::dismissPostAnalysis,
+                                )
+                            }
+
                             activeHighlightUser?.let { highlightUser ->
                                 Dialog(
                                     onDismissRequest = { activeHighlightUser = null },
@@ -1130,7 +1297,17 @@ fun VistaApp(
                                     ir.coffevista.vista_native.features.stories.ui.player.StoryPlayerScreen(
                                         initialUserIndex = 0,
                                         customStoryUsers = listOf(highlightUser),
-                                        onClose = { activeHighlightUser = null },
+                                        onClose = {
+                                            activeHighlightUser = null
+                                            if (userId.isNotBlank()) {
+                                                coroutineScope.launch {
+                                                    storyRepo.getUserStories(userId).getOrNull()?.let {
+                                                        userProfileStories = it
+                                                    }
+                                                    storyRepo.refreshActiveStories(signedIn.context.userId)
+                                                }
+                                            }
+                                        },
                                         onOpenProfile = { uid ->
                                             activeHighlightUser = null
                                             onOpenUserProfile(uid)
@@ -1395,4 +1572,5 @@ private fun FeedPost.toProfilePostUiModel() = ProfilePostUiModel(
 interface ActiveSessionEntryPoint {
     fun activeSessionLifecycleManager(): ActiveSessionLifecycleManager
     fun storyDynamicContextService(): ir.coffevista.vista_native.features.stories.data.StoryDynamicContextService
+    fun localDatabaseWiper(): ir.coffevista.vista_native.core.database.LocalDatabaseWiper
 }

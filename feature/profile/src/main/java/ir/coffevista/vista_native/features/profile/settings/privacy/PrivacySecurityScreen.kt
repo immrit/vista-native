@@ -37,7 +37,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.AlternateEmail
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoDelete
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -54,6 +53,7 @@ import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.PhotoSizeSelectLarge
 import androidx.compose.material.icons.outlined.Refresh
+import ir.coffevista.vista_native.core.designsystem.icon.VistaIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -271,7 +271,7 @@ fun PrivacySecurityScreen(
                     )
                     VistaSettingsDivider()
                     VistaSettingsSwitch(
-                        icon = Icons.Outlined.AutoAwesome,
+                        icon = VistaIcons.VistaAi,
                         title = "تحلیل هوش مصنوعی پروفایل عمومی",
                         subtitle = "اجازه به دیگران برای تحلیل بیو و پست‌های عمومی شما با Vista AI (چت‌ها و ارتباطات خصوصی هرگز خوانده نمی‌شوند)",
                         value = settings.allow_ai_profile_analysis,

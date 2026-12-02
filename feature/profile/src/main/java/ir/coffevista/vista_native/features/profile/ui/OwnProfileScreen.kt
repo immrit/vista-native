@@ -13,7 +13,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassScrollSync
 import ir.coffevista.vista_native.core.designsystem.component.LocalMiniPlayerSlot
 import ir.coffevista.vista_native.core.designsystem.component.VistaMiniPlayerHost
+import ir.coffevista.vista_native.core.designsystem.component.VistaNoteComposerSheet
 import ir.coffevista.vista_native.core.designsystem.component.rememberVistaHaptics
+import ir.coffevista.vista_native.core.designsystem.R as DesignSystemR
+import coil.compose.AsyncImage
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.ui.text.style.TextDirection
 import android.widget.Toast
@@ -53,6 +59,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -66,7 +73,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import ir.coffevista.vista_native.core.designsystem.icon.VistaIcons
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
@@ -139,6 +148,7 @@ fun OwnProfileScreen(
     onDeletePost: (String) -> Unit = {},
     onReportPost: (ProfilePostUiModel, String, String?, (Boolean) -> Unit) -> Unit = { _, _, _, _ -> },
     onVisibilityChange: (ProfilePostUiModel, Boolean?, Boolean?) -> Unit = { _, _, _ -> },
+    onAiAnalyzePost: ((ProfilePostUiModel) -> Unit)? = null,
     onEditProfile: (() -> Unit)? = null,
     onShareProfile: (() -> Unit)? = null,
     onAddPost: (() -> Unit)? = null,
@@ -151,11 +161,16 @@ fun OwnProfileScreen(
     onNavigateToStoryEditor: ((Uri) -> Unit)? = null,
     onLocationClick: (String) -> Unit = {},
     onSendDirectMessage: (() -> Unit)? = null,
+    hasActiveStory: Boolean = false,
+    hasUnseenStory: Boolean = false,
+    isCloseFriendsStory: Boolean = false,
+    onAvatarStoryClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val highlights by viewModel.highlights.collectAsStateWithLifecycle()
     val activeNote by viewModel.activeNote.collectAsStateWithLifecycle()
+    val noteEditorState by viewModel.noteEditorState.collectAsStateWithLifecycle()
     val profileAiState by viewModel.profileAiState.collectAsStateWithLifecycle()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showOptionsSheet by rememberSaveable { mutableStateOf(false) }
@@ -297,6 +312,13 @@ fun OwnProfileScreen(
             val isDarkProfile = MaterialTheme.colorScheme.background.luminance() < 0.5f
             val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
             val profileTopBarHeight = statusBarTop + 56.dp + LocalMiniPlayerSlot.current.extraHeight
+            val collapseThresholdPx = with(LocalDensity.current) { 52.dp.roundToPx() }
+            val showCollapsedTitle by remember(profileListState, collapseThresholdPx) {
+                derivedStateOf {
+                    profileListState.firstVisibleItemIndex > 0 ||
+                        profileListState.firstVisibleItemScrollOffset > collapseThresholdPx
+                }
+            }
             Box(
                 modifier = modifier
                     .fillMaxSize()
@@ -369,13 +391,21 @@ fun OwnProfileScreen(
                                 onDeletePost = onDeletePost,
                                 onReportPost = { post -> reportPostTarget = post },
                                 onVisibilityChange = onVisibilityChange,
+                                onAiAnalyzePost = onAiAnalyzePost,
                                 onPremiumPrompt = { feature -> premiumPromptFeature = feature },
                                 onLocationClick = onLocationClick,
                                 onLoadMore = onPostsLoadMore,
                                 onRefresh = onPostsRefresh,
                                 activeNote = activeNote,
-                                onNoteClick = { showNoteInputSheet = true },
+                                hasActiveStory = hasActiveStory,
+                                hasUnseenStory = hasUnseenStory,
+                                isCloseFriendsStory = isCloseFriendsStory,
+                                onNoteClick = {
+                                    viewModel.clearNoteError()
+                                    showNoteInputSheet = true
+                                },
                                 onAvatarClick = { onAddStory?.invoke() },
+                                onAvatarStoryClick = onAvatarStoryClick,
                                 onAvatarAddClick = onAddStory ?: {
                                     Toast.makeText(context, "افزودن استوری در دسترس نیست", Toast.LENGTH_SHORT).show()
                                 },
@@ -398,7 +428,6 @@ fun OwnProfileScreen(
                                         onShareProfile = onShareProfile ?: {
                                             showShareSheet = true
                                         },
-                                        onAnalyzeAi = { viewModel.analyzeOwnProfile("insight") },
                                     )
                                 },
                                 highlightsContent = {
@@ -456,11 +485,17 @@ fun OwnProfileScreen(
                             isDark = isDarkProfile,
                             pillTint = glassPillTint,
                             username = currentUsername,
+                            showTitle = showCollapsedTitle,
                             verified = (uiState as? OwnProfileUiState.Content)?.profile?.isVerified == true,
                             verificationType = (uiState as? OwnProfileUiState.Content)?.profile?.verificationType,
                             role = (uiState as? OwnProfileUiState.Content)?.profile?.accountType,
                             onUsernameClick = {
                                 if (contentState != null) showAccountDetails = true
+                            },
+                            onAnalyzeAi = if (contentState != null) {
+                                { viewModel.analyzeOwnProfile("insight") }
+                            } else {
+                                null
                             },
                             onSettingsClick = {
                                 onSettingsClick?.invoke()
@@ -562,22 +597,31 @@ fun OwnProfileScreen(
                 if (showNoteInputSheet) {
                     NoteInputBottomSheet(
                         currentNote = activeNote?.content,
-                        onDismiss = { showNoteInputSheet = false },
+                        expiresAt = activeNote?.expiresAt,
+                        avatarUrl = contentState?.profile?.avatarUrl,
+                        fullName = contentState?.profile?.fullName.orEmpty(),
+                        isSaving = noteEditorState.isSaving,
+                        errorMessage = noteEditorState.errorMessage,
+                        onDismiss = {
+                            if (!noteEditorState.isSaving) {
+                                viewModel.clearNoteError()
+                                showNoteInputSheet = false
+                            }
+                        },
+                        onClearError = { viewModel.clearNoteError() },
                         onSave = { content ->
-                            showNoteInputSheet = false
                             viewModel.upsertNote(content) { success ->
                                 if (success) {
-                                    Toast.makeText(context, "یادداشت ذخیره شد", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    Toast.makeText(context, "خطا در ثبت یادداشت", Toast.LENGTH_SHORT).show()
+                                    showNoteInputSheet = false
+                                    Toast.makeText(context, "یادداشت وضعیت منتشر شد", Toast.LENGTH_SHORT).show()
                                 }
                             }
                         },
                         onDelete = if (activeNote != null) {
                             {
-                                showNoteInputSheet = false
                                 viewModel.deleteNote { success ->
                                     if (success) {
+                                        showNoteInputSheet = false
                                         Toast.makeText(context, "یادداشت حذف شد", Toast.LENGTH_SHORT).show()
                                     }
                                 }
@@ -744,25 +788,41 @@ private fun OwnProfileAppBar(
     isDark: Boolean,
     pillTint: Color,
     username: String?,
+    showTitle: Boolean = false,
     verified: Boolean,
     verificationType: String? = null,
     role: String? = null,
     onUsernameClick: () -> Unit,
+    onAnalyzeAi: (() -> Unit)? = null,
     onSettingsClick: () -> Unit,
     onOptionsClick: () -> Unit,
 ) {
+    val titleAlpha by animateFloatAsState(
+        targetValue = if (showTitle) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "own-profile-topbar-alpha",
+    )
+    val titleTranslationY by animateFloatAsState(
+        targetValue = if (showTitle) 0f else 8f,
+        animationSpec = tween(durationMillis = 180),
+        label = "own-profile-topbar-offset",
+    )
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(56.dp)
             .padding(horizontal = 14.dp),
     ) {
-        // Start in RTL (Right side): Clean username + verified badge (tap opens Account Details)
+        // Start in RTL (Right side): Username + verified badge revealed once scrolled past hero name
         Row(
             modifier = Modifier
                 .align(Alignment.CenterStart)
+                .graphicsLayer {
+                    alpha = titleAlpha
+                    translationY = titleTranslationY
+                }
                 .clip(RoundedCornerShape(100.dp))
-                .clickable(onClick = onUsernameClick)
+                .clickable(enabled = showTitle, onClick = onUsernameClick)
                 .padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -791,6 +851,22 @@ private fun OwnProfileAppBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (onAnalyzeAi != null) {
+                ProfileGlassCircleButton(
+                    glassState = glassState,
+                    isDark = isDark,
+                    pillTint = pillTint,
+                    onClick = onAnalyzeAi,
+                ) {
+                    Icon(
+                        imageVector = VistaIcons.VistaAi,
+                        contentDescription = "تحلیل پروفایل با ویستا AI",
+                        modifier = Modifier.size(21.dp),
+                        tint = MaterialTheme.colorScheme.onBackground,
+                    )
+                }
+            }
+
             ProfileGlassCircleButton(
                 glassState = glassState,
                 isDark = isDark,
@@ -838,7 +914,6 @@ private fun OwnProfileAppBar(
 private fun OwnProfileActions(
     onEditProfile: (() -> Unit)?,
     onShareProfile: (() -> Unit)?,
-    onAnalyzeAi: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -848,19 +923,13 @@ private fun OwnProfileActions(
             label = "ویرایش پروفایل",
             onClick = onEditProfile,
             primary = true,
-            modifier = Modifier.weight(1.1f),
+            modifier = Modifier.weight(1f),
         )
         ProfileActionButton(
             label = "اشتراک‌گذاری",
             onClick = onShareProfile,
             modifier = Modifier.weight(1f),
         )
-        if (onAnalyzeAi != null) {
-            VistaAiProfileButton(
-                onClick = onAnalyzeAi,
-                modifier = Modifier.weight(0.78f),
-            )
-        }
     }
 }
 
@@ -1009,19 +1078,13 @@ private fun ProfileLoadingSkeleton() {
         ) {
             Box(
                 Modifier
-                    .weight(1.1f)
-                    .height(42.dp)
-                    .background(placeholder, RoundedCornerShape(22.dp)),
-            )
-            Box(
-                Modifier
                     .weight(1f)
                     .height(42.dp)
                     .background(placeholder, RoundedCornerShape(22.dp)),
             )
             Box(
                 Modifier
-                    .weight(0.78f)
+                    .weight(1f)
                     .height(42.dp)
                     .background(placeholder, RoundedCornerShape(22.dp)),
             )
@@ -1219,230 +1282,48 @@ private fun HighlightOptionsBottomSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NoteInputBottomSheet(
     currentNote: String?,
+    expiresAt: String?,
+    avatarUrl: String?,
+    fullName: String,
+    isSaving: Boolean,
+    errorMessage: String?,
     onDismiss: () -> Unit,
+    onClearError: () -> Unit,
     onSave: (String) -> Unit,
     onDelete: (() -> Unit)?,
 ) {
-    var content by remember { mutableStateOf(currentNote.orEmpty()) }
-    var activePrompt by remember { mutableStateOf(ProfileNotePrompts.randomPrompt()) }
-    val isDark = androidx.compose.foundation.isSystemInDarkTheme()
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            // Live Preview Card with thought bubble
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(
-                        if (isDark) Color(0xFF141923) else Color(0xFFF1F5F9)
-                    )
-                    .padding(vertical = 18.dp, horizontal = 16.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    val previewText = content.trim().ifEmpty { activePrompt }
-                    val (fontSize, lineHeight, maxLines) = when {
-                        previewText.length <= 14 -> Triple(12.sp, 16.sp, 2)
-                        previewText.length <= 34 -> Triple(11.5.sp, 15.sp, 2)
-                        else -> Triple(11.sp, 14.5.sp, 3)
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .widthIn(min = 60.dp, max = 220.dp)
-                            .shadow(6.dp, RoundedCornerShape(20.dp))
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(if (isDark) Color(0xF216191E) else Color(0xF8FFFFFF))
-                            .border(
-                                1.dp,
-                                if (content.isNotBlank()) {
-                                    if (isDark) Color(0x4DFFFFFF) else Color(0x22000000)
-                                } else {
-                                    Color(0xFF1FB6E8).copy(alpha = 0.6f)
-                                },
-                                RoundedCornerShape(20.dp)
-                            )
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = previewText,
-                            style = androidx.compose.ui.text.TextStyle(
-                                fontSize = fontSize,
-                                lineHeight = lineHeight,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (content.isBlank()) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                                } else {
-                                    if (isDark) Color.White else Color(0xFF111215)
-                                },
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                textDirection = TextDirection.ContentOrRtl,
-                            ),
-                            maxLines = maxLines,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(if (isDark) Color(0xF216191E) else Color(0xF8FFFFFF))
-                            .border(0.5.dp, if (isDark) Color(0x38FFFFFF) else Color(0x20000000), CircleShape),
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(4.dp)
-                            .clip(CircleShape)
-                            .background(if (isDark) Color(0xF216191E) else Color(0xF8FFFFFF))
-                            .border(0.5.dp, if (isDark) Color(0x38FFFFFF) else Color(0x20000000), CircleShape),
-                    )
-                }
+    VistaNoteComposerSheet(
+        currentContent = currentNote,
+        expiresAt = expiresAt,
+        isSaving = isSaving,
+        errorMessage = errorMessage,
+        prompts = ProfileNotePrompts.prompts,
+        quickChips = ProfileNotePrompts.quickChips,
+        onDismiss = onDismiss,
+        onSave = onSave,
+        onDelete = onDelete,
+        onClearError = onClearError,
+        avatarContent = { modifier ->
+            if (avatarUrl.isNullOrBlank()) {
+                Image(
+                    painter = painterResource(DesignSystemR.drawable.vista_default_avatar),
+                    contentDescription = "تصویر پیش‌فرض $fullName",
+                    modifier = modifier,
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
+                AsyncImage(
+                    model = avatarUrl,
+                    contentDescription = "تصویر نمایه $fullName",
+                    modifier = modifier,
+                    placeholder = painterResource(DesignSystemR.drawable.vista_default_avatar),
+                    error = painterResource(DesignSystemR.drawable.vista_default_avatar),
+                    contentScale = ContentScale.Crop,
+                )
             }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Header with Random Prompt Refresh Button
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column {
-                    Text(
-                        text = "یادداشت وضعیت",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "۲۴ ساعت در بالای تصویر نمایه شما نمایش داده می‌شود.",
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                IconButton(
-                    onClick = { activePrompt = ProfileNotePrompts.randomPrompt() },
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = "ایده دیگر",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Quick suggestion chips
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(ProfileNotePrompts.quickChips) { chip ->
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                if (content == chip) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
-                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                            )
-                            .clickable { content = chip }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                    ) {
-                        Text(
-                            text = chip,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = if (content == chip) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Text Input with Colored Counter
-            val charColor = when {
-                content.length <= 44 -> MaterialTheme.colorScheme.onSurfaceVariant
-                content.length <= 54 -> Color(0xFFFFA000)
-                else -> Color(0xFFE53935)
-            }
-
-            OutlinedTextField(
-                value = content,
-                onValueChange = {
-                    if (it.length <= 60) content = it
-                },
-                label = { Text(activePrompt) },
-                supportingText = {
-                    Text(
-                        text = "${content.length}/60",
-                        modifier = Modifier.fillMaxWidth(),
-                        color = charColor,
-                        fontWeight = if (content.length > 54) FontWeight.Bold else FontWeight.Normal,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                    )
-                },
-                maxLines = 3,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Button(
-                    onClick = {
-                        if (content.isNotBlank()) {
-                            onSave(content.trim())
-                        }
-                    },
-                    enabled = content.isNotBlank(),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("اشتراک‌گذاری یادداشت", fontWeight = FontWeight.SemiBold)
-                }
-                if (!currentNote.isNullOrBlank() && onDelete != null) {
-                    OutlinedButton(
-                        onClick = onDelete,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error,
-                        ),
-                    ) {
-                        Text("حذف")
-                    }
-                }
-                TextButton(
-                    onClick = onDismiss,
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Text("انصراف")
-                }
-            }
-            Spacer(modifier = Modifier.height(20.dp))
-        }
-    }
+        },
+    )
 }

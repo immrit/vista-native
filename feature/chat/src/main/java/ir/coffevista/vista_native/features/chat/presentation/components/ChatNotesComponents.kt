@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import ir.coffevista.vista_native.core.model.note.ProfileNotePrompts
 import ir.coffevista.vista_native.core.designsystem.R
+import ir.coffevista.vista_native.core.designsystem.component.VistaNoteComposerSheet
 import ir.coffevista.vista_native.features.chat.domain.model.Conversation
 import ir.coffevista.vista_native.features.chat.domain.model.ConversationType
 import ir.coffevista.vista_native.features.chat.domain.model.ProfileNote
@@ -316,7 +317,6 @@ internal fun ProfileNoteItem(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun OwnNoteEditorSheet(
     current: ProfileNote?,
@@ -326,207 +326,23 @@ internal fun OwnNoteEditorSheet(
     onSave: (String) -> Unit,
     onDelete: () -> Unit,
 ) {
-    var content by remember(current?.id) { mutableStateOf(current?.content.orEmpty()) }
-    var activePrompt by remember { mutableStateOf(ProfileNotePrompts.randomPrompt()) }
-    val isDark = isSystemInDarkTheme()
-
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .imePadding()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                // Live Thought Bubble Preview
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(if (isDark) Color(0xFF121417) else Color(0xFFF1F5F9))
-                        .padding(vertical = 16.dp, horizontal = 16.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        val previewText = content.trim().ifEmpty { activePrompt }
-                        val (fontSize, lineHeight, maxLines) = when {
-                            previewText.length <= 14 -> Triple(12.sp, 16.sp, 2)
-                            previewText.length <= 34 -> Triple(11.5.sp, 15.sp, 2)
-                            else -> Triple(11.sp, 14.5.sp, 3)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .widthIn(min = 60.dp, max = 220.dp)
-                                .shadow(5.dp, RoundedCornerShape(18.dp))
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(if (isDark) Color(0xF216191E) else Color(0xF8FFFFFF))
-                                .border(
-                                    1.dp,
-                                    if (content.isNotBlank()) {
-                                        if (isDark) Color(0x4DFFFFFF) else Color(0x22000000)
-                                    } else {
-                                        Color(0xFF1FB6E8).copy(alpha = 0.6f)
-                                    },
-                                    RoundedCornerShape(18.dp)
-                                )
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = previewText,
-                                style = TextStyle(
-                                    fontSize = fontSize,
-                                    lineHeight = lineHeight,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (content.isBlank()) {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                                    } else {
-                                        if (isDark) Color.White else Color(0xFF111215)
-                                    },
-                                    textAlign = TextAlign.Center,
-                                ),
-                                maxLines = maxLines,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(if (isDark) Color(0xF216191E) else Color(0xF8FFFFFF))
-                                .border(0.5.dp, if (isDark) Color(0x38FFFFFF) else Color(0x20000000), CircleShape),
-                        )
-                        Spacer(modifier = Modifier.height(1.5.dp))
-                        Box(
-                            modifier = Modifier
-                                .size(3.5.dp)
-                                .clip(CircleShape)
-                                .background(if (isDark) Color(0xF216191E) else Color(0xF8FFFFFF))
-                                .border(0.5.dp, if (isDark) Color(0x38FFFFFF) else Color(0x20000000), CircleShape),
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(12.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column {
-                        Text("یادداشت جدید", fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            "به مدت ۲۴ ساعت برای مخاطبین شما نمایش داده می‌شود.",
-                            fontSize = 11.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(
-                        onClick = { activePrompt = ProfileNotePrompts.randomPrompt() },
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "ایده دیگر",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(8.dp))
-
-                // Quick suggestion chips
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(ProfileNotePrompts.quickChips) { chip ->
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    if (content == chip) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                                )
-                                .clickable { content = chip }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                        ) {
-                            Text(
-                                text = chip,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = if (content == chip) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(10.dp))
-
-                val charColor = when {
-                    content.length <= 44 -> MaterialTheme.colorScheme.onSurfaceVariant
-                    content.length <= 54 -> Color(0xFFFFA000)
-                    else -> Color(0xFFE53935)
-                }
-
-                OutlinedTextField(
-                    value = content,
-                    onValueChange = { if (it.length <= 60) content = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(activePrompt) },
-                    minLines = 2,
-                    maxLines = 4,
-                    enabled = !saving,
-                    shape = RoundedCornerShape(14.dp),
-                    supportingText = {
-                        Text(
-                            "${content.length}/60",
-                            modifier = Modifier.fillMaxWidth(),
-                            color = charColor,
-                            fontWeight = if (content.length > 54) FontWeight.Bold else FontWeight.Normal,
-                            textAlign = TextAlign.End,
-                        )
-                    },
-                )
-                if (error != null) {
-                    Text(error, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
-                }
-                Spacer(Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Button(
-                        onClick = { onSave(content.trim()) },
-                        enabled = !saving && content.isNotBlank(),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        if (saving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        else Text("اشتراک‌گذاری یادداشت", fontWeight = FontWeight.SemiBold)
-                    }
-                    if (current != null) {
-                        OutlinedButton(
-                            onClick = onDelete,
-                            enabled = !saving,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error,
-                            ),
-                        ) {
-                            Text("حذف")
-                        }
-                    }
-                    TextButton(onClick = onDismiss, enabled = !saving, shape = RoundedCornerShape(12.dp)) {
-                        Text("انصراف")
-                    }
-                }
-                Spacer(Modifier.height(20.dp))
-            }
-        }
-    }
+    VistaNoteComposerSheet(
+        currentContent = current?.content,
+        expiresAt = current?.expiresAtEpochMillis?.toString(),
+        isSaving = saving,
+        errorMessage = error,
+        prompts = ProfileNotePrompts.prompts,
+        quickChips = ProfileNotePrompts.quickChips,
+        onDismiss = onDismiss,
+        onSave = onSave,
+        onDelete = if (current != null) onDelete else null,
+        avatarContent = { modifier ->
+            androidx.compose.foundation.Image(
+                painter = painterResource(R.drawable.vista_default_avatar),
+                contentDescription = "تصویر نمایه شما",
+                modifier = modifier,
+                contentScale = ContentScale.Crop,
+            )
+        },
+    )
 }

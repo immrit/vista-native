@@ -14,6 +14,9 @@ interface PublicProfileApiFixture {
     suspend fun followOrNull(targetUserId: String): FollowActionResponseDto?
     suspend fun unfollowOrNull(targetUserId: String): UnfollowResponseDto?
     suspend fun profileAnalysisOrNull(userId: String, mode: String): SocialProfileAnalysisDto? = null
+    suspend fun ownNoteOrNull(): Result<ProfileNoteDto?>? = null
+    suspend fun upsertNoteOrNull(content: String): ProfileNoteDto? = null
+    suspend fun deleteNoteHandled(): Boolean = false
 }
 
 @Module

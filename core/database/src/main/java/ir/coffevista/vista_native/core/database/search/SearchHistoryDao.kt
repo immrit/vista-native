@@ -42,6 +42,9 @@ interface SearchHistoryDao {
         trimToSize(entity.accountId, maxSize)
     }
 
+    @Query("SELECT * FROM search_history WHERE account_id = :accountId ORDER BY timestamp_epoch_millis DESC")
+    suspend fun getAllForAccount(accountId: String): List<SearchHistoryEntity>
+
     @Query("DELETE FROM search_history WHERE account_id = :accountId AND query = :query")
     suspend fun delete(accountId: String, query: String)
 
