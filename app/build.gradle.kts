@@ -1,5 +1,8 @@
 import groovy.json.JsonSlurper
 import java.io.File
+import java.security.KeyFactory
+import java.security.spec.X509EncodedKeySpec
+import java.util.Base64
 import java.util.Properties
 
 plugins {
@@ -304,6 +307,38 @@ val verifyNativeApplicationIds by tasks.registering {
         check(prodApiUrl.startsWith("https://") && betaApiUrl.startsWith("https://")) {
             "API_BASE_URL must use https:// in release and production builds."
         }
+    }
+}
+
+val verifyMyketRsaPublicKey by tasks.registering {
+    group = "verification"
+    description = "Validates that any configured Myket billing key is a real X.509 RSA public key."
+    doLast {
+        val rawMyketKey = injectedValue("vista.myketPublicKey", "MYKET_RSA_PUBLIC_KEY", "myketPublicKey")
+            ?.trim()
+            .orEmpty()
+        if (rawMyketKey.isNotEmpty()) {
+            val normalizedMyketKey = rawMyketKey
+                .replace("-----BEGIN PUBLIC KEY-----", "")
+                .replace("-----END PUBLIC KEY-----", "")
+                .replace("\"", "")
+                .replace("'", "")
+                .filterNot(Char::isWhitespace)
+            val parsedRsa = runCatching {
+                val decoded = Base64.getMimeDecoder().decode(normalizedMyketKey)
+                KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(decoded))
+            }.getOrNull()
+            check(parsedRsa != null) {
+                "Invalid Myket RSA public key in key.properties / MYKET_RSA_PUBLIC_KEY. " +
+                    "Expected a Base64 X.509 RSA public key from Myket Developer Panel (not an access token UUID)."
+            }
+        }
+    }
+}
+
+tasks.configureEach {
+    if (name.contains("Myket") && name != "verifyMyketRsaPublicKey") {
+        dependsOn(verifyMyketRsaPublicKey)
     }
 }
 

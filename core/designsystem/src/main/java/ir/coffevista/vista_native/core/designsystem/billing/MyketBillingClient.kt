@@ -580,17 +580,43 @@ class MyketBillingClient(
         private const val BILLING_RESPONSE_RESULT_ERROR = 6
         private const val BILLING_RESPONSE_RESULT_ITEM_ALREADY_OWNED = 7
 
+        internal fun normalizePublicKeyBase64(rawKey: String): String = rawKey
+            .replace("-----BEGIN PUBLIC KEY-----", "")
+            .replace("-----END PUBLIC KEY-----", "")
+            .replace("\"", "")
+            .replace("'", "")
+            .filterNot(Char::isWhitespace)
+
+        internal fun isValidRsaPublicKey(base64PublicKey: String): Boolean =
+            parsePublicKey(base64PublicKey) != null
+
+        private fun parsePublicKey(base64PublicKey: String): java.security.PublicKey? {
+            val normalized = normalizePublicKeyBase64(base64PublicKey)
+            if (normalized.isBlank()) return null
+            val decodedKey = decodeBase64(normalized) ?: return null
+            return runCatching {
+                KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(decodedKey))
+            }.getOrNull()
+        }
+
+        private fun decodeBase64(value: String): ByteArray? {
+            val trimmed = value.filterNot(Char::isWhitespace)
+            if (trimmed.isEmpty()) return null
+            return runCatching {
+                Base64.decode(trimmed, Base64.DEFAULT)
+            }.recoverCatching {
+                java.util.Base64.getMimeDecoder().decode(trimmed)
+            }.getOrNull()
+        }
+
         internal fun verifySignature(
             base64PublicKey: String,
             signedData: String,
             signature: String,
         ): Boolean {
             if (signedData.isBlank() || signature.isBlank() || base64PublicKey.isBlank()) return false
-            val publicKey = runCatching {
-                val decodedKey = Base64.decode(base64PublicKey.trim(), Base64.DEFAULT)
-                KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(decodedKey))
-            }.getOrNull() ?: return false
-            val signatureBytes = runCatching { Base64.decode(signature.trim(), Base64.DEFAULT) }.getOrNull() ?: return false
+            val publicKey = parsePublicKey(base64PublicKey) ?: return false
+            val signatureBytes = decodeBase64(signature) ?: return false
             val payloadBytes = signedData.toByteArray(Charsets.UTF_8)
 
             return listOf("SHA1withRSA", "SHA256withRSA").any { alg ->

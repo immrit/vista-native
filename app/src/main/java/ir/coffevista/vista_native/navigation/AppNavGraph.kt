@@ -1144,6 +1144,7 @@ fun VistaApp(
                             val coroutineScope = rememberCoroutineScope()
                             val context = LocalContext.current
                             var activeHighlightUser by remember { mutableStateOf<StoryUser?>(null) }
+                            var isOpeningChat by remember(userId) { mutableStateOf(false) }
                             var userProfileStories by remember(userId) {
                                 mutableStateOf<List<ir.coffevista.vista_native.features.stories.domain.Story>>(emptyList())
                             }
@@ -1251,21 +1252,36 @@ fun VistaApp(
                                         }
                                     }
                                 },
+                                isMessageLoading = isOpeningChat,
                                 onMessage = onOpenChat?.let { openChat ->
                                     {
-                                        coroutineScope.launch {
-                                            val existing = chatRepository.findConversationByPeer(userId, isSecret = false)
-                                                ?.takeIf {
-                                                    it.requestStatus?.trim()?.lowercase() !in setOf("rejected", "cancelled", "blocked")
-                                                }
-                                            if (existing != null) {
-                                                openChat(existing.id)
-                                            } else {
-                                                when (val res = chatRepository.createConversation(userId, isSecret = false)) {
-                                                    is ir.coffevista.vista_native.features.chat.domain.repository.ChatResult.Success ->
-                                                        openChat(res.value.id)
-                                                    is ir.coffevista.vista_native.features.chat.domain.repository.ChatResult.Failure ->
-                                                        android.widget.Toast.makeText(context, res.message, android.widget.Toast.LENGTH_LONG).show()
+                                        if (!isOpeningChat) {
+                                            isOpeningChat = true
+                                            coroutineScope.launch {
+                                                var navigatedToChat = false
+                                                try {
+                                                    val existing = chatRepository.findConversationByPeer(userId, isSecret = false)
+                                                        ?.takeIf {
+                                                            it.requestStatus?.trim()?.lowercase() !in setOf("rejected", "cancelled", "blocked")
+                                                        }
+                                                    if (existing != null) {
+                                                        navigatedToChat = true
+                                                        openChat(existing.id)
+                                                    } else {
+                                                        when (val res = chatRepository.createConversation(userId, isSecret = false)) {
+                                                            is ir.coffevista.vista_native.features.chat.domain.repository.ChatResult.Success -> {
+                                                                navigatedToChat = true
+                                                                openChat(res.value.id)
+                                                            }
+                                                            is ir.coffevista.vista_native.features.chat.domain.repository.ChatResult.Failure ->
+                                                                android.widget.Toast.makeText(context, res.message, android.widget.Toast.LENGTH_LONG).show()
+                                                        }
+                                                    }
+                                                    if (navigatedToChat) {
+                                                        kotlinx.coroutines.delay(450L)
+                                                    }
+                                                } finally {
+                                                    isOpeningChat = false
                                                 }
                                             }
                                         }

@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -79,6 +80,7 @@ import ir.coffevista.vista_native.core.designsystem.icon.VistaIcons
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import ir.coffevista.vista_native.features.profile.ui.components.ProfileShareBottomSheet
@@ -940,21 +942,28 @@ internal fun ProfileActionButton(
     modifier: Modifier = Modifier,
     primary: Boolean = false,
     pending: Boolean = false,
+    loading: Boolean = false,
 ) {
     val haptics = rememberVistaHaptics()
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val isBusy = pending || loading
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && onClick != null && !pending) 0.97f else 1f,
+        targetValue = if (pressed && onClick != null && !isBusy) 0.97f else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "profile-action-scale",
     )
+    val busySemantics = if (isBusy) {
+        Modifier.semantics { stateDescription = "در حال انجام" }
+    } else {
+        Modifier
+    }
     val interaction = if (onClick != null) {
         Modifier.clickable(
             interactionSource = interactionSource,
             indication = null,
-            enabled = !pending,
+            enabled = !isBusy,
         ) {
             haptics.tap()
             onClick()
@@ -993,18 +1002,27 @@ internal fun ProfileActionButton(
             .clip(RoundedCornerShape(22.dp))
             .background(containerColor, RoundedCornerShape(22.dp))
             .then(borderMod)
+            .then(busySemantics)
             .then(interaction),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = label,
-            color = contentColor,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 8.dp),
-        )
+        if (loading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                strokeWidth = 2.dp,
+                color = contentColor,
+            )
+        } else {
+            Text(
+                text = label,
+                color = contentColor,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
+        }
     }
 }
 

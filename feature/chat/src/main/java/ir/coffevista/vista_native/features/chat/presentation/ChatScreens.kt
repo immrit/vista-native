@@ -55,6 +55,7 @@ import ir.coffevista.vista_native.features.chat.presentation.components.ChatAtta
 import ir.coffevista.vista_native.features.chat.presentation.components.ChatAttachmentReviewSheet
 import ir.coffevista.vista_native.features.chat.presentation.components.ChatLinkPreviewCard
 import ir.coffevista.vista_native.features.chat.presentation.components.ChatTextBubbleLayout
+import ir.coffevista.vista_native.features.chat.presentation.components.AnimatedEmojiCatalog
 import ir.coffevista.vista_native.features.chat.presentation.components.SingleEmojiDetector
 import ir.coffevista.vista_native.features.chat.presentation.components.dragSelectMessages
 import ir.coffevista.vista_native.features.chat.presentation.components.VistaAnimatedEmojiBubble
@@ -4743,6 +4744,7 @@ private fun MessageBubble(
     } else {
         StructuredMessageFormatter.formatBubbleText(message)
     }
+    val emojiContext = LocalContext.current
     val singleEmoji = remember(text, message.attachment, message.isForwarded, message.replyToContent, sharedPost, duelInvite, sessionAlert, isDeleted) {
         SingleEmojiDetector.extractSingleEmoji(
             text = text,
@@ -4751,7 +4753,9 @@ private fun MessageBubble(
             hasReply = !message.replyToContent.isNullOrBlank(),
             hasSharedPost = sharedPost != null || duelInvite != null || sessionAlert != null,
             isDeleted = isDeleted,
-        )
+        )?.takeIf { emoji ->
+            AnimatedEmojiCatalog.hasAnimation(emojiContext, emoji)
+        }
     }
     val description = buildString {
         append(if (message.isMine) "پیام شما" else "پیام دریافتی")
@@ -5364,6 +5368,7 @@ private fun MessageBubble(
                     VistaAnimatedEmojiBubble(
                         emoji = singleEmoji,
                         isMine = message.isMine,
+                        seedKey = message.stableKey,
                         metaFooter = metaFooter,
                     )
                 } else if (text.isNotBlank()) {

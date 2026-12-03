@@ -122,4 +122,61 @@ class VistaAnimatedEmojiBubbleTest {
             ),
         )
     }
+
+    @Test
+    fun `country flags keycaps and zwj emojis are detected cleanly`() {
+        assertEquals(
+            "🇮🇷",
+            SingleEmojiDetector.extractSingleEmoji(
+                text = "🇮🇷",
+                hasAttachment = false,
+                isForwarded = false,
+                hasReply = false,
+                hasSharedPost = false,
+                isDeleted = false,
+            ),
+        )
+        assertNull(
+            SingleEmojiDetector.extractSingleEmoji(
+                text = "🇮🇷🇺🇸",
+                hasAttachment = false,
+                isForwarded = false,
+                hasReply = false,
+                hasSharedPost = false,
+                isDeleted = false,
+            ),
+        )
+        assertEquals(
+            "1️⃣",
+            SingleEmojiDetector.extractSingleEmoji(
+                text = "1️⃣",
+                hasAttachment = false,
+                isForwarded = false,
+                hasReply = false,
+                hasSharedPost = false,
+                isDeleted = false,
+            ),
+        )
+        assertNull(
+            SingleEmojiDetector.extractSingleEmoji(
+                text = "1",
+                hasAttachment = false,
+                isForwarded = false,
+                hasReply = false,
+                hasSharedPost = false,
+                isDeleted = false,
+            ),
+        )
+        assertEquals(
+            "❤️‍🔥",
+            SingleEmojiDetector.extractSingleEmoji(
+                text = "❤️‍🔥",
+                hasAttachment = false,
+                isForwarded = false,
+                hasReply = false,
+                hasSharedPost = false,
+                isDeleted = false,
+            ),
+        )
+    }
 }

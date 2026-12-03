@@ -90,6 +90,7 @@ fun OtherUserProfileScreen(
     onReportUser: (String, String?, (Boolean, String?) -> Unit) -> Unit = { _, _, _ -> },
     onVisibilityChange: (ProfilePostUiModel, Boolean?, Boolean?) -> Unit = { _, _, _ -> },
     onMessage: (() -> Unit)? = null,
+    isMessageLoading: Boolean = false,
     onOpenFollowers: ((userId: String, initialTab: Int) -> Unit)? = null,
     onNavigateToPricing: (() -> Unit)? = null,
     onHighlightClick: ((ir.coffevista.vista_native.features.profile.data.ProfileHighlightDto) -> Unit)? = null,
@@ -138,6 +139,7 @@ fun OtherUserProfileScreen(
         onReportUser = viewModel::reportProfile,
         onVisibilityChange = onVisibilityChange,
         onMessage = onMessage,
+        isMessageLoading = isMessageLoading,
         onOpenFollowers = onOpenFollowers,
         onNavigateToPricing = onNavigateToPricing,
         onHighlightClick = onHighlightClick,
@@ -186,6 +188,7 @@ internal fun OtherUserProfileContent(
     onReportUser: (String, String?, (Boolean, String?) -> Unit) -> Unit = { _, _, _ -> },
     onVisibilityChange: (ProfilePostUiModel, Boolean?, Boolean?) -> Unit = { _, _, _ -> },
     onMessage: (() -> Unit)? = null,
+    isMessageLoading: Boolean = false,
     onOpenFollowers: ((userId: String, initialTab: Int) -> Unit)? = null,
     onNavigateToPricing: (() -> Unit)? = null,
     onHighlightClick: ((ir.coffevista.vista_native.features.profile.data.ProfileHighlightDto) -> Unit)? = null,
@@ -314,7 +317,9 @@ internal fun OtherUserProfileContent(
                                 onAvatarStoryClick = onAvatarStoryClick,
                                 onNoteClick = {
                                     if (onMessage != null) {
-                                        onMessage.invoke()
+                                        if (!isMessageLoading) {
+                                            onMessage.invoke()
+                                        }
                                     } else {
                                         android.widget.Toast.makeText(context, activeNote?.content.orEmpty(), android.widget.Toast.LENGTH_SHORT).show()
                                     }
@@ -333,6 +338,7 @@ internal fun OtherUserProfileContent(
                                     OtherProfileActions(
                                         profile = profile,
                                         pending = state.followMutationPending,
+                                        isMessageLoading = isMessageLoading,
                                         onAction = onAction,
                                         onMessage = onMessage,
                                     )
@@ -655,6 +661,7 @@ private fun OtherProfileAppBar(
 private fun OtherProfileActions(
     profile: PublicProfile,
     pending: FollowMutationPending?,
+    isMessageLoading: Boolean,
     onAction: (OtherUserProfileAction) -> Unit,
     onMessage: (() -> Unit)?,
 ) {
@@ -690,7 +697,11 @@ private fun OtherProfileActions(
             ProfileActionButton(
                 label = "پیام",
                 onClick = onMessage,
-                modifier = Modifier.weight(1f),
+                pending = isMessageLoading,
+                loading = isMessageLoading,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(OtherProfileTestTags.MessageButton),
             )
         }
     }
@@ -753,4 +764,5 @@ internal object OtherProfileTestTags {
     const val PullToRefresh = "other-profile-pull-to-refresh"
     const val Stale = "other-profile-stale"
     const val FollowButton = "other-profile-follow-button"
+    const val MessageButton = "other-profile-message-button"
 }
