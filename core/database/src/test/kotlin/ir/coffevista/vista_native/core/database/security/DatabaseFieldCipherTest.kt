@@ -29,4 +29,15 @@ class DatabaseFieldCipherTest {
         assertNull(DatabaseFieldCipher.decryptOrNull(null, "profile|u1"))
         assertEquals("legacy query", DatabaseFieldCipher.decrypt("legacy query", "search|u1"))
     }
+
+    @Test
+    fun `encrypts and decrypts phone number with cipher-generated 12-byte IV`() {
+        val phone = "09123456789"
+        val enc = DatabaseFieldCipher.encryptOrNull(phone, "profile|u1")!!
+
+        assertTrue(enc.startsWith(DatabaseFieldCipher.PREFIX))
+        val raw = java.util.Base64.getDecoder().decode(enc.removePrefix(DatabaseFieldCipher.PREFIX))
+        assertEquals(12, raw[0].toInt() and 0xFF)
+        assertEquals(phone, DatabaseFieldCipher.decryptOrNull(enc, "profile|u1"))
+    }
 }

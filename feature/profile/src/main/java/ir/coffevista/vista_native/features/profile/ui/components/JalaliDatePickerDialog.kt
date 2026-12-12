@@ -21,7 +21,7 @@ import java.time.LocalDate
 
 data class JalaliDate(val year: Int, val month: Int, val day: Int) {
     val displayValue: String
-        get() = "%04d/%02d/%02d".format(year, month, day).toPersianDigits()
+        get() = "%04d/%02d/%02d".format(java.util.Locale.US, year, month, day).toPersianDigits()
 }
 
 @Composable
@@ -143,7 +143,7 @@ fun jalaliToGregorianIso(value: String): String? {
     val monthDays = intArrayOf(31, if (leap) 29 else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
     var gMonth = 0
     while (gMonth < 11 && days >= monthDays[gMonth]) days -= monthDays[gMonth++]
-    return "%04d-%02d-%02d".format(gYear, gMonth + 1, days + 1)
+    return "%04d-%02d-%02d".format(java.util.Locale.US, gYear, gMonth + 1, days + 1)
 }
 
 fun gregorianIsoToJalaliDisplay(value: String): String? {

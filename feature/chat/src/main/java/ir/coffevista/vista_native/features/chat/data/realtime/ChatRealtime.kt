@@ -118,6 +118,15 @@ sealed interface RealtimeEvent {
         val reason: String? = null,
     ) : RealtimeEvent
 
+    data class SystemControlUpdated(
+        override val eventId: String? = null,
+        val event: String? = null,
+        val maintenance: Boolean? = null,
+        val version: Long? = null,
+    ) : RealtimeEvent {
+        override val conversationId: String? = null
+    }
+
     data class Unknown(
         val type: String,
         override val eventId: String?,
@@ -225,6 +234,12 @@ object RealtimeEventParser {
                 conversationId = conversationId ?: data.string("conversation_id"),
                 departedUserId = data.string("departed_user_id"),
                 reason = data.string("reason"),
+            )
+            "system_control_updated" -> RealtimeEvent.SystemControlUpdated(
+                eventId = envelope.event_id,
+                event = data.string("event"),
+                maintenance = data.string("maintenance")?.toBooleanStrictOrNull(),
+                version = data.string("version")?.toLongOrNull(),
             )
             else -> RealtimeEvent.Unknown(envelope.type, envelope.event_id, conversationId)
         }

@@ -72,6 +72,19 @@ class ChatRealtimeTest {
     }
 
     @Test
+    fun `system control updated envelope parses event maintenance and version`() {
+        val payload = """
+            {"type":"system_control_updated","event_id":"sys-1","data":{"event":"maintenance_toggled","maintenance":true,"version":42}}
+        """.trimIndent()
+        val event = RealtimeEventParser.parse(payload) as RealtimeEvent.SystemControlUpdated
+        assertEquals("sys-1", event.eventId)
+        assertNull(event.conversationId)
+        assertEquals("maintenance_toggled", event.event)
+        assertEquals(true, event.maintenance)
+        assertEquals(42L, event.version)
+    }
+
+    @Test
     fun `unknown and malformed events are fail safe`() {
         assertTrue(RealtimeEventParser.parse("""{"type":"future_event","data":{}}""") is RealtimeEvent.Unknown)
         assertNull(RealtimeEventParser.parse("not-json"))

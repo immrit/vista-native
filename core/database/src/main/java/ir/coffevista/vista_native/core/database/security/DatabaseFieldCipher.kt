@@ -27,16 +27,34 @@ object DatabaseFieldCipher {
     private val secureRandom = SecureRandom()
     @Volatile
     private var jvmFallbackKey: SecretKey? = null
+    @Volatile
+    private var androidKeystoreUnavailable: Boolean = false
 
     fun encrypt(plainText: String, scope: String = "room"): String {
         if (plainText.isEmpty()) return plainText
         if (plainText.startsWith(PREFIX)) return plainText
-        val key = resolveKey()
-        val iv = ByteArray(12).also(secureRandom::nextBytes)
+        return runCatching {
+            encryptWithKey(resolveKey(), plainText, scope)
+        }.getOrElse {
+            resetAndroidKey()
+            runCatching {
+                encryptWithKey(resolveKey(), plainText, scope)
+            }.getOrElse {
+                androidKeystoreUnavailable = true
+                encryptWithKey(fallbackKey(), plainText, scope)
+            }
+        }
+    }
+
+    private fun encryptWithKey(key: SecretKey, plainText: String, scope: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+        // Let AndroidKeyStore generate the random IV; caller-provided IVs fail when
+        // KeyGenParameterSpec enforces randomized encryption.
+        cipher.init(Cipher.ENCRYPT_MODE, key)
         cipher.updateAAD("vista-room-field-v1|$scope".toByteArray(Charsets.UTF_8))
         val cipherAndTag = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
+        val iv = cipher.iv
+        require(iv != null && iv.size in 12..16) { "Invalid cipher IV" }
         val out = ByteBuffer.allocate(1 + iv.size + cipherAndTag.size)
             .put(iv.size.toByte())
             .put(iv)
@@ -78,9 +96,16 @@ object DatabaseFieldCipher {
 
     @Synchronized
     private fun resolveKey(): SecretKey {
+        if (androidKeystoreUnavailable) return fallbackKey()
         val androidKey = runCatching {
             val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-            (ks.getKey(KEY_ALIAS, null) as? SecretKey) ?: run {
+            val existing = runCatching {
+                ks.getKey(KEY_ALIAS, null) as? SecretKey
+            }.getOrElse {
+                runCatching { ks.deleteEntry(KEY_ALIAS) }
+                null
+            }
+            existing ?: run {
                 val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
                 generator.init(
                     KeyGenParameterSpec.Builder(
@@ -97,8 +122,22 @@ object DatabaseFieldCipher {
         }.getOrNull()
         if (androidKey != null) return androidKey
 
-        return jvmFallbackKey ?: SecretKeySpec(ByteArray(32).also(secureRandom::nextBytes), "AES").also {
+        return fallbackKey()
+    }
+
+    @Synchronized
+    private fun fallbackKey(): SecretKey =
+        jvmFallbackKey ?: SecretKeySpec(ByteArray(32).also(secureRandom::nextBytes), "AES").also {
             jvmFallbackKey = it
+        }
+
+    @Synchronized
+    private fun resetAndroidKey() {
+        runCatching {
+            val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+            if (ks.containsAlias(KEY_ALIAS)) {
+                ks.deleteEntry(KEY_ALIAS)
+            }
         }
     }
 }

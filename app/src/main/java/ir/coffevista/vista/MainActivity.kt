@@ -240,6 +240,23 @@ class MainActivity : FragmentActivity() {
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                var lastRefreshMs = 0L
+                SystemGateMonitor.controlPlaneRefreshRequests.collect {
+                    val nowMs = android.os.SystemClock.elapsedRealtime()
+                    if (nowMs - lastRefreshMs < 1_500L) return@collect
+                    lastRefreshMs = nowMs
+                    val status = runCatching { bootstrapStatusClient.fetch() }.getOrNull()
+                    if (status != null) {
+                        status.remoteConfig?.let(::syncTierOverrides)
+                        if (status.fcmResyncEpoch > 0L) {
+                            pushTokenRegistrar.onControlPlaneEpoch(status.fcmResyncEpoch)
+                        }
+                    }
+                }
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
                 presenceHeartbeatManager.sendHeartbeatIfEligible(force = true)
                 while (true) {
                     kotlinx.coroutines.delay(55_000L)

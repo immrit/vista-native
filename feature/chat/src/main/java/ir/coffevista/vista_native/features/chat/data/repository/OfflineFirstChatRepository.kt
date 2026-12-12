@@ -3164,6 +3164,14 @@ class OfflineFirstChatRepository(
                     }
                 }
             }
+            is RealtimeEvent.SystemControlUpdated -> {
+                event.maintenance?.let { active ->
+                    ir.coffevista.vista_native.core.network.SystemGateMonitor.reportMaintenance(active)
+                }
+                ir.coffevista.vista_native.core.network.SystemGateMonitor.requestControlPlaneRefresh(
+                    event.event ?: "system_control_updated",
+                )
+            }
             is RealtimeEvent.Unknown -> Unit
         }
     }

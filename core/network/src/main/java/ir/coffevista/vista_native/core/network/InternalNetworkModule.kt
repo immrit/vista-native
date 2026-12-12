@@ -1,14 +1,19 @@
 package ir.coffevista.vista_native.core.network
 
+import android.content.Context
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.serialization.json.Json
+import okhttp3.Cache
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.MediaType.Companion.toMediaType
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import java.io.File
 import java.util.concurrent.TimeUnit
 import java.net.Proxy
 import javax.inject.Singleton
@@ -25,17 +30,28 @@ object InternalNetworkModule {
         .followSslRedirects(false)
         .build()
 
+    private fun buildExternalMediaClient(cache: Cache?): OkHttpClient = baseClientBuilder()
+        .proxy(Proxy.NO_PROXY)
+        .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+        .apply { if (cache != null) cache(cache) }
+        .build()
+
+    internal fun provideExternalMediaClient(): OkHttpClient = buildExternalMediaClient(cache = null)
+
     @Provides
     @Singleton
     @ExternalMedia
-    fun provideExternalMediaClient(): OkHttpClient = baseClientBuilder()
-        .proxy(Proxy.NO_PROXY)
-        .build()
+    fun provideExternalMediaClient(
+        @ApplicationContext context: Context,
+    ): OkHttpClient = buildExternalMediaClient(
+        Cache(File(context.cacheDir, "vista_external_media_http_cache"), 50L * 1024 * 1024),
+    )
 
     @Provides
     @Singleton
     @InternalApi
     fun provideInternalApiCallFactory(
+        @ApplicationContext context: Context,
         @InternalEnvironment environment: AppEnvironment,
         authorizationInterceptor: InternalAuthorizationInterceptor,
         policyStore: TlsPolicyStore,
@@ -49,6 +65,7 @@ object InternalNetworkModule {
         reporter = reporter,
         authorizationInterceptor = authorizationInterceptor,
         authenticator = authenticator,
+        httpCache = Cache(File(context.cacheDir, "vista_internal_http_cache"), 30L * 1024 * 1024),
     )
 
     @Provides

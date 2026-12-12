@@ -1,5 +1,6 @@
 package ir.coffevista.vista_native.core.network
 
+import okhttp3.Cache
 import okhttp3.Call
 import okhttp3.ConnectionPool
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -22,6 +23,7 @@ class PolicyAwareInternalCallFactory(
     private val reporter: TlsFailureReporter,
     private val authorizationInterceptor: InternalAuthorizationInterceptor,
     private val authenticator: okhttp3.Authenticator? = null,
+    private val httpCache: Cache? = null,
 ) : Call.Factory {
     private val host = environment.internalBaseUrl.toHttpUrl().host
     private val lock = Any()
@@ -82,7 +84,8 @@ class PolicyAwareInternalCallFactory(
         val baseBuilder = OkHttpClient.Builder()
             // Internal REST/realtime must not inherit a stale debugging proxy.
             .proxy(Proxy.NO_PROXY)
-            .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+            .apply { if (httpCache != null) cache(httpCache) }
+            .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(40, TimeUnit.SECONDS)
             .writeTimeout(25, TimeUnit.SECONDS)

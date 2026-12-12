@@ -1,7 +1,10 @@
 package ir.coffevista.vista_native.core.network
 
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
@@ -229,6 +232,13 @@ object SystemGateMonitor {
 
     private val _remoteConfig = MutableStateFlow<RemoteConfigSnapshot?>(null)
     val remoteConfig: StateFlow<RemoteConfigSnapshot?> = _remoteConfig.asStateFlow()
+
+    private val _controlPlaneRefreshRequests = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val controlPlaneRefreshRequests: SharedFlow<String> = _controlPlaneRefreshRequests.asSharedFlow()
+
+    fun requestControlPlaneRefresh(reason: String = "ws_event") {
+        _controlPlaneRefreshRequests.tryEmit(reason)
+    }
 
     fun isFeatureEnabled(featureKey: String): Boolean {
         val normalized = featureKey.trim().lowercase()
