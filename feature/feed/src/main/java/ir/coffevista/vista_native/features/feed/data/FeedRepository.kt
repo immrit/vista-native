@@ -220,4 +220,15 @@ interface FeedRepository {
         history: List<SocialAiChatTurnDto> = emptyList(),
     ): Result<SocialPostAskResponseDto> =
         Result.failure(UnsupportedOperationException("گفتگو درباره پست در دسترس نیست"))
+    suspend fun getPostSprintRoom(postId: String): Result<PostSprintRoomDto?> =
+        Result.success(null)
+    suspend fun createPostSprintRoom(
+        postId: String,
+        topic: String,
+        postExcerpt: String = "",
+        durationMinutes: Int = 60,
+    ): Result<PostSprintRoomDto> =
+        Result.failure(UnsupportedOperationException("ایجاد اتاق اسپرینت در دسترس نیست"))
+    suspend fun joinPostSprintRoom(roomId: String): Result<PostSprintRoomDto> =
+        Result.failure(UnsupportedOperationException("پیوستن به اتاق اسپرینت در دسترس نیست"))
 }

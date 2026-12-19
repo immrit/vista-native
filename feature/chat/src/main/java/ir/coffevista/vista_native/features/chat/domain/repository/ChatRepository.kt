@@ -139,6 +139,20 @@ interface ChatRepository {
         action: String = "create",
     ): ChatResult<Message> =
         ChatResult.Failure("ارسال قول‌نامه در دسترس نیست", false)
+    suspend fun getConversationSprintRoom(conversationId: String): ChatResult<SprintRoomPayload?> =
+        ChatResult.Success(null)
+    suspend fun createGroupSprintRoom(
+        conversationId: String,
+        topic: String,
+        postExcerpt: String = "",
+        durationMinutes: Int = 60,
+    ): ChatResult<SprintRoomPayload> =
+        ChatResult.Failure("ایجاد اسپرینت گروهی در دسترس نیست", false)
+    suspend fun synthesizeSprintRoom(
+        conversationId: String,
+        roomId: String,
+    ): ChatResult<SprintRoomPayload> =
+        ChatResult.Failure("جمع‌بندی اسپرینت در دسترس نیست", false)
     suspend fun sendSprintRoomCard(
         conversationId: String,
         room: SprintRoomPayload,

@@ -95,6 +95,7 @@ fun PostDetailScreen(
     onLocationClick: (String) -> Unit = {},
     onAppealClick: (String) -> Unit = {},
     onSendDirectMessage: (FeedPost) -> Unit = {},
+    onOpenChat: (conversationId: String, title: String) -> Unit = { _, _ -> },
     onNavigateToStoryEditor: (android.net.Uri) -> Unit = {},
     onNavigateToPremium: () -> Unit = {},
     viewModel: PostDetailViewModel,
@@ -104,10 +105,12 @@ fun PostDetailScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val commentsState by commentsViewModel.uiState.collectAsStateWithLifecycle()
     val postAiState by viewModel.postAiState.collectAsStateWithLifecycle()
+    val postSprintState by viewModel.postSprintState.collectAsStateWithLifecycle()
     val currentPost = (uiState as? PostDetailUiState.Content)?.post
     val postId = currentPost?.id
     var showShareSheet by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
+    var showCreateSprintSheet by remember { mutableStateOf(false) }
     var reportCommentTargetId by remember { mutableStateOf<String?>(null) }
     var isReporting by remember { mutableStateOf(false) }
     var showEditDialog by remember { mutableStateOf(false) }
@@ -118,6 +121,9 @@ fun PostDetailScreen(
     PostDetailContent(
         uiState = uiState,
         commentsState = commentsState,
+        sprintState = postSprintState,
+        onOpenCreateSprintSheet = { showCreateSprintSheet = true },
+        onJoinPostSprint = { room -> viewModel.joinPostSprint(room, onOpenChat) },
         onRefresh = {
             viewModel.refresh()
             postId?.let(commentsViewModel::loadComments)
@@ -260,12 +266,28 @@ fun PostDetailScreen(
         onResetChat = viewModel::resetPostAiChat,
         onDismiss = viewModel::dismissPostAnalysis,
     )
+    if (showCreateSprintSheet && currentPost != null) {
+        CreatePostSprintSheet(
+            initialExcerpt = currentPost.content.orEmpty(),
+            isSubmitting = postSprintState.isSubmitting,
+            onDismiss = { showCreateSprintSheet = false },
+            onSubmit = { topic, excerpt, dur ->
+                viewModel.createPostSprint(topic, excerpt, dur) { convId, title ->
+                    showCreateSprintSheet = false
+                    onOpenChat(convId, title)
+                }
+            },
+        )
+    }
 }
 
 @Composable
 internal fun PostDetailContent(
     uiState: PostDetailUiState,
     commentsState: CommentsUiState = CommentsUiState(),
+    sprintState: PostSprintUiState = PostSprintUiState(),
+    onOpenCreateSprintSheet: () -> Unit = {},
+    onJoinPostSprint: (ir.coffevista.vista_native.features.feed.data.PostSprintRoomDto) -> Unit = {},
     onRefresh: () -> Unit = {},
     onBack: () -> Unit,
     onAuthorClick: (String) -> Unit = {},
@@ -334,6 +356,9 @@ internal fun PostDetailContent(
                 is PostDetailUiState.Content -> {
                     ReadOnlyPostDetail(
                         state = state,
+                        sprintState = sprintState,
+                        onOpenCreateSprintSheet = onOpenCreateSprintSheet,
+                        onJoinPostSprint = onJoinPostSprint,
                         listState = detailListState,
                         topContentPadding = topHeaderHeight,
                         bottomContentPadding = 96.dp,
@@ -491,6 +516,9 @@ private fun PostDetailAppBar(
 @Composable
 private fun ReadOnlyPostDetail(
     state: PostDetailUiState.Content,
+    sprintState: PostSprintUiState = PostSprintUiState(),
+    onOpenCreateSprintSheet: () -> Unit = {},
+    onJoinPostSprint: (ir.coffevista.vista_native.features.feed.data.PostSprintRoomDto) -> Unit = {},
     listState: LazyListState,
     topContentPadding: androidx.compose.ui.unit.Dp,
     bottomContentPadding: androidx.compose.ui.unit.Dp,
@@ -629,6 +657,13 @@ private fun ReadOnlyPostDetail(
                     onAppealClick = onAppealClick,
                     verticalMenu = true,
                     modifier = Modifier.testTag(PostDetailTestTags.Author),
+                )
+              }
+              item {
+                PostSprintRoomSection(
+                    sprintState = sprintState,
+                    onOpenCreateSheet = onOpenCreateSprintSheet,
+                    onJoinRoom = onJoinPostSprint,
                 )
               }
           item {

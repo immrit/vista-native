@@ -103,6 +103,9 @@ class AddPostViewModelTest {
         override suspend fun analyzePost(postId: String, request: ir.coffevista.vista_native.features.feed.data.SocialPostAnalyzeRequestDto) = throw NotImplementedError()
         override suspend fun summarizePostComments(postId: String) = throw NotImplementedError()
         override suspend fun askAboutPost(postId: String, request: ir.coffevista.vista_native.features.feed.data.SocialPostAskRequestDto) = throw NotImplementedError()
+        override suspend fun getPostSprintRoom(postId: String) = throw NotImplementedError()
+        override suspend fun createPostSprintRoom(request: ir.coffevista.vista_native.features.feed.data.CreatePostSprintRoomRequestDto) = throw NotImplementedError()
+        override suspend fun joinPostSprintRoom(roomId: String) = throw NotImplementedError()
     }
 
     private lateinit var fakeApi: FakeFeedApi

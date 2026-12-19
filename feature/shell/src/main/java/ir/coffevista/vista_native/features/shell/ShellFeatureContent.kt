@@ -112,6 +112,7 @@ data class ShellFeatureContent(
         onAppealClick: (String) -> Unit,
         onNavigateToStoryEditor: (android.net.Uri) -> Unit,
         onLocationClick: (String) -> Unit,
+        onOpenChat: (String, String) -> Unit,
     ) -> Unit,
     val userProfile: @Composable (
         userId: String,

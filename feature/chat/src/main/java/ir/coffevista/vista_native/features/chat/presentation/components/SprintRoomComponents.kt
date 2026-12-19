@@ -87,11 +87,11 @@ fun CreateSprintRoomSheet(
     val isDark = isSystemInDarkTheme()
     val haptics = rememberVistaHaptics()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val sheetSurface = if (isDark) Color(0xFF14171E) else Color(0xFFF2F4F7)
-    val groupSurface = if (isDark) Color(0xFF1C212C) else Color(0xFFFFFFFF)
-    val hairline = if (isDark) Color(0x16FFFFFF) else Color(0x14000000)
+    val sheetSurface = if (isDark) Color(0xFF111215) else Color(0xFFF4F5F7)
+    val groupSurface = if (isDark) Color(0xFF1B1E24) else Color(0xFFFFFFFF)
+    val hairline = if (isDark) Color(0x18FFFFFF) else Color(0x14000000)
     val accentBlue = MaterialTheme.vistaColors.viuBlue
-    val accentAmber = Color(0xFFF59E0B)
+    val accentCoral = Color(0xFFF0543B)
 
     var topic by rememberSaveable { mutableStateOf(initialTopic) }
     var excerpt by rememberSaveable { mutableStateOf(initialPostExcerpt) }
@@ -138,28 +138,28 @@ fun CreateSprintRoomSheet(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(accentAmber.copy(alpha = 0.14f)),
+                            .background(accentBlue.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Bolt,
                             contentDescription = null,
-                            tint = accentAmber,
+                            tint = accentBlue,
                             modifier = Modifier.size(22.dp),
                         )
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "ساخت اتاق اسپرینت با $conversationTitle",
+                            text = "اسپرینت بحث گروهی در $conversationTitle",
                             fontSize = 15.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "بحث زمان‌دار متمرکز با جمع‌بندی هوشمند در پایان تایمر",
+                            text = "گفتگوی زمان‌دار درباره یک موضوع مشخص با جمع‌بندی هوش مصنوعی ویستا",
                             fontSize = 11.5.sp,
-                            color = accentAmber,
+                            color = accentBlue,
                         )
                     }
                     IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
@@ -261,8 +261,8 @@ fun CreateSprintRoomSheet(
                         val selected = durationMinutes == mins
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = if (selected) accentAmber else groupSurface,
-                            border = BorderStroke(0.6.dp, if (selected) accentAmber else hairline),
+                            color = if (selected) accentBlue else groupSurface,
+                            border = BorderStroke(0.6.dp, if (selected) accentBlue else hairline),
                             modifier = Modifier
                                 .vistaPressScale()
                                 .clickable {
@@ -278,14 +278,14 @@ fun CreateSprintRoomSheet(
                                 Icon(
                                     imageVector = Icons.Rounded.Timer,
                                     contentDescription = null,
-                                    tint = if (selected) Color.Black else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(15.dp),
                                 )
                                 Text(
                                     text = label,
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (selected) Color.Black else MaterialTheme.colorScheme.onSurface,
+                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
                                 )
                             }
                         }
@@ -313,7 +313,7 @@ fun CreateSprintRoomSheet(
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
-                            text = "با اتمام زمان یا زدن دکمه «جمع‌بندی»، نکات کلیدی و مصوبات گفتگو به‌صورت خودکار استخراج می‌شوند.",
+                            text = "با زدن «جمع‌بندی هوشمند»، فقط پیام‌های فرستاده‌شده پس از شروع این تایمر توسط هوش مصنوعی ویستا تحلیل و خلاصه می‌شوند.",
                             fontSize = 11.5.sp,
                             lineHeight = 16.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -330,7 +330,7 @@ fun CreateSprintRoomSheet(
                     enabled = topic.trim().isNotEmpty(),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = accentBlue,
+                        containerColor = accentCoral,
                         contentColor = Color.White,
                     ),
                     modifier = Modifier
@@ -340,7 +340,7 @@ fun CreateSprintRoomSheet(
                 ) {
                     Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("شروع اتاق اسپرینت", fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                    Text("شروع اسپرینت گروهی", fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -352,6 +352,8 @@ fun SprintRoomPinnedHeader(
     room: SprintRoomPayload,
     onSynthesize: (SprintRoomPayload) -> Unit,
     modifier: Modifier = Modifier,
+    isBusy: Boolean = false,
+    onOpenPost: ((String) -> Unit)? = null,
 ) {
     val isDark = isSystemInDarkTheme()
     val haptics = rememberVistaHaptics()
@@ -370,10 +372,11 @@ fun SprintRoomPinnedHeader(
         animationSpec = tween(400),
         label = "sprint_progress",
     )
-    val bg = if (isDark) Color(0xFF151923) else Color(0xFFFFFFFF)
+    val bg = if (isDark) Color(0xFF151922) else Color(0xFFFFFFFF)
     val hairline = if (isDark) Color(0x16FFFFFF) else Color(0x14000000)
-    val amber = Color(0xFFF59E0B)
+    val coral = Color(0xFFF0543B)
     val accentBlue = MaterialTheme.vistaColors.viuBlue
+    val isExpired = room.status == SprintRoomPayload.STATUS_ACTIVE && nowMs >= room.expiresAtEpochMillis
 
     Surface(
         color = bg,
@@ -392,10 +395,10 @@ fun SprintRoomPinnedHeader(
                     modifier = Modifier
                         .size(32.dp)
                         .clip(RoundedCornerShape(9.dp))
-                        .background(amber.copy(alpha = 0.14f)),
+                        .background(coral.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.Bolt, contentDescription = null, tint = amber, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Bolt, contentDescription = null, tint = coral, modifier = Modifier.size(18.dp))
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -411,15 +414,35 @@ fun SprintRoomPinnedHeader(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = room.remainingText(nowMs),
+                            text = if (isExpired) "پایان زمان • آماده جمع‌بندی" else room.remainingText(nowMs),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = amber,
+                            color = coral,
                         )
                         Text(
                             text = "• ${room.participantCount.toString().toPersianDigits()} مشارکت‌کننده",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (onOpenPost != null && room.scope == "post" && room.postId.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = hairline,
+                        modifier = Modifier
+                            .vistaPressScale()
+                            .clickable {
+                                haptics.tap()
+                                onOpenPost(room.postId)
+                            },
+                    ) {
+                        Text(
+                            text = "پست",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                         )
                     }
                 }
@@ -429,7 +452,7 @@ fun SprintRoomPinnedHeader(
                         color = accentBlue.copy(alpha = 0.14f),
                         modifier = Modifier
                             .vistaPressScale()
-                            .clickable {
+                            .clickable(enabled = !isBusy) {
                                 haptics.confirm()
                                 onSynthesize(room)
                             },
@@ -446,7 +469,7 @@ fun SprintRoomPinnedHeader(
                                 modifier = Modifier.size(14.dp),
                             )
                             Text(
-                                text = "جمع‌بندی هوشمند",
+                                text = if (isBusy) "در حال خلاصه‌سازی…" else "جمع‌بندی هوشمند",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = accentBlue,
@@ -457,7 +480,7 @@ fun SprintRoomPinnedHeader(
             }
             LinearProgressIndicator(
                 progress = { fraction },
-                color = amber,
+                color = coral,
                 trackColor = hairline,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -472,32 +495,33 @@ fun SprintRoomBubble(
     room: SprintRoomPayload,
     onSynthesize: (SprintRoomPayload) -> Unit,
     shape: Shape = RoundedCornerShape(18.dp),
+    onOpenPost: ((String) -> Unit)? = null,
 ) {
     val isDark = isSystemInDarkTheme()
     val cardBg = if (isDark) Color(0xFF171B24) else Color(0xFFFFFFFF)
     val hairline = if (isDark) Color(0x18FFFFFF) else Color(0x14000000)
-    val amber = Color(0xFFF59E0B)
+    val coral = Color(0xFFF0543B)
     val accentBlue = MaterialTheme.vistaColors.viuBlue
     val haptics = rememberVistaHaptics()
 
     Surface(
         shape = shape,
         color = cardBg,
-        border = BorderStroke(0.8.dp, amber.copy(alpha = 0.35f)),
+        border = BorderStroke(0.8.dp, coral.copy(alpha = 0.35f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(amber.copy(alpha = 0.08f))
+                    .background(coral.copy(alpha = 0.08f))
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(Icons.Rounded.Bolt, contentDescription = null, tint = amber, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Bolt, contentDescription = null, tint = coral, modifier = Modifier.size(18.dp))
                 Text(
-                    text = "اتاق اسپرینت گفتگو",
+                    text = if (room.scope == "post") "اتاق اسپرینت پست" else "اسپرینت بحث گروهی",
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -505,13 +529,13 @@ fun SprintRoomBubble(
                 )
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = if (room.status == SprintRoomPayload.STATUS_ACTIVE) amber.copy(alpha = 0.18f) else hairline,
+                    color = if (room.status == SprintRoomPayload.STATUS_ACTIVE) coral.copy(alpha = 0.16f) else hairline,
                 ) {
                     Text(
                         text = if (room.status == SprintRoomPayload.STATUS_ACTIVE) room.remainingText() else "جمع‌بندی‌شده",
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (room.status == SprintRoomPayload.STATUS_ACTIVE) amber else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (room.status == SprintRoomPayload.STATUS_ACTIVE) coral else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                     )
                 }
@@ -554,34 +578,56 @@ fun SprintRoomBubble(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (room.status == SprintRoomPayload.STATUS_ACTIVE) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = accentBlue.copy(alpha = 0.14f),
-                            modifier = Modifier
-                                .vistaPressScale()
-                                .clickable {
-                                    haptics.confirm()
-                                    onSynthesize(room)
-                                },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (onOpenPost != null && room.scope == "post" && room.postId.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = hairline,
+                                modifier = Modifier
+                                    .vistaPressScale()
+                                    .clickable {
+                                        haptics.tap()
+                                        onOpenPost(room.postId)
+                                    },
                             ) {
-                                Icon(
-                                    Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = accentBlue,
-                                    modifier = Modifier.size(14.dp),
-                                )
                                 Text(
-                                    text = "تولید جمع‌بندی",
+                                    text = "مشاهده پست",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = accentBlue,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 )
+                            }
+                        }
+                        if (room.status == SprintRoomPayload.STATUS_ACTIVE) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = accentBlue.copy(alpha = 0.14f),
+                                modifier = Modifier
+                                    .vistaPressScale()
+                                    .clickable {
+                                        haptics.confirm()
+                                        onSynthesize(room)
+                                    },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = accentBlue,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = "جمع‌بندی هوشمند",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = accentBlue,
+                                    )
+                                }
                             }
                         }
                     }
@@ -620,7 +666,7 @@ fun SprintSummaryCard(
                 Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = accentBlue, modifier = Modifier.size(18.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "جمع‌بندی هوشمند اسپرینت",
+                        text = if (summary.usedAi) "جمع‌بندی هوش مصنوعی ویستا" else "جمع‌بندی اسپرینت گفتگو",
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = accentBlue,
@@ -635,13 +681,22 @@ fun SprintSummaryCard(
                     )
                 }
                 Text(
-                    text = "${summary.messageCount.toString().toPersianDigits()} پیام",
+                    text = "${summary.messageCount.toString().toPersianDigits()} پیام • ${summary.participantCount.toString().toPersianDigits()} عضو",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                if (summary.overview.isNotBlank()) {
+                    Text(
+                        text = summary.overview,
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                }
                 Text(
                     text = "محورهای اجماع و نکات کلیدی",
                     fontSize = 11.5.sp,

@@ -107,6 +107,8 @@ data class MessagesUiState(
     val isRequestActionInFlight: Boolean = false,
     val settingsPreferences: SettingsPreferences = SettingsPreferences(),
     val connectionTransport: ConnectionTransport = ConnectionTransport.WIFI,
+    val serverSprintRoom: ir.coffevista.vista_native.features.chat.domain.model.SprintRoomPayload? = null,
+    val isSprintBusy: Boolean = false,
 ) {
     val isSecret: Boolean get() = conversation?.type == ConversationType.SECRET
 }
@@ -242,6 +244,7 @@ class MessagesViewModel @Inject constructor(
                 if (conversation?.type == ConversationType.GROUP && loadedGroupId != conversationId) {
                     loadedGroupId = conversationId
                     loadGroupDetails()
+                    loadConversationSprintRoom(conversationId)
                 }
                 val peerId = conversation?.peerId
                 if (conversation?.type != ConversationType.GROUP && !peerId.isNullOrBlank() && loadedBlockPeerId != peerId) {
@@ -732,6 +735,55 @@ class MessagesViewModel @Inject constructor(
                     mutableState.update { current ->
                         current.copy(
                             messages = current.messages.filterNot { it.clientId == clientId },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun loadConversationSprintRoom(conversationId: String? = mutableState.value.conversationId) {
+        val targetId = conversationId?.takeIf { it.isNotBlank() } ?: return
+        viewModelScope.launch {
+            when (val res = repository.getConversationSprintRoom(targetId)) {
+                is ChatResult.Success -> mutableState.update { it.copy(serverSprintRoom = res.value) }
+                is ChatResult.Failure -> Unit
+            }
+        }
+    }
+
+    fun startGroupSprint(topic: String, postExcerpt: String, durationMinutes: Int) {
+        val conversationId = mutableState.value.conversationId ?: return
+        if (mutableState.value.conversation?.type != ConversationType.GROUP) {
+            mutableState.update { it.copy(error = "اسپرینت گفتگو فقط در گروه‌ها فعال است.") }
+            return
+        }
+        viewModelScope.launch {
+            mutableState.update { it.copy(isSprintBusy = true) }
+            when (val res = repository.createGroupSprintRoom(conversationId, topic, postExcerpt, durationMinutes)) {
+                is ChatResult.Success -> mutableState.update { it.copy(serverSprintRoom = res.value, isSprintBusy = false) }
+                is ChatResult.Failure -> mutableState.update { it.copy(error = res.message, isSprintBusy = false) }
+            }
+        }
+    }
+
+    fun synthesizeSprintRoom(room: ir.coffevista.vista_native.features.chat.domain.model.SprintRoomPayload) {
+        val conversationId = mutableState.value.conversationId ?: return
+        viewModelScope.launch {
+            mutableState.update { it.copy(isSprintBusy = true) }
+            when (val res = repository.synthesizeSprintRoom(conversationId, room.id)) {
+                is ChatResult.Success -> mutableState.update { it.copy(serverSprintRoom = res.value, isSprintBusy = false) }
+                is ChatResult.Failure -> {
+                    // Fallback to local sprint-window synthesis if server room record wasn't created yet
+                    val localSummary = ir.coffevista.vista_native.features.chat.domain.model.SprintRoomCodec
+                        .synthesizeSummary(room, mutableState.value.messages)
+                    repository.sendSprintSummaryCard(conversationId, localSummary)
+                    mutableState.update {
+                        it.copy(
+                            serverSprintRoom = it.serverSprintRoom?.copy(
+                                status = ir.coffevista.vista_native.features.chat.domain.model.SprintRoomPayload.STATUS_ARCHIVED,
+                            ),
+                            isSprintBusy = false,
                         )
                     }
                 }

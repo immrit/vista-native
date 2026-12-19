@@ -97,4 +97,45 @@ class SprintRoomCodecTest {
         val resolved = SprintRoomCodec.resolveLatestActiveRoom(listOf(roomMsg, m2, m3, summaryMsg))
         assertEquals(SprintRoomPayload.STATUS_ARCHIVED, resolved?.status)
     }
+
+    @Test
+    fun `synthesizeSummary ignores messages created before sprint window`() {
+        val room = SprintRoomCodec.createDraftRoom(
+            postId = "",
+            conversationId = "group-1",
+            creatorId = "user-a",
+            creatorName = "احمد",
+            topic = "بررسی باگ فید",
+            postExcerpt = "",
+            durationMinutes = 30,
+            nowEpochMillis = 100_000L,
+            roomId = "room-3",
+        )
+        assertEquals("group", room.scope)
+        val oldMsg = Message(
+            accountId = "acc-1",
+            conversationId = "group-1",
+            clientId = "old",
+            serverId = "s-old",
+            senderId = "user-c",
+            content = MessageContent.Text("این یک پیام قدیمی قبل از شروع اسپرینت گروهی است"),
+            createdAtEpochMillis = 10_000L,
+            status = MessageStatus.SENT,
+            isMine = false,
+        )
+        val newMsg = Message(
+            accountId = "acc-1",
+            conversationId = "group-1",
+            clientId = "new",
+            serverId = "s-new",
+            senderId = "user-b",
+            content = MessageContent.Text("موافقم، کش پست‌ها باید فوراً به‌روز شود"),
+            createdAtEpochMillis = 105_000L,
+            status = MessageStatus.SENT,
+            isMine = false,
+        )
+        val summary = SprintRoomCodec.synthesizeSummary(room, listOf(oldMsg, newMsg), nowEpochMillis = 110_000L)
+        assertEquals(1, summary.messageCount)
+        assertEquals("موافقم، کش پست‌ها باید فوراً به‌روز شود", summary.consensusPoints.first())
+    }
 }

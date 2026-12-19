@@ -303,6 +303,12 @@ interface ChatApi {
     @GET("v1/chat/sprint-rooms")
     suspend fun listSprintRooms(): Response<SprintRoomListDto>
 
+    @GET("v1/chat/sprint-rooms/conversation/{conversationId}")
+    suspend fun getConversationSprintRoom(@Path("conversationId") conversationId: String): Response<SprintRoomDto>
+
+    @GET("v1/chat/sprint-rooms/post/{postId}")
+    suspend fun getPostSprintRoom(@Path("postId") postId: String): Response<SprintRoomDto>
+
     @POST("v1/chat/sprint-rooms/{id}/join")
     suspend fun joinSprintRoom(@Path("id") roomId: String): Response<SprintRoomDto>
 
@@ -758,7 +764,7 @@ data class ChatContractDto(
 
 @Serializable
 data class CreateSprintRoomRequest(
-    @SerialName("post_id") val postId: String,
+    @SerialName("post_id") val postId: String = "",
     @SerialName("conversation_id") val conversationId: String = "",
     val topic: String,
     @SerialName("post_excerpt") val postExcerpt: String = "",
@@ -766,15 +772,31 @@ data class CreateSprintRoomRequest(
 )
 
 @Serializable
+data class SprintSummaryDto(
+    val topic: String = "",
+    val overview: String = "",
+    @SerialName("consensus_points") val consensusPoints: List<String> = emptyList(),
+    @SerialName("key_quotes") val keyQuotes: List<String> = emptyList(),
+    @SerialName("action_items") val actionItems: List<String> = emptyList(),
+    @SerialName("message_count") val messageCount: Int = 0,
+    @SerialName("participant_count") val participantCount: Int = 1,
+    @SerialName("used_ai") val usedAi: Boolean = false,
+)
+
+@Serializable
 data class SprintRoomDto(
     val id: String = "",
     @SerialName("post_id") val postId: String = "",
     @SerialName("conversation_id") val conversationId: String = "",
+    @SerialName("creator_id") val creatorId: String = "",
+    val scope: String = "",
     val topic: String = "",
+    @SerialName("post_excerpt") val postExcerpt: String = "",
     val status: String = "active",
     @SerialName("duration_minutes") val durationMinutes: Int = 60,
     @SerialName("participant_count") val participantCount: Int = 1,
     @SerialName("remaining_seconds") val remainingSeconds: Long = 0,
+    val summary: SprintSummaryDto? = null,
 )
 
 @Serializable

@@ -209,6 +209,21 @@ object FeedApiModule {
                 request: SocialPostAskRequestDto,
             ): retrofit2.Response<SocialPostAskResponseDto> =
                 remote.askAboutPost(postId, request)
+
+            override suspend fun getPostSprintRoom(
+                postId: String,
+            ): retrofit2.Response<PostSprintRoomDto> =
+                remote.getPostSprintRoom(postId)
+
+            override suspend fun createPostSprintRoom(
+                request: CreatePostSprintRoomRequestDto,
+            ): retrofit2.Response<PostSprintRoomDto> =
+                remote.createPostSprintRoom(request)
+
+            override suspend fun joinPostSprintRoom(
+                roomId: String,
+            ): retrofit2.Response<PostSprintRoomDto> =
+                remote.joinPostSprintRoom(roomId)
         }
     }
 

@@ -131,12 +131,14 @@ class PostDetailViewModel @Inject constructor(
             yield()
             refresh(accountId)
         }
+        loadPostSprint()
     }
 
     fun refresh() {
         viewModelScope.launch {
             val authState = authStateProvider.state.value
             val accountId = (authState as? AuthenticationState.SignedIn)?.context?.userId ?: return@launch
+            loadPostSprint()
             refresh(accountId)
         }
     }
@@ -314,6 +316,74 @@ class PostDetailViewModel @Inject constructor(
 
     fun dismissPostAnalysis() = postAiController.dismiss()
 
+    private val _postSprintState = kotlinx.coroutines.flow.MutableStateFlow(PostSprintUiState())
+    val postSprintState: StateFlow<PostSprintUiState> = _postSprintState.asStateFlow()
+
+    fun loadPostSprint() {
+        viewModelScope.launch {
+            _postSprintState.value = _postSprintState.value.copy(isLoading = true, error = null)
+            repository.getPostSprintRoom(postId)
+                .onSuccess { room ->
+                    _postSprintState.value = _postSprintState.value.copy(room = room, isLoading = false, error = null)
+                }
+                .onFailure { err ->
+                    _postSprintState.value = _postSprintState.value.copy(isLoading = false, error = err.message)
+                }
+        }
+    }
+
+    fun createPostSprint(
+        topic: String,
+        excerpt: String,
+        durationMinutes: Int,
+        onJoined: (conversationId: String, title: String) -> Unit,
+    ) {
+        viewModelScope.launch {
+            _postSprintState.value = _postSprintState.value.copy(isSubmitting = true, error = null)
+            repository.createPostSprintRoom(postId, topic, excerpt, durationMinutes)
+                .onSuccess { room ->
+                    _postSprintState.value = _postSprintState.value.copy(room = room, isSubmitting = false, error = null)
+                    if (room.conversationId.isNotBlank()) {
+                        onJoined(room.conversationId, "⚡ ${room.topic}")
+                    }
+                }
+                .onFailure { err ->
+                    _postSprintState.value = _postSprintState.value.copy(isSubmitting = false, error = err.message ?: "ساخت اتاق اسپرینت ناموفق بود")
+                }
+        }
+    }
+
+    fun joinPostSprint(
+        room: ir.coffevista.vista_native.features.feed.data.PostSprintRoomDto,
+        onJoined: (conversationId: String, title: String) -> Unit,
+    ) {
+        viewModelScope.launch {
+            _postSprintState.value = _postSprintState.value.copy(isSubmitting = true, error = null)
+            repository.joinPostSprintRoom(room.id)
+                .onSuccess { updated ->
+                    _postSprintState.value = _postSprintState.value.copy(room = updated, isSubmitting = false, error = null)
+                    val targetConv = updated.conversationId.ifBlank { room.conversationId }
+                    if (targetConv.isNotBlank()) {
+                        onJoined(targetConv, "⚡ ${updated.topic.ifBlank { room.topic }}")
+                    }
+                }
+                .onFailure {
+                    // Fallback: even if already a member or offline, still open conversation if available
+                    _postSprintState.value = _postSprintState.value.copy(isSubmitting = false)
+                    if (room.conversationId.isNotBlank()) {
+                        onJoined(room.conversationId, "⚡ ${room.topic}")
+                    }
+                }
+        }
+    }
+
     private fun signedInAccountId(): String? =
         (authStateProvider.state.value as? AuthenticationState.SignedIn)?.context?.userId
 }
+
+data class PostSprintUiState(
+    val room: ir.coffevista.vista_native.features.feed.data.PostSprintRoomDto? = null,
+    val isLoading: Boolean = false,
+    val isSubmitting: Boolean = false,
+    val error: String? = null,
+)

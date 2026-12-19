@@ -446,12 +446,43 @@ class OfflineFirstFeedRepositoryTest {
         assertTrue(failed.isFailure)
         assertEquals("سهمیه روزانه شما پر شد.", failed.exceptionOrNull()?.message)
     }
+
+    @Test
+    fun postSprintRoomHandlesNotFoundAndCreatesOrJoins() = runTest {
+        api.postSprintResponse = retrofit2.Response.error(
+            404,
+            okhttp3.ResponseBody.Companion.create(null, """{"code":"SPRINT_ROOM_NOT_FOUND"}"""),
+        )
+        val missing = repository.getPostSprintRoom("post-1")
+        assertTrue(missing.isSuccess)
+        org.junit.Assert.assertNull(missing.getOrNull())
+
+        val roomDto = PostSprintRoomDto(
+            id = "room-1",
+            postId = "post-1",
+            conversationId = "group-conv-1",
+            scope = "post",
+            topic = "بحث درباره قابلیت جدید",
+            durationMinutes = 60,
+            participantCount = 4,
+            remainingSeconds = 1800,
+        )
+        api.postSprintResponse = retrofit2.Response.success(roomDto)
+        val created = repository.createPostSprintRoom("post-1", "بحث درباره قابلیت جدید", "متن پست", 60)
+        assertTrue(created.isSuccess)
+        assertEquals("group-conv-1", created.getOrNull()?.conversationId)
+
+        val joined = repository.joinPostSprintRoom("room-1")
+        assertTrue(joined.isSuccess)
+        assertEquals(4, joined.getOrNull()?.participantCount)
+    }
 }
 
 private class FakeFeedApi : FeedApi {
     var response = FeedResponseDto(emptyList(), hasMore = false)
     var topicsResponse = FeedTopicsResponseDto(emptyList())
     var askResponse: retrofit2.Response<SocialPostAskResponseDto>? = null
+    var postSprintResponse: retrofit2.Response<PostSprintRoomDto>? = null
     var failure: IOException? = null
     var handler: (suspend (Int, Int) -> FeedResponseDto)? = null
     val calls = mutableListOf<Pair<Int, Int>>()
@@ -549,6 +580,12 @@ private class FakeFeedApi : FeedApi {
     override suspend fun summarizePostComments(postId: String): retrofit2.Response<SocialCommentsSummaryDto> = error("unused")
     override suspend fun askAboutPost(postId: String, request: SocialPostAskRequestDto): retrofit2.Response<SocialPostAskResponseDto> =
         askResponse ?: error("unused")
+    override suspend fun getPostSprintRoom(postId: String): retrofit2.Response<PostSprintRoomDto> =
+        postSprintResponse ?: error("unused")
+    override suspend fun createPostSprintRoom(request: CreatePostSprintRoomRequestDto): retrofit2.Response<PostSprintRoomDto> =
+        postSprintResponse ?: error("unused")
+    override suspend fun joinPostSprintRoom(roomId: String): retrofit2.Response<PostSprintRoomDto> =
+        postSprintResponse ?: error("unused")
 }
 
 private class FakeFeedDao : FeedDao {

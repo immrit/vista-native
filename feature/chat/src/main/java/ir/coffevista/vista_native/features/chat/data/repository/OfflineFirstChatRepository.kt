@@ -1791,22 +1791,115 @@ class OfflineFirstChatRepository(
         )
     }
 
+    private fun mapSprintRoomDto(dto: ir.coffevista.vista_native.features.chat.data.remote.SprintRoomDto): ir.coffevista.vista_native.features.chat.domain.model.SprintRoomPayload {
+        val currentMillis = now()
+        val cleanPostId = dto.postId.takeUnless { it == "00000000-0000-0000-0000-000000000000" }.orEmpty()
+        val resolvedScope = dto.scope.ifBlank { if (cleanPostId.isBlank()) "group" else "post" }
+        val mappedSummary = dto.summary?.let { s ->
+            ir.coffevista.vista_native.features.chat.domain.model.SprintSummaryPayload(
+                roomId = dto.id,
+                topic = s.topic.ifBlank { dto.topic },
+                overview = s.overview,
+                consensusPoints = s.consensusPoints,
+                keyQuotes = s.keyQuotes,
+                actionItems = s.actionItems,
+                messageCount = s.messageCount,
+                participantCount = s.participantCount.coerceAtLeast(1),
+                usedAi = s.usedAi,
+                generatedAtEpochMillis = currentMillis,
+            )
+        }
+        return ir.coffevista.vista_native.features.chat.domain.model.SprintRoomPayload(
+            id = dto.id,
+            postId = cleanPostId,
+            conversationId = dto.conversationId,
+            creatorId = dto.creatorId,
+            scope = resolvedScope,
+            topic = dto.topic,
+            postExcerpt = dto.postExcerpt,
+            durationMinutes = dto.durationMinutes.coerceIn(15, 180),
+            expiresAtEpochMillis = currentMillis + dto.remainingSeconds.coerceAtLeast(0L) * 1000L,
+            status = dto.status.ifBlank { ir.coffevista.vista_native.features.chat.domain.model.SprintRoomPayload.STATUS_ACTIVE },
+            participantCount = dto.participantCount.coerceAtLeast(1),
+            summary = mappedSummary,
+            createdAtEpochMillis = currentMillis,
+            updatedAtEpochMillis = currentMillis,
+        )
+    }
+
+    override suspend fun getConversationSprintRoom(
+        conversationId: String,
+    ): ChatResult<ir.coffevista.vista_native.features.chat.domain.model.SprintRoomPayload?> {
+        return try {
+            val res = api.getConversationSprintRoom(conversationId)
+            val body = res.body()
+            when {
+                res.isSuccessful && body != null -> ChatResult.Success(mapSprintRoomDto(body))
+                res.code() == 404 -> ChatResult.Success(null)
+                else -> ChatResult.Failure("دریافت وضعیت اسپرینت ناموفق بود", true)
+            }
+        } catch (t: Throwable) {
+            ChatResult.Failure(t.toSafeUserError("دریافت وضعیت اسپرینت"), true)
+        }
+    }
+
+    override suspend fun createGroupSprintRoom(
+        conversationId: String,
+        topic: String,
+        postExcerpt: String,
+        durationMinutes: Int,
+    ): ChatResult<ir.coffevista.vista_native.features.chat.domain.model.SprintRoomPayload> {
+        return try {
+            val res = api.createSprintRoom(
+                ir.coffevista.vista_native.features.chat.data.remote.CreateSprintRoomRequest(
+                    postId = "",
+                    conversationId = conversationId,
+                    topic = topic,
+                    postExcerpt = postExcerpt,
+                    durationMinutes = durationMinutes,
+                ),
+            )
+            val body = res.body()
+            if (res.isSuccessful && body != null) {
+                runCatching { refreshMessages(conversationId) }
+                ChatResult.Success(mapSprintRoomDto(body))
+            } else {
+                val rawErr = runCatching { res.errorBody()?.string().orEmpty() }.getOrDefault("")
+                val msg = ir.coffevista.vista_native.core.network.BackendErrorParser.parse(rawErr).message
+                    ?: "ایجاد اسپرینت گروهی ناموفق بود"
+                ChatResult.Failure(msg, res.code() >= 500)
+            }
+        } catch (t: Throwable) {
+            ChatResult.Failure(t.toSafeUserError("ایجاد اسپرینت گروهی"), true)
+        }
+    }
+
+    override suspend fun synthesizeSprintRoom(
+        conversationId: String,
+        roomId: String,
+    ): ChatResult<ir.coffevista.vista_native.features.chat.domain.model.SprintRoomPayload> {
+        return try {
+            val res = api.synthesizeSprintRoom(roomId)
+            val body = res.body()
+            if (res.isSuccessful && body != null) {
+                runCatching { refreshMessages(conversationId) }
+                ChatResult.Success(mapSprintRoomDto(body))
+            } else {
+                val rawErr = runCatching { res.errorBody()?.string().orEmpty() }.getOrDefault("")
+                val msg = ir.coffevista.vista_native.core.network.BackendErrorParser.parse(rawErr).message
+                    ?: "جمع‌بندی اسپرینت ناموفق بود"
+                ChatResult.Failure(msg, res.code() >= 500)
+            }
+        } catch (t: Throwable) {
+            ChatResult.Failure(t.toSafeUserError("جمع‌بندی اسپرینت"), true)
+        }
+    }
+
     override suspend fun sendSprintRoomCard(
         conversationId: String,
         room: ir.coffevista.vista_native.features.chat.domain.model.SprintRoomPayload,
     ): ChatResult<Message> {
         val payloadJson = ir.coffevista.vista_native.features.chat.domain.model.SprintRoomCodec.serializeRoom(room)
-        runCatching {
-            api.createSprintRoom(
-                ir.coffevista.vista_native.features.chat.data.remote.CreateSprintRoomRequest(
-                    postId = room.postId,
-                    conversationId = conversationId,
-                    topic = room.topic,
-                    postExcerpt = room.postExcerpt,
-                    durationMinutes = room.durationMinutes,
-                ),
-            )
-        }
         return sendTextInternal(
             conversationId = conversationId,
             text = payloadJson,
@@ -1821,7 +1914,6 @@ class OfflineFirstChatRepository(
         summary: ir.coffevista.vista_native.features.chat.domain.model.SprintSummaryPayload,
     ): ChatResult<Message> {
         val payloadJson = ir.coffevista.vista_native.features.chat.domain.model.SprintRoomCodec.serializeSummary(summary)
-        runCatching { api.synthesizeSprintRoom(summary.roomId) }
         return sendTextInternal(
             conversationId = conversationId,
             text = payloadJson,

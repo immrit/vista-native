@@ -378,3 +378,39 @@ data class FeedTopicsResponseDto(
     @SerialName("topics") val topics: List<FeedTopicDto> = emptyList(),
     @SerialName("auto_sorted") val autoSorted: Boolean = false,
 )
+
+@Serializable
+data class PostSprintSummaryDto(
+    val topic: String = "",
+    val overview: String = "",
+    @SerialName("consensus_points") val consensusPoints: List<String> = emptyList(),
+    @SerialName("key_quotes") val keyQuotes: List<String> = emptyList(),
+    @SerialName("action_items") val actionItems: List<String> = emptyList(),
+    @SerialName("message_count") val messageCount: Int = 0,
+    @SerialName("participant_count") val participantCount: Int = 1,
+    @SerialName("used_ai") val usedAi: Boolean = false,
+)
+
+@Serializable
+data class PostSprintRoomDto(
+    val id: String = "",
+    @SerialName("post_id") val postId: String = "",
+    @SerialName("conversation_id") val conversationId: String = "",
+    @SerialName("creator_id") val creatorId: String = "",
+    val scope: String = "post",
+    val topic: String = "",
+    @SerialName("post_excerpt") val postExcerpt: String = "",
+    val status: String = "active",
+    @SerialName("duration_minutes") val durationMinutes: Int = 60,
+    @SerialName("participant_count") val participantCount: Int = 1,
+    @SerialName("remaining_seconds") val remainingSeconds: Long = 0,
+    val summary: PostSprintSummaryDto? = null,
+)
+
+@Serializable
+data class CreatePostSprintRoomRequestDto(
+    @SerialName("post_id") val postId: String,
+    val topic: String,
+    @SerialName("post_excerpt") val postExcerpt: String = "",
+    @SerialName("duration_minutes") val durationMinutes: Int = 60,
+)

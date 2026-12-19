@@ -133,4 +133,19 @@ interface FeedApi {
         @Path("postId") postId: String,
         @retrofit2.http.Body request: SocialPostAskRequestDto,
     ): retrofit2.Response<SocialPostAskResponseDto>
+
+    @GET("v1/chat/sprint-rooms/post/{postId}")
+    suspend fun getPostSprintRoom(
+        @Path("postId") postId: String,
+    ): retrofit2.Response<PostSprintRoomDto>
+
+    @retrofit2.http.POST("v1/chat/sprint-rooms")
+    suspend fun createPostSprintRoom(
+        @retrofit2.http.Body request: CreatePostSprintRoomRequestDto,
+    ): retrofit2.Response<PostSprintRoomDto>
+
+    @retrofit2.http.POST("v1/chat/sprint-rooms/{roomId}/join")
+    suspend fun joinPostSprintRoom(
+        @Path("roomId") roomId: String,
+    ): retrofit2.Response<PostSprintRoomDto>
 }

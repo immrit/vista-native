@@ -14,11 +14,13 @@ data class SprintSummaryPayload(
     val type: String = TYPE_SPRINT_SUMMARY,
     @SerialName("room_id") val roomId: String,
     val topic: String,
+    val overview: String = "",
     @SerialName("consensus_points") val consensusPoints: List<String> = emptyList(),
     @SerialName("key_quotes") val keyQuotes: List<String> = emptyList(),
     @SerialName("action_items") val actionItems: List<String> = emptyList(),
     @SerialName("message_count") val messageCount: Int = 0,
     @SerialName("participant_count") val participantCount: Int = 1,
+    @SerialName("used_ai") val usedAi: Boolean = false,
     @SerialName("generated_at_epoch_ms") val generatedAtEpochMillis: Long = System.currentTimeMillis(),
 ) {
     companion object {
@@ -35,6 +37,7 @@ data class SprintRoomPayload(
     @SerialName("conversation_id") val conversationId: String,
     @SerialName("creator_id") val creatorId: String,
     @SerialName("creator_name") val creatorName: String = "کاربر",
+    val scope: String = "group",
     val topic: String,
     @SerialName("post_excerpt") val postExcerpt: String = "",
     @SerialName("duration_minutes") val durationMinutes: Int = 60,
@@ -42,6 +45,7 @@ data class SprintRoomPayload(
     val status: String = STATUS_ACTIVE,
     @SerialName("participant_count") val participantCount: Int = 1,
     val summary: SprintSummaryPayload? = null,
+    @SerialName("created_at_epoch_ms") val createdAtEpochMillis: Long = System.currentTimeMillis(),
     @SerialName("updated_at") val updatedAtEpochMillis: Long = System.currentTimeMillis(),
 ) {
     fun remainingFraction(nowMillis: Long = System.currentTimeMillis()): Float {
@@ -90,20 +94,23 @@ object SprintRoomCodec {
         durationMinutes: Int,
         nowEpochMillis: Long = System.currentTimeMillis(),
         roomId: String = UUID.randomUUID().toString(),
+        scope: String = if (postId.isBlank() || postId == conversationId) "group" else "post",
     ): SprintRoomPayload {
         val clampedDur = durationMinutes.coerceIn(15, 180)
         return SprintRoomPayload(
             id = roomId,
-            postId = postId.ifBlank { conversationId },
+            postId = postId.ifBlank { "" },
             conversationId = conversationId,
             creatorId = creatorId,
             creatorName = creatorName.ifBlank { "کاربر" },
+            scope = scope,
             topic = topic.trim(),
             postExcerpt = postExcerpt.trim().take(240),
             durationMinutes = clampedDur,
             expiresAtEpochMillis = nowEpochMillis + clampedDur * 60_000L,
             status = SprintRoomPayload.STATUS_ACTIVE,
             participantCount = 1,
+            createdAtEpochMillis = nowEpochMillis,
             updatedAtEpochMillis = nowEpochMillis,
         )
     }
@@ -113,13 +120,15 @@ object SprintRoomCodec {
         messages: List<Message>,
         nowEpochMillis: Long = System.currentTimeMillis(),
     ): SprintSummaryPayload {
-        val eligible = messages
-            .filter { msg ->
-                msg.deletedAtEpochMillis == null &&
-                    msg.content is MessageContent.Text &&
-                    !msg.isSystemNotice &&
-                    !msg.isSecretHandshakeFrame
-            }
+        val windowStart = room.createdAtEpochMillis - 5_000L
+        val windowMsgs = messages.filter { msg ->
+            msg.deletedAtEpochMillis == null &&
+                msg.createdAtEpochMillis >= windowStart &&
+                msg.content is MessageContent.Text &&
+                !msg.isSystemNotice &&
+                !msg.isSecretHandshakeFrame
+        }
+        val eligible = windowMsgs
             .mapNotNull { (it.content as? MessageContent.Text)?.value?.trim() }
             .filter { it.length >= 6 && !it.startsWith("{") }
             .distinct()
@@ -140,16 +149,19 @@ object SprintRoomCodec {
             .map { if (it.length > 110) it.take(109) + "…" else it }
             .ifEmpty { listOf("پیگیری مصوبات در گفتگوی اصلی یا ثبت قول‌نامه توافق") }
 
-        val uniqueSenders = messages.mapNotNull { it.senderId.takeIf(String::isNotBlank) }.toSet().size
+        val uniqueSenders = windowMsgs.mapNotNull { it.senderId.takeIf(String::isNotBlank) }.toSet().size
+        val participantCount = maxOf(room.participantCount, uniqueSenders.coerceAtLeast(1))
 
         return SprintSummaryPayload(
             roomId = room.id,
             topic = room.topic,
+            overview = "در این اسپرینت درباره «${room.topic.take(60)}» تعداد ${eligible.size} پیام مرور شد.",
             consensusPoints = consensus,
             keyQuotes = quotes,
             actionItems = actions,
             messageCount = eligible.size,
-            participantCount = maxOf(room.participantCount, uniqueSenders.coerceAtLeast(1)),
+            participantCount = participantCount,
+            usedAi = false,
             generatedAtEpochMillis = nowEpochMillis,
         )
     }

@@ -1111,7 +1111,8 @@ fun VistaApp(
                         faqPage = { onBack ->
                             FAQScreen(onBack = onBack)
                         },
-                        postDetail = { onBack, onAuthorClick, onHashtagClick, onAppealClick, onNavigateToStoryEditor, onLocationClick ->
+                        postDetail = { onBack, onAuthorClick, onHashtagClick, onAppealClick, onNavigateToStoryEditor, onLocationClick, onOpenChat ->
+                            val postDetailScope = rememberCoroutineScope()
                             var directSharePost by remember { mutableStateOf<FeedPost?>(null) }
                             val postDetailViewModel: PostDetailViewModel = hiltViewModel()
                             PostDetailScreen(
@@ -1123,6 +1124,10 @@ fun VistaApp(
                                 viewModel = postDetailViewModel,
                                 commentsViewModel = hiltViewModel<CommentsViewModel>(),
                                 onSendDirectMessage = { directSharePost = it },
+                                onOpenChat = { convId, title ->
+                                    postDetailScope.launch { runCatching { chatRepository.refreshConversations() } }
+                                    onOpenChat(convId, title)
+                                },
                                 onNavigateToStoryEditor = onNavigateToStoryEditor,
                             )
                             directSharePost?.let { post ->

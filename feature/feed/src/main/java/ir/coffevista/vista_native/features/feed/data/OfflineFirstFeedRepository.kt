@@ -681,6 +681,59 @@ class OfflineFirstFeedRepository @Inject constructor(
         }
     }
 
+    override suspend fun getPostSprintRoom(postId: String): Result<PostSprintRoomDto?> = runCatching {
+        val response = feedApi.getPostSprintRoom(postId)
+        val body = response.body()
+        when {
+            response.isSuccessful && body != null -> body
+            response.code() == 404 -> null
+            else -> {
+                val raw = response.errorBody()?.string().orEmpty()
+                val msg = ir.coffevista.vista_native.core.network.BackendErrorParser.parse(raw).message
+                    ?: "دریافت وضعیت اسپرینت ناموفق بود"
+                throw IllegalStateException(msg)
+            }
+        }
+    }
+
+    override suspend fun createPostSprintRoom(
+        postId: String,
+        topic: String,
+        postExcerpt: String,
+        durationMinutes: Int,
+    ): Result<PostSprintRoomDto> = runCatching {
+        val response = feedApi.createPostSprintRoom(
+            CreatePostSprintRoomRequestDto(
+                postId = postId,
+                topic = topic,
+                postExcerpt = postExcerpt,
+                durationMinutes = durationMinutes,
+            ),
+        )
+        val body = response.body()
+        if (response.isSuccessful && body != null) {
+            body
+        } else {
+            val raw = response.errorBody()?.string().orEmpty()
+            val msg = ir.coffevista.vista_native.core.network.BackendErrorParser.parse(raw).message
+                ?: "ایجاد اتاق اسپرینت ناموفق بود"
+            throw IllegalStateException(msg)
+        }
+    }
+
+    override suspend fun joinPostSprintRoom(roomId: String): Result<PostSprintRoomDto> = runCatching {
+        val response = feedApi.joinPostSprintRoom(roomId)
+        val body = response.body()
+        if (response.isSuccessful && body != null) {
+            body
+        } else {
+            val raw = response.errorBody()?.string().orEmpty()
+            val msg = ir.coffevista.vista_native.core.network.BackendErrorParser.parse(raw).message
+                ?: "پیوستن به اتاق اسپرینت ناموفق بود"
+            throw IllegalStateException(msg)
+        }
+    }
+
     private fun storageKey(accountId: String, kind: FeedKind): String = when (kind) {
         FeedKind.Explore -> accountId
         FeedKind.Following -> "$accountId${NAMESPACE_SEPARATOR}following"

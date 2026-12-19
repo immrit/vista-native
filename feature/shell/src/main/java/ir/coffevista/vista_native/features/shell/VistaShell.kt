@@ -1122,6 +1122,10 @@ fun VistaShell(
                     { postId -> navController.navigate(ShellRoutes.appeal(postId)) },
                     { uri -> navController.navigate(ShellRoutes.storyCreate(uri.toString())) },
                     { loc -> navController.navigate(ShellRoutes.location(loc)) },
+                    { conversationId, title ->
+                        activeChatTitle = title.ifBlank { "اتاق اسپرینت" }
+                        navController.navigate(ShellRoutes.chatDetail(conversationId))
+                    },
                 )
             }
             composable(

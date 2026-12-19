@@ -1773,8 +1773,8 @@ fun MessageDetailRoute(
         onRequestDuelPreview = viewModel::loadDuelPreview,
         onSessionAlertAction = viewModel::respondToSessionAlert,
         onSendMicroContract = viewModel::sendMicroContract,
-        onSendSprintRoom = viewModel::sendSprintRoom,
-        onSendSprintSummary = viewModel::sendSprintSummary,
+        onCreateGroupSprint = viewModel::startGroupSprint,
+        onSynthesizeSprintRoom = viewModel::synthesizeSprintRoom,
         onAcceptMessageRequest = viewModel::acceptMessageRequest,
         onRejectMessageRequest = { viewModel.rejectMessageRequest(onRejected = onBack) },
         onRejectAndBlockMessageRequest = { viewModel.rejectAndBlockMessageRequest(onDone = onBack) },
@@ -1847,8 +1847,8 @@ fun MessageDetailScreen(
     onRequestDuelPreview: (String) -> Unit = {},
     onSessionAlertAction: (Message, String, String) -> Unit = { _, _, _ -> },
     onSendMicroContract: (MicroContractPayload, String) -> Unit = { _, _ -> },
-    onSendSprintRoom: (SprintRoomPayload) -> Unit = {},
-    onSendSprintSummary: (SprintSummaryPayload) -> Unit = {},
+    onCreateGroupSprint: (String, String, Int) -> Unit = { _, _, _ -> },
+    onSynthesizeSprintRoom: (SprintRoomPayload) -> Unit = {},
     onAcceptMessageRequest: () -> Unit = {},
     onRejectMessageRequest: () -> Unit = {},
     onRejectAndBlockMessageRequest: () -> Unit = {},
@@ -2058,8 +2058,8 @@ fun MessageDetailScreen(
     var createContractSheetVisible by rememberSaveable { mutableStateOf(false) }
     var receiptContract by remember { mutableStateOf<MicroContractPayload?>(null) }
     var createSprintRoomSheetVisible by rememberSaveable { mutableStateOf(false) }
-    val activeSprintRoom = remember(state.messages) {
-        SprintRoomCodec.resolveLatestActiveRoom(state.messages)
+    val activeSprintRoom = remember(state.serverSprintRoom, state.messages) {
+        state.serverSprintRoom ?: SprintRoomCodec.resolveLatestActiveRoom(state.messages)
     }
     val contractIdentityStore = remember(context) { ContractIdentityStore(context) }
     val latestContractsById = remember(state.messages) {
@@ -2918,8 +2918,7 @@ fun MessageDetailScreen(
                                                     receiptContract = contract
                                                 },
                                                 onSynthesizeSprintRoom = { room ->
-                                                    val summary = SprintRoomCodec.synthesizeSummary(room, state.messages)
-                                                    onSendSprintSummary(summary)
+                                                    onSynthesizeSprintRoom(room)
                                                 },
                                                 onBubbleBoundsInRootChanged = if (isFlyingSendTarget) { boundsInRoot ->
                                                     activeFlightTargetBounds = message.stableKey to boundsInRoot.translate(
@@ -3773,10 +3772,10 @@ fun MessageDetailScreen(
                                             ),
                                         )
                                     }
-                                    if (!isSecretConversation) {
+                                    if (state.conversation?.type == ConversationType.GROUP) {
                                         add(
                                             VistaActionItem(
-                                                label = "اتاق اسپرینت گفتگو",
+                                                label = "شروع اسپرینت گروهی",
                                                 icon = VistaIcons.Timer,
                                                 onClick = { createSprintRoomSheetVisible = true },
                                             ),
@@ -3849,13 +3848,16 @@ fun MessageDetailScreen(
                     }
                 }
 
-                if (activeSprintRoom?.status == SprintRoomPayload.STATUS_ACTIVE && !inSelectionMode && !searchVisible) {
+                if (state.conversation?.type == ConversationType.GROUP &&
+                    activeSprintRoom?.status == SprintRoomPayload.STATUS_ACTIVE &&
+                    !inSelectionMode &&
+                    !searchVisible
+                ) {
                     SprintRoomPinnedHeader(
                         room = activeSprintRoom,
-                        onSynthesize = { room ->
-                            val summary = SprintRoomCodec.synthesizeSummary(room, state.messages)
-                            onSendSprintSummary(summary)
-                        },
+                        isBusy = state.isSprintBusy,
+                        onOpenPost = onOpenPost,
+                        onSynthesize = { room -> onSynthesizeSprintRoom(room) },
                     )
                 }
                 if (state.pinnedMessages.isNotEmpty()) {
@@ -3966,24 +3968,13 @@ fun MessageDetailScreen(
             contract = receiptContract,
             onDismiss = { receiptContract = null },
         )
-        if (createSprintRoomSheetVisible) {
+        if (createSprintRoomSheetVisible && state.conversation?.type == ConversationType.GROUP) {
             CreateSprintRoomSheet(
                 conversationTitle = conversationTitleFallback,
                 onDismiss = { createSprintRoomSheetVisible = false },
                 onCreateRoom = { sTopic, sExcerpt, sDur ->
-                    val convId = state.conversationId ?: return@CreateSprintRoomSheet
-                    val actorId = myAccountId.ifBlank { "self" }
                     createSprintRoomSheetVisible = false
-                    val draftRoom = SprintRoomCodec.createDraftRoom(
-                        postId = convId,
-                        conversationId = convId,
-                        creatorId = actorId,
-                        creatorName = "شما",
-                        topic = sTopic,
-                        postExcerpt = sExcerpt,
-                        durationMinutes = sDur,
-                    )
-                    onSendSprintRoom(draftRoom)
+                    onCreateGroupSprint(sTopic, sExcerpt, sDur)
                 },
             )
         }
@@ -5854,6 +5845,7 @@ private fun MessageBubble(
                         SprintRoomBubble(
                             room = sprintRoom,
                             onSynthesize = onSynthesizeSprintRoom,
+                            onOpenPost = onOpenPost,
                             shape = cardShape,
                         )
                         Box(
