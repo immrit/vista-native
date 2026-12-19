@@ -693,7 +693,9 @@ fun OwnProfileScreen(
                         isOwnProfile = true,
                         state = profileAiState,
                         onSelectMode = { mode -> viewModel.analyzeOwnProfile(mode) },
+                        onSendQuestion = viewModel::askOwnProfileQuestion,
                         onRetry = { viewModel.analyzeOwnProfile(profileAiState.mode, forceRefresh = true) },
+                        onResetChat = viewModel::resetProfileAiChat,
                         onDismiss = viewModel::dismissProfileAi,
                     )
                 }

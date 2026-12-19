@@ -161,7 +161,9 @@ fun OtherUserProfileScreen(
             isOwnProfile = false,
             state = profileAiState,
             onSelectMode = { mode -> viewModel.analyzeProfile(mode) },
+            onSendQuestion = viewModel::askProfileQuestion,
             onRetry = { viewModel.analyzeProfile(profileAiState.mode, forceRefresh = true) },
+            onResetChat = viewModel::resetProfileAiChat,
             onDismiss = viewModel::dismissProfileAi,
         )
     }

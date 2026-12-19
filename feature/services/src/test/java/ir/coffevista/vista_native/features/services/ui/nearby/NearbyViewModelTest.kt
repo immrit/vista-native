@@ -1,11 +1,13 @@
 package ir.coffevista.vista_native.features.services.ui.nearby
 
 import ir.coffevista.vista_native.core.network.RemoteFailure
+import ir.coffevista.vista_native.features.services.data.nearby.ActiveNearbyIntent
 import ir.coffevista.vista_native.features.services.data.nearby.NearbyBazaarVerifyResult
 import ir.coffevista.vista_native.features.services.data.nearby.NearbyBuyRequestsResult
 import ir.coffevista.vista_native.features.services.data.nearby.NearbyCandidate
 import ir.coffevista.vista_native.features.services.data.nearby.NearbyChatRequest
 import ir.coffevista.vista_native.features.services.data.nearby.NearbyChatRequestPack
+import ir.coffevista.vista_native.features.services.data.nearby.NearbyIntentType
 import ir.coffevista.vista_native.features.services.data.nearby.NearbyLikeResult
 import ir.coffevista.vista_native.features.services.data.nearby.NearbyMatch
 import ir.coffevista.vista_native.features.services.data.nearby.NearbyPreferences
@@ -354,6 +356,69 @@ class NearbyViewModelTest {
         viewModel.onBazaarPurchaseConsumed()
         assertEquals(null, viewModel.uiState.value.pendingConsumeToken)
     }
+
+    @Test
+    fun verifyMyketCoinPurchase_updatesWalletAndSetsConsumeToken() = runTest(testDispatcher) {
+        fakeRepository.wallet = NearbyWallet(coins = 150L, chatRequestCredits = 0, chatRequestCoinCost = 20)
+        fakeRepository.myketVerifyResult = NearbyBazaarVerifyResult(
+            success = true,
+            message = "۵۰۰ سکه مایکت اضافه شد",
+            type = "coins",
+            coinsAdded = 500L,
+            newBalance = 650L,
+            alreadyProcessed = false,
+        )
+        val viewModel = NearbyViewModel(
+            repository = fakeRepository,
+            storeBillingConfig = ir.coffevista.vista_native.core.common.StoreBillingConfig(
+                channel = ir.coffevista.vista_native.core.common.StoreChannel.Myket,
+                myketPublicKey = "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDQ0vD07uNffK8SmEM7XFsPyNEJoqVlvCkLEXjpFCaZ3RFaFFxSthwaB8uocp5VEcAxiZPYAO39D0Nq+GvBbqF4lLuYUyL+cjc3snnFbJkv+WxEz8HFrdnz3I2smcXgQE0a3WrTRO9oNvEYMQKXY4GGIfX2z2fSF+tyCbFSrARjLQIDAQAB",
+            ),
+        )
+        advanceUntilIdle()
+
+        viewModel.verifyMyketCoinPurchase(
+            productId = "coins_500",
+            purchaseToken = "myket-tok-500",
+            packageName = "ir.coffevista.vista",
+        )
+        advanceUntilIdle()
+
+        assertEquals("myket-tok-500", viewModel.uiState.value.pendingConsumeToken)
+        assertEquals(1, fakeRepository.myketVerifyCalls)
+        assertEquals(null, viewModel.uiState.value.pendingBazaarVerification)
+        assertEquals(650L, viewModel.uiState.value.wallet.coins)
+        assertTrue(viewModel.uiState.value.shopMessage?.contains("۵۰۰") == true)
+
+        viewModel.onBazaarPurchaseConsumed()
+        assertEquals(null, viewModel.uiState.value.pendingConsumeToken)
+    }
+
+    @Test
+    fun intentFilterAndMyIntentLifecycle_updatesStateAndQueriesRepository() = runTest(testDispatcher) {
+        val viewModel = NearbyViewModel(fakeRepository)
+        advanceUntilIdle()
+
+        viewModel.selectIntentFilter(NearbyIntentType.COFFEE)
+        advanceUntilIdle()
+        assertEquals(NearbyIntentType.COFFEE, viewModel.uiState.value.selectedIntentFilter)
+        assertEquals("coffee", fakeRepository.lastIntentParam)
+
+        viewModel.setMyIntent(
+            intentType = NearbyIntentType.COWORK,
+            note = "کدنویسی پروژه",
+            venueHint = "ونک",
+            ttlMinutes = 120,
+        )
+        advanceUntilIdle()
+        assertEquals(NearbyIntentType.COWORK, viewModel.uiState.value.myIntent?.intentType)
+        assertEquals("کدنویسی پروژه", viewModel.uiState.value.myIntent?.note)
+        assertFalse(viewModel.uiState.value.isIntentSheetVisible)
+
+        viewModel.clearMyIntent()
+        advanceUntilIdle()
+        assertEquals(null, viewModel.uiState.value.myIntent)
+    }
 }
 
 private class FakeNearbyRepository : NearbyRepository {
@@ -373,12 +438,49 @@ private class FakeNearbyRepository : NearbyRepository {
         newBalance = 2000L,
         alreadyProcessed = false,
     )
+    var myketVerifyResult: NearbyBazaarVerifyResult = bazaarVerifyResult
+    var myketVerifyCalls: Int = 0
 
     var lastUpdatedLat: Double? = null
     var lastUpdatedLng: Double? = null
     var lastLikedUserId: String? = null
     var lastAction: String? = null
     var lastZoneParam: String? = null
+    var lastIntentParam: String? = null
+    var savedIntent: ActiveNearbyIntent? = null
+
+    override suspend fun discoverWithIntent(
+        limit: Int,
+        offset: Int,
+        zone: String?,
+        intent: String?,
+    ): List<NearbyCandidate> {
+        lastZoneParam = zone
+        lastIntentParam = intent
+        return candidates
+    }
+
+    override suspend fun getMyIntent(): ActiveNearbyIntent? = savedIntent
+
+    override suspend fun setMyIntent(
+        intentType: NearbyIntentType,
+        note: String,
+        venueHint: String,
+        ttlMinutes: Int,
+    ): ActiveNearbyIntent {
+        val item = ActiveNearbyIntent(
+            intentType = intentType,
+            note = note,
+            venueHint = venueHint,
+            remainingMinutes = ttlMinutes,
+        )
+        savedIntent = item
+        return item
+    }
+
+    override suspend fun clearMyIntent() {
+        savedIntent = null
+    }
 
     override suspend fun updateLocation(lat: Double, lng: Double, cityName: String?, provinceName: String?) {
         lastUpdatedLat = lat
@@ -487,5 +589,16 @@ private class FakeNearbyRepository : NearbyRepository {
         val updatedCoins = bazaarVerifyResult.newBalance ?: (wallet.coins + bazaarVerifyResult.coinsAdded)
         wallet = wallet.copy(coins = updatedCoins)
         return bazaarVerifyResult
+    }
+
+    override suspend fun verifyMyketPurchase(
+        purchaseToken: String,
+        productId: String,
+        packageName: String,
+    ): NearbyBazaarVerifyResult {
+        myketVerifyCalls += 1
+        val updatedCoins = myketVerifyResult.newBalance ?: (wallet.coins + myketVerifyResult.coinsAdded)
+        wallet = wallet.copy(coins = updatedCoins)
+        return myketVerifyResult
     }
 }

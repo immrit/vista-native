@@ -1742,6 +1742,95 @@ class OfflineFirstChatRepository(
         messageType = "gameInvite",
     )
 
+    override suspend fun sendMicroContract(
+        conversationId: String,
+        contract: ir.coffevista.vista_native.features.chat.domain.model.MicroContractPayload,
+        action: String,
+    ): ChatResult<Message> {
+        val payloadJson = ir.coffevista.vista_native.features.chat.domain.model.MicroContractCodec.serialize(contract)
+        // Best-effort sync with dedicated PostgreSQL ledger when backend migration 000027 is live.
+        runCatching {
+            when (action) {
+                "create" -> api.createContract(
+                    ir.coffevista.vista_native.features.chat.data.remote.CreateChatContractRequest(
+                        id = contract.id,
+                        conversationId = contract.conversationId,
+                        partyBId = contract.partyBId,
+                        title = contract.title,
+                        terms = contract.terms,
+                        amountLabel = contract.amountLabel,
+                        dueAt = contract.dueAtIso,
+                        attachmentSha256 = contract.attachmentSha256,
+                        partyAPubKey = contract.partyAPubKey,
+                        partyASignature = contract.partyASignature,
+                    ),
+                )
+                "sign" -> {
+                    val pubB = contract.partyBPubKey.orEmpty()
+                    val sigB = contract.partyBSignature.orEmpty()
+                    if (pubB.isNotBlank() && sigB.isNotBlank()) {
+                        api.signContract(
+                            contract.id,
+                            ir.coffevista.vista_native.features.chat.data.remote.SignChatContractRequest(
+                                partyBPubKey = pubB,
+                                partyBSignature = sigB,
+                            ),
+                        )
+                    }
+                }
+                "complete" -> api.completeContract(contract.id)
+                "reject" -> api.rejectContract(contract.id)
+            }
+        }
+        return sendTextInternal(
+            conversationId = conversationId,
+            text = payloadJson,
+            replyTo = null,
+            replyOverride = null,
+            messageType = ir.coffevista.vista_native.features.chat.domain.model.MicroContractPayload.TYPE_MICRO_CONTRACT,
+        )
+    }
+
+    override suspend fun sendSprintRoomCard(
+        conversationId: String,
+        room: ir.coffevista.vista_native.features.chat.domain.model.SprintRoomPayload,
+    ): ChatResult<Message> {
+        val payloadJson = ir.coffevista.vista_native.features.chat.domain.model.SprintRoomCodec.serializeRoom(room)
+        runCatching {
+            api.createSprintRoom(
+                ir.coffevista.vista_native.features.chat.data.remote.CreateSprintRoomRequest(
+                    postId = room.postId,
+                    conversationId = conversationId,
+                    topic = room.topic,
+                    postExcerpt = room.postExcerpt,
+                    durationMinutes = room.durationMinutes,
+                ),
+            )
+        }
+        return sendTextInternal(
+            conversationId = conversationId,
+            text = payloadJson,
+            replyTo = null,
+            replyOverride = null,
+            messageType = ir.coffevista.vista_native.features.chat.domain.model.SprintRoomPayload.TYPE_SPRINT_ROOM,
+        )
+    }
+
+    override suspend fun sendSprintSummaryCard(
+        conversationId: String,
+        summary: ir.coffevista.vista_native.features.chat.domain.model.SprintSummaryPayload,
+    ): ChatResult<Message> {
+        val payloadJson = ir.coffevista.vista_native.features.chat.domain.model.SprintRoomCodec.serializeSummary(summary)
+        runCatching { api.synthesizeSprintRoom(summary.roomId) }
+        return sendTextInternal(
+            conversationId = conversationId,
+            text = payloadJson,
+            replyTo = null,
+            replyOverride = null,
+            messageType = ir.coffevista.vista_native.features.chat.domain.model.SprintSummaryPayload.TYPE_SPRINT_SUMMARY,
+        )
+    }
+
     override suspend fun getDuelPreview(
         matchId: String,
         forceRefresh: Boolean,
@@ -1800,6 +1889,36 @@ class OfflineFirstChatRepository(
         replyTo: Message,
         clientId: String?,
     ): ChatResult<Message> = sendTextInternal(conversationId, text, replyTo, replyOverride = null, clientIdOverride = clientId)
+
+    override suspend fun sendAudioPinReply(
+        conversationId: String,
+        text: String,
+        replyTo: Message,
+        range: ir.coffevista.vista_native.features.chat.domain.model.AudioPinRange,
+        clientId: String?,
+    ): ChatResult<Message> {
+        val account = sessionProvider.account.value
+        val conversation = account?.let { dao.conversation(it.accountId, conversationId) }
+        val overridePayload = PendingReplyPayload(
+            messageId = replyTo.serverId ?: replyTo.clientId,
+            content = ir.coffevista.vista_native.features.chat.domain.model.AudioPinReplyCodec
+                .formatPreviewLabel(range)
+                .take(MAX_REPLY_PREVIEW_LENGTH),
+            senderName = if (replyTo.isMine) "شما" else conversation?.title.orEmpty().ifBlank { "کاربر" },
+            kind = ir.coffevista.vista_native.features.chat.domain.model.AudioPinReplyCodec.encode(
+                startMs = range.startMs,
+                endMs = range.endMs,
+                isMusic = range.isMusic,
+            ),
+        )
+        return sendTextInternal(
+            conversationId = conversationId,
+            text = text,
+            replyTo = replyTo,
+            replyOverride = overridePayload,
+            clientIdOverride = clientId,
+        )
+    }
 
     override suspend fun replyToProfileNote(
         conversationId: String,

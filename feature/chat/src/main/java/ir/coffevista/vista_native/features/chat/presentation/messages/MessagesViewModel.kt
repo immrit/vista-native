@@ -10,6 +10,10 @@ import ir.coffevista.vista_native.core.datastore.SettingsPreferenceStore
 import ir.coffevista.vista_native.core.datastore.SettingsPreferences
 import ir.coffevista.vista_native.core.network.NetworkMonitor
 import ir.coffevista.vista_native.core.security.SessionStore
+import ir.coffevista.vista_native.features.chat.domain.model.AudioPinRange
+import ir.coffevista.vista_native.features.chat.domain.model.AudioPinReplyCodec
+import ir.coffevista.vista_native.features.chat.domain.model.MicroContractCodec
+import ir.coffevista.vista_native.features.chat.domain.model.MicroContractPayload
 import ir.coffevista.vista_native.features.chat.domain.model.AttachmentKind
 import ir.coffevista.vista_native.features.chat.domain.model.ChatAttachmentDraft
 import ir.coffevista.vista_native.features.chat.domain.model.TransferState
@@ -564,6 +568,24 @@ class MessagesViewModel @Inject constructor(
     }
 
     fun sendReply(text: String, replyTo: Message, onAccepted: () -> Unit) {
+        sendReplyInternal(text = text, replyTo = replyTo, audioPinRange = null, onAccepted = onAccepted)
+    }
+
+    fun sendAudioPinReply(
+        text: String,
+        replyTo: Message,
+        audioPinRange: AudioPinRange?,
+        onAccepted: () -> Unit,
+    ) {
+        sendReplyInternal(text = text, replyTo = replyTo, audioPinRange = audioPinRange, onAccepted = onAccepted)
+    }
+
+    private fun sendReplyInternal(
+        text: String,
+        replyTo: Message,
+        audioPinRange: AudioPinRange?,
+        onAccepted: () -> Unit,
+    ) {
         val conversationId = mutableState.value.conversationId ?: return
         val trimmed = text.trim()
         if (trimmed.isBlank()) return
@@ -571,17 +593,32 @@ class MessagesViewModel @Inject constructor(
         val clientId = UUID.randomUUID().toString()
         val myUserId = sessionStore?.read()?.userId
             ?: mutableState.value.messages.firstOrNull { it.isMine }?.senderId.orEmpty()
-        val rawReplyContent = when (val c = replyTo.content) {
-            is MessageContent.Text -> c.value
-            is MessageContent.Structured -> c.payload
-            MessageContent.Deleted -> "این پیام حذف شده است"
-            MessageContent.EncryptedUnavailable -> "پیام محرمانه"
+        val replyContent = if (audioPinRange != null) {
+            AudioPinReplyCodec.formatPreviewLabel(audioPinRange)
+        } else {
+            val rawReplyContent = when (val c = replyTo.content) {
+                is MessageContent.Text -> c.value
+                is MessageContent.Structured -> c.payload
+                MessageContent.Deleted -> "این پیام حذف شده است"
+                MessageContent.EncryptedUnavailable -> "پیام محرمانه"
+            }
+            (StructuredMessageFormatter.formatStructuredOrJsonPreview(
+                raw = rawReplyContent,
+                transportType = replyTo.transportType,
+                sharedPostWithColon = true,
+            ) ?: rawReplyContent).take(500)
         }
-        val replyContent = (StructuredMessageFormatter.formatStructuredOrJsonPreview(
-            raw = rawReplyContent,
-            transportType = replyTo.transportType,
-            sharedPostWithColon = true,
-        ) ?: rawReplyContent).take(500)
+        val replyKind = if (audioPinRange != null) {
+            AudioPinReplyCodec.encode(
+                startMs = audioPinRange.startMs,
+                endMs = audioPinRange.endMs,
+                isMusic = audioPinRange.isMusic,
+            )
+        } else {
+            replyTo.attachment?.kind?.name?.lowercase()
+                ?: (replyTo.content as? MessageContent.Structured)?.kind
+                ?: "text"
+        }
         val optimistic = Message(
             accountId = myUserId,
             conversationId = conversationId,
@@ -594,9 +631,7 @@ class MessagesViewModel @Inject constructor(
             replyToMessageId = replyTo.serverId ?: replyTo.clientId,
             replyToContent = replyContent,
             replyToSenderName = if (replyTo.isMine) "شما" else mutableState.value.conversation?.title.orEmpty().ifBlank { "کاربر" },
-            replyToKind = replyTo.attachment?.kind?.name?.lowercase()
-                ?: (replyTo.content as? MessageContent.Structured)?.kind
-                ?: "text",
+            replyToKind = replyKind,
             isMine = true,
         )
         optimisticPendingMessages[clientId] = optimistic
@@ -607,7 +642,18 @@ class MessagesViewModel @Inject constructor(
             )
         }
         viewModelScope.launch {
-            when (val result = repository.sendReply(conversationId, trimmed, replyTo, clientId)) {
+            val result = if (audioPinRange != null) {
+                repository.sendAudioPinReply(
+                    conversationId = conversationId,
+                    text = trimmed,
+                    replyTo = replyTo,
+                    range = audioPinRange,
+                    clientId = clientId,
+                )
+            } else {
+                repository.sendReply(conversationId, trimmed, replyTo, clientId)
+            }
+            when (result) {
                 is ChatResult.Failure -> {
                     optimisticPendingMessages.remove(clientId)
                     mutableState.update { current ->
@@ -637,6 +683,79 @@ class MessagesViewModel @Inject constructor(
         val conversationId = mutableState.value.conversationId ?: return
         viewModelScope.launch {
             repository.sendAttachment(conversationId, draft)
+        }
+    }
+
+    fun sendMicroContract(
+        contract: MicroContractPayload,
+        action: String = "create",
+    ) {
+        val conversationId = mutableState.value.conversationId ?: return
+        val clientId = UUID.randomUUID().toString()
+        val myUserId = sessionStore?.read()?.userId
+            ?: mutableState.value.messages.firstOrNull { it.isMine }?.senderId.orEmpty()
+        val payloadJson = MicroContractCodec.serialize(contract)
+        val optimistic = Message(
+            accountId = myUserId,
+            conversationId = conversationId,
+            clientId = clientId,
+            serverId = null,
+            senderId = myUserId,
+            content = MessageContent.Structured(MicroContractPayload.TYPE_MICRO_CONTRACT, payloadJson),
+            transportType = MicroContractPayload.TYPE_MICRO_CONTRACT,
+            createdAtEpochMillis = System.currentTimeMillis(),
+            status = MessageStatus.PENDING,
+            isMine = true,
+        )
+        optimisticPendingMessages[clientId] = optimistic
+        mutableState.update { current ->
+            current.copy(
+                messages = listOf(optimistic) + current.messages.filterNot { it.clientId == clientId },
+                error = null,
+            )
+        }
+        viewModelScope.launch {
+            when (val result = repository.sendMicroContract(conversationId, contract, action)) {
+                is ChatResult.Failure -> {
+                    optimisticPendingMessages.remove(clientId)
+                    mutableState.update { current ->
+                        current.copy(
+                            messages = current.messages.map {
+                                if (it.clientId == clientId) it.copy(status = MessageStatus.FAILED) else it
+                            },
+                            error = result.message,
+                        )
+                    }
+                }
+                is ChatResult.Success -> {
+                    optimisticPendingMessages.remove(clientId)
+                    mutableState.update { current ->
+                        current.copy(
+                            messages = current.messages.filterNot { it.clientId == clientId },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun sendSprintRoom(room: ir.coffevista.vista_native.features.chat.domain.model.SprintRoomPayload) {
+        val conversationId = mutableState.value.conversationId ?: return
+        viewModelScope.launch {
+            when (val res = repository.sendSprintRoomCard(conversationId, room)) {
+                is ChatResult.Failure -> mutableState.update { it.copy(error = res.message) }
+                is ChatResult.Success -> Unit
+            }
+        }
+    }
+
+    fun sendSprintSummary(summary: ir.coffevista.vista_native.features.chat.domain.model.SprintSummaryPayload) {
+        val conversationId = mutableState.value.conversationId ?: return
+        viewModelScope.launch {
+            when (val res = repository.sendSprintSummaryCard(conversationId, summary)) {
+                is ChatResult.Failure -> mutableState.update { it.copy(error = res.message) }
+                is ChatResult.Success -> Unit
+            }
         }
     }
 

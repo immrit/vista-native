@@ -297,39 +297,22 @@ class PostDetailViewModel @Inject constructor(
         viewModelScope.launch { runCatching { repository.trackFeedEvent(postId, "share") } }
     }
 
-    private val _postAiState = MutableStateFlow(PostAiUiState())
-    val postAiState: StateFlow<PostAiUiState> = _postAiState.asStateFlow()
+    private val postAiController = PostAiController(viewModelScope, repository)
+    val postAiState: StateFlow<PostAiUiState> = postAiController.state
 
-    fun requestPostAnalysis(post: FeedPost, mode: String = "explain") {
-        _postAiState.value = PostAiUiState(
-            post = post,
-            mode = mode,
-            isLoading = true,
-        )
-        viewModelScope.launch {
-            repository.analyzePost(post.id, mode)
-                .onSuccess { dto ->
-                    _postAiState.value = PostAiUiState(
-                        post = post,
-                        mode = mode,
-                        isLoading = false,
-                        result = dto,
-                    )
-                }
-                .onFailure { err ->
-                    _postAiState.value = PostAiUiState(
-                        post = post,
-                        mode = mode,
-                        isLoading = false,
-                        error = err.message ?: "تحلیل هوشمند پست با خطا مواجه شد",
-                    )
-                }
-        }
-    }
+    fun requestPostAnalysis(
+        post: FeedPost,
+        mode: String = "explain",
+        focusInput: Boolean = false,
+    ) = postAiController.open(post = post, mode = mode, focusInput = focusInput)
 
-    fun dismissPostAnalysis() {
-        _postAiState.value = PostAiUiState()
-    }
+    fun askPostQuestion(question: String) = postAiController.askQuestion(question)
+
+    fun retryPostAnalysis() = postAiController.retry()
+
+    fun resetPostAiChat() = postAiController.resetChat()
+
+    fun dismissPostAnalysis() = postAiController.dismiss()
 
     private fun signedInAccountId(): String? =
         (authStateProvider.state.value as? AuthenticationState.SignedIn)?.context?.userId

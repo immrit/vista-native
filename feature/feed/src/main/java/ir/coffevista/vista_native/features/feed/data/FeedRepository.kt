@@ -214,4 +214,10 @@ interface FeedRepository {
         Result.failure(UnsupportedOperationException("تحلیل پست در دسترس نیست"))
     suspend fun summarizePostComments(postId: String): Result<SocialCommentsSummaryDto> =
         Result.failure(UnsupportedOperationException("خلاصه‌سازی نظرات در دسترس نیست"))
+    suspend fun askAboutPost(
+        postId: String,
+        question: String,
+        history: List<SocialAiChatTurnDto> = emptyList(),
+    ): Result<SocialPostAskResponseDto> =
+        Result.failure(UnsupportedOperationException("گفتگو درباره پست در دسترس نیست"))
 }

@@ -44,11 +44,18 @@ import androidx.compose.ui.unit.sp
 import ir.coffevista.vista_native.core.designsystem.theme.VistaFontFamily
 import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
 import ir.coffevista.vista_native.features.services.data.nearby.NearbyPreferences
+import ir.coffevista.vista_native.features.services.data.nearby.NearbySafetyGuard
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.runtime.CompositionLocalProvider
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun NearbyPreferencesSheet(
     preferences: NearbyPreferences,
+    coins: Long = 0L,
+    requestsAvailable: Int = 0,
+    onOpenShop: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onSave: (NearbyPreferences) -> Unit,
     onToggleEnable: (Boolean) -> Unit,
@@ -56,11 +63,15 @@ fun NearbyPreferencesSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var currentPrefs by remember(preferences) { mutableStateOf(preferences) }
+    val statusCheck = remember(currentPrefs.statusText) {
+        NearbySafetyGuard.checkCleanSpace(currentPrefs.statusText)
+    }
     val statusPresets = remember {
-        listOf("پایه گپ و آشنایی", "دنبال دوست خوب", "هم‌صحبت آنلاین", "گپ دوستانه")
+        listOf("پایه گفتگو و آشنایی", "دنبال دوست خوب", "هم‌صحبت آنلاین", "گپ دوستانه")
     }
 
-    ModalBottomSheet(
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
@@ -304,9 +315,10 @@ fun NearbyPreferencesSheet(
             OutlinedTextField(
                 value = currentPrefs.statusText,
                 onValueChange = { if (it.length <= 60) currentPrefs = currentPrefs.copy(statusText = it) },
+                isError = !statusCheck.allowed,
                 placeholder = {
                     Text(
-                        text = "یک متن کوتاه (حداکثر ۶۰ کاراکتر)...",
+                        text = "یک متن کوتاه و محترمانه (حداکثر ۶۰ کاراکتر)...",
                         fontFamily = VistaFontFamily,
                         fontSize = 12.sp,
                     )
@@ -315,6 +327,16 @@ fun NearbyPreferencesSheet(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (!statusCheck.allowed) {
+                Text(
+                    text = statusCheck.reasonFa,
+                    fontFamily = VistaFontFamily,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFFEF4444),
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
 
@@ -374,9 +396,55 @@ fun NearbyPreferencesSheet(
 
             Spacer(modifier = Modifier.height(24.dp))
 
+            if (onOpenShop != null) {
+                androidx.compose.material3.Surface(
+                    onClick = {
+                        onDismiss()
+                        onOpenShop()
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    color = VistaBrandColors.ViuBlueDeep.copy(alpha = 0.09f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 14.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column {
+                            Text(
+                                text = "کیف‌پول و بسته‌های گفتگو",
+                                fontFamily = VistaFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.5.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "$coins سکه • $requestsAvailable درخواست چت",
+                                fontFamily = VistaFontFamily,
+                                fontSize = 11.5.sp,
+                                color = VistaBrandColors.ViuBlueDeep,
+                            )
+                        }
+                        Text(
+                            text = "مشاهده",
+                            fontFamily = VistaFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.5.sp,
+                            color = VistaBrandColors.ViuBlueDeep,
+                        )
+                    }
+                }
+            }
+
             // Save Button
             Button(
-                onClick = { onSave(currentPrefs) },
+                onClick = { if (statusCheck.allowed) onSave(currentPrefs) },
+                enabled = statusCheck.allowed,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp),
@@ -395,6 +463,7 @@ fun NearbyPreferencesSheet(
                     ),
                 )
             }
+        }
         }
     }
 }

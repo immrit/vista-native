@@ -281,6 +281,33 @@ interface ChatApi {
     suspend fun duelPreview(
         @Path("matchId") matchId: String,
     ): DuelPreviewDto
+
+    @POST("v1/chat/contracts")
+    suspend fun createContract(@Body request: CreateChatContractRequest): Response<ChatContractDto>
+
+    @POST("v1/chat/contracts/{id}/sign")
+    suspend fun signContract(
+        @Path("id") contractId: String,
+        @Body request: SignChatContractRequest,
+    ): Response<ChatContractDto>
+
+    @POST("v1/chat/contracts/{id}/complete")
+    suspend fun completeContract(@Path("id") contractId: String): Response<ChatContractDto>
+
+    @POST("v1/chat/contracts/{id}/reject")
+    suspend fun rejectContract(@Path("id") contractId: String): Response<ChatContractDto>
+
+    @POST("v1/chat/sprint-rooms")
+    suspend fun createSprintRoom(@Body request: CreateSprintRoomRequest): Response<SprintRoomDto>
+
+    @GET("v1/chat/sprint-rooms")
+    suspend fun listSprintRooms(): Response<SprintRoomListDto>
+
+    @POST("v1/chat/sprint-rooms/{id}/join")
+    suspend fun joinSprintRoom(@Path("id") roomId: String): Response<SprintRoomDto>
+
+    @POST("v1/chat/sprint-rooms/{id}/synthesize")
+    suspend fun synthesizeSprintRoom(@Path("id") roomId: String): Response<SprintRoomDto>
 }
 
 @Serializable
@@ -698,4 +725,59 @@ data class SessionAlertActionResponse(
     @SerialName("session_id") val sessionId: String = "",
     @SerialName("approval_status") val approvalStatus: String = "",
     @SerialName("updated_content") val updatedContent: String = "",
+)
+
+@Serializable
+data class CreateChatContractRequest(
+    val id: String,
+    @SerialName("conversation_id") val conversationId: String,
+    @SerialName("message_id") val messageId: String? = null,
+    @SerialName("party_b_id") val partyBId: String,
+    val title: String,
+    val terms: String,
+    @SerialName("amount_label") val amountLabel: String = "",
+    @SerialName("due_at") val dueAt: String = "",
+    @SerialName("attachment_sha256") val attachmentSha256: String = "",
+    @SerialName("party_a_pubkey") val partyAPubKey: String,
+    @SerialName("party_a_signature") val partyASignature: String,
+)
+
+@Serializable
+data class SignChatContractRequest(
+    @SerialName("party_b_pubkey") val partyBPubKey: String,
+    @SerialName("party_b_signature") val partyBSignature: String,
+)
+
+@Serializable
+data class ChatContractDto(
+    val id: String = "",
+    val status: String = "pending",
+    @SerialName("party_a_verified") val partyAVerified: Boolean = false,
+    @SerialName("party_b_verified") val partyBVerified: Boolean = false,
+)
+
+@Serializable
+data class CreateSprintRoomRequest(
+    @SerialName("post_id") val postId: String,
+    @SerialName("conversation_id") val conversationId: String = "",
+    val topic: String,
+    @SerialName("post_excerpt") val postExcerpt: String = "",
+    @SerialName("duration_minutes") val durationMinutes: Int = 60,
+)
+
+@Serializable
+data class SprintRoomDto(
+    val id: String = "",
+    @SerialName("post_id") val postId: String = "",
+    @SerialName("conversation_id") val conversationId: String = "",
+    val topic: String = "",
+    val status: String = "active",
+    @SerialName("duration_minutes") val durationMinutes: Int = 60,
+    @SerialName("participant_count") val participantCount: Int = 1,
+    @SerialName("remaining_seconds") val remainingSeconds: Long = 0,
+)
+
+@Serializable
+data class SprintRoomListDto(
+    @SerialName("sprint_rooms") val sprintRooms: List<SprintRoomDto> = emptyList(),
 )

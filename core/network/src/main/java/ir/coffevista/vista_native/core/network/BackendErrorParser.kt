@@ -1,8 +1,12 @@
 package ir.coffevista.vista_native.core.network
 
 import ir.coffevista.vista_native.core.common.looksLikeJsonPayload
-import org.json.JSONArray
-import org.json.JSONObject
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 
 data class ParsedBackendError(
     val code: String?,
@@ -22,10 +26,14 @@ object BackendErrorParser {
     )
 
     fun parse(rawBody: String, retryAfterHeader: String? = null): ParsedBackendError {
-        val root = runCatching { JSONObject(rawBody) }.getOrNull()
-        val nested = root?.optJSONObject("error")
-        val flatError = (root?.opt("error") as? String)?.trim()?.takeIf(String::isNotEmpty)
-        val legacy = root?.optJSONArray("errors").firstObjectOrNull()
+        val root = runCatching { Json.parseToJsonElement(rawBody) as? JsonObject }.getOrNull()
+        val nested = root?.get("error") as? JsonObject
+        val flatError = (root?.get("error") as? JsonPrimitive)
+            ?.takeIf { it.isString }
+            ?.content
+            ?.trim()
+            ?.takeIf(String::isNotEmpty)
+        val legacy = (root?.get("errors") as? JsonArray)?.firstOrNull() as? JsonObject
 
         val rawCode = root?.optionalString("code")
             ?: nested?.optionalString("code")
@@ -73,14 +81,12 @@ object BackendErrorParser {
         )
     }
 
-    private fun JSONArray?.firstObjectOrNull(): JSONObject? =
-        this?.optJSONObject(0)
-
-    private fun JSONObject.optionalString(key: String): String? {
-        if (!has(key) || isNull(key)) return null
-        return optString(key).trim().takeIf(String::isNotEmpty)
+    private fun JsonObject.optionalString(key: String): String? {
+        val primitive = this[key] as? JsonPrimitive ?: return null
+        if (primitive is JsonNull) return null
+        return primitive.content.trim().takeIf(String::isNotEmpty)
     }
 
-    private fun JSONObject.positiveInt(key: String): Int? =
-        optInt(key).takeIf { it > 0 }
+    private fun JsonObject.positiveInt(key: String): Int? =
+        (this[key] as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }
 }

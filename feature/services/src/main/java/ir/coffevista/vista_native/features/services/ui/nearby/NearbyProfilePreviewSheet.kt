@@ -54,6 +54,7 @@ import coil.compose.AsyncImage
 import ir.coffevista.vista_native.core.designsystem.theme.VistaFontFamily
 import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
 import ir.coffevista.vista_native.features.services.data.nearby.NearbyCandidate
+import ir.coffevista.vista_native.features.services.data.nearby.NearbySafetyGuard
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -68,14 +69,20 @@ fun NearbyProfilePreviewSheet(
     onReport: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val sheetSurface = if (isDark) Color(0xFF14171E) else Color(0xFFF6F7F9)
+    val textOnSheet = if (isDark) Color.White else Color(0xFF0F172A)
+    val textSecondary = if (isDark) Color(0xFFCBD5E1) else Color(0xFF475569)
     val title = if (candidate.age > 0) "${candidate.fullName}، ${candidate.age}" else candidate.fullName
+    val safeBio = NearbySafetyGuard.sanitizeForDisplay(candidate.bio)
+    val safeStatus = NearbySafetyGuard.sanitizeForDisplay(candidate.statusText)
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         ModalBottomSheet(
             onDismissRequest = onDismiss,
             sheetState = sheetState,
-            containerColor = Color(0xFF141522),
-            contentColor = Color.White,
+            containerColor = sheetSurface,
+            contentColor = textOnSheet,
         ) {
             Column(
                 modifier = Modifier
@@ -216,8 +223,16 @@ fun NearbyProfilePreviewSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (candidate.statusText.isNotBlank()) {
-                        PreviewBadge(text = candidate.statusText, bg = Color(0xFFF0543B).copy(alpha = 0.18f), fg = Color(0xFFFF8A75))
+                    candidate.activeIntent?.let { intent ->
+                        val iColor = Color(intent.intentType.accentColorArgb)
+                        PreviewBadge(
+                            text = "پایه ${intent.intentType.titleFa}",
+                            bg = iColor.copy(alpha = 0.16f),
+                            fg = iColor,
+                        )
+                    }
+                    if (safeStatus.isNotBlank()) {
+                        PreviewBadge(text = safeStatus, bg = Color(0xFFF0543B).copy(alpha = 0.16f), fg = Color(0xFFF0543B))
                     }
                     if (candidate.gender.isNotBlank()) {
                         val gLabel = when (candidate.gender) {
@@ -225,7 +240,11 @@ fun NearbyProfilePreviewSheet(
                             "female" -> "خانم"
                             else -> candidate.gender
                         }
-                        PreviewBadge(text = gLabel, bg = Color.White.copy(alpha = 0.08f), fg = Color(0xFFE2E8F0))
+                        PreviewBadge(
+                            text = gLabel,
+                            bg = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f),
+                            fg = textSecondary,
+                        )
                     }
                     if (candidate.maritalStatus.isNotBlank()) {
                         val mLabel = when (candidate.maritalStatus) {
@@ -233,17 +252,21 @@ fun NearbyProfilePreviewSheet(
                             "married" -> "متأهل"
                             else -> candidate.maritalStatus
                         }
-                        PreviewBadge(text = mLabel, bg = Color.White.copy(alpha = 0.08f), fg = Color(0xFFE2E8F0))
+                        PreviewBadge(
+                            text = mLabel,
+                            bg = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f),
+                            fg = textSecondary,
+                        )
                     }
                 }
 
-                if (candidate.bio.isNotBlank()) {
+                if (safeBio.isNotBlank()) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = candidate.bio,
+                        text = safeBio,
                         fontFamily = VistaFontFamily,
-                        fontSize = 13.sp,
-                        color = Color(0xFFCBD5E1),
+                        fontSize = 13.5.sp,
+                        color = textSecondary,
                         lineHeight = 20.sp,
                     )
                 }

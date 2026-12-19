@@ -49,6 +49,8 @@ class OtherUserProfileViewModel @Inject constructor(
 
     fun analyzeProfile(mode: String = "insight", forceRefresh: Boolean = false) {
         val targetUserId = mutableUiState.value.profile?.userId?.takeIf { it.isNotBlank() } ?: profileUserId
+        val existingMessages = _profileAiState.value.messages
+        val existingSuggestions = _profileAiState.value.suggestedQuestions
         if (!forceRefresh) {
             profileAiCache[mode]?.let { cached ->
                 _profileAiState.value = ProfileAiUiState(
@@ -56,6 +58,10 @@ class OtherUserProfileViewModel @Inject constructor(
                     mode = mode,
                     isLoading = false,
                     result = cached,
+                    messages = existingMessages,
+                    suggestedQuestions = cached.suggestedQuestions.ifEmpty {
+                        existingSuggestions.ifEmpty { defaultOtherProfileSuggestions(mode) }
+                    },
                     error = null,
                 )
                 return
@@ -65,6 +71,8 @@ class OtherUserProfileViewModel @Inject constructor(
             isVisible = true,
             mode = mode,
             isLoading = true,
+            messages = existingMessages,
+            suggestedQuestions = existingSuggestions,
         )
         viewModelScope.launch {
             repository.analyzePublicProfile(targetUserId, mode)
@@ -72,7 +80,14 @@ class OtherUserProfileViewModel @Inject constructor(
                     profileAiCache[mode] = dto
                     _profileAiState.update { current ->
                         if (current.isVisible && current.mode == mode) {
-                            current.copy(isLoading = false, result = dto, error = null)
+                            current.copy(
+                                isLoading = false,
+                                result = dto,
+                                suggestedQuestions = dto.suggestedQuestions.ifEmpty {
+                                    defaultOtherProfileSuggestions(mode)
+                                },
+                                error = null,
+                            )
                         } else {
                             current
                         }
@@ -91,6 +106,101 @@ class OtherUserProfileViewModel @Inject constructor(
                     }
                 }
         }
+    }
+
+    fun askProfileQuestion(rawQuestion: String) {
+        val targetUserId = mutableUiState.value.profile?.userId?.takeIf { it.isNotBlank() } ?: profileUserId
+        val question = rawQuestion.trim()
+        val current = _profileAiState.value
+        if (question.isBlank() || current.isSendingMessage) return
+
+        val history = buildList {
+            current.result?.summary?.takeIf { it.isNotBlank() }?.let { seed ->
+                if (current.messages.isEmpty()) {
+                    add(ir.coffevista.vista_native.features.profile.data.SocialProfileChatTurnDto("assistant", seed))
+                }
+            }
+            current.messages
+                .filter { !it.isError && it.text.isNotBlank() }
+                .takeLast(8)
+                .forEach { msg ->
+                    add(
+                        ir.coffevista.vista_native.features.profile.data.SocialProfileChatTurnDto(
+                            role = if (msg.isUser) "user" else "assistant",
+                            content = msg.text,
+                        ),
+                    )
+                }
+        }.takeLast(8)
+
+        _profileAiState.update {
+            it.copy(
+                messages = it.messages + ProfileAiChatMessage(isUser = true, text = question),
+                isSendingMessage = true,
+            )
+        }
+        viewModelScope.launch {
+            repository.askAboutPublicProfile(
+                userId = targetUserId,
+                question = question,
+                history = history,
+            ).onSuccess { dto ->
+                _profileAiState.update { latest ->
+                    if (!latest.isVisible) latest
+                    else latest.copy(
+                        messages = latest.messages + ProfileAiChatMessage(
+                            isUser = false,
+                            text = dto.answer.ifBlank { "پاسخی دریافت نشد." },
+                        ),
+                        isSendingMessage = false,
+                        suggestedQuestions = dto.suggestedQuestions.ifEmpty {
+                            defaultOtherProfileSuggestions(latest.mode)
+                        },
+                    )
+                }
+            }.onFailure { err ->
+                _profileAiState.update { latest ->
+                    if (!latest.isVisible) latest
+                    else latest.copy(
+                        messages = latest.messages + ProfileAiChatMessage(
+                            isUser = false,
+                            text = err.message?.takeIf { it.isNotBlank() } ?: "گفتگو با خطا مواجه شد",
+                            isError = true,
+                        ),
+                        isSendingMessage = false,
+                    )
+                }
+            }
+        }
+    }
+
+    fun resetProfileAiChat() {
+        _profileAiState.update { current ->
+            current.copy(
+                messages = emptyList(),
+                isSendingMessage = false,
+                suggestedQuestions = current.result?.suggestedQuestions?.takeIf { it.isNotEmpty() }
+                    ?: defaultOtherProfileSuggestions(current.mode),
+            )
+        }
+    }
+
+    private fun defaultOtherProfileSuggestions(mode: String): List<String> = when (mode) {
+        "roast" -> listOf(
+            "یه شوخی باحال دیگه بگو",
+            "نقطه قوت واقعی این پیج چیه؟",
+            "یه کامنت بامزه زیر پستش پیشنهاد بده",
+        )
+        "compatibility" -> listOf(
+            "بیشترین نقطه مشترک ما کجاست؟",
+            "چه موضوعی برای شروع گفتگو بهتره؟",
+            "تفاوت اصلی سبک نوشتارمون چیه؟",
+        )
+        else -> listOf(
+            "سبک و لحن این کاربر چطوره؟",
+            "دغدغه اصلی پست‌هاش چیه؟",
+            "یه پیشنهاد برای شروع گفتگو بده",
+        )
     }
 
     fun dismissProfileAi() {

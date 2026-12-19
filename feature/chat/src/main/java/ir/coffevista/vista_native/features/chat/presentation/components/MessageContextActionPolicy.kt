@@ -2,6 +2,7 @@ package ir.coffevista.vista_native.features.chat.presentation.components
 
 import ir.coffevista.vista_native.core.common.looksLikeJsonPayload
 import ir.coffevista.vista_native.features.chat.domain.model.AttachmentKind
+import ir.coffevista.vista_native.features.chat.domain.model.MicroContractCodec
 import ir.coffevista.vista_native.features.chat.domain.model.StructuredMessageFormatter
 import ir.coffevista.vista_native.features.chat.domain.model.Message
 import ir.coffevista.vista_native.features.chat.domain.model.MessageContent
@@ -59,7 +60,10 @@ internal fun Message.contextActionPolicy(
     capabilities: MessageContextCapabilities = MessageContextCapabilities(),
 ): MessageContextActionPolicy {
     val isDeleted = content is MessageContent.Deleted || deletedAtEpochMillis != null
-    val isTextOnly = content is MessageContent.Text && attachment == null
+    val isMicroContract = transportType.equals("micro_contract", ignoreCase = true) ||
+        (content is MessageContent.Structured && content.kind.equals("micro_contract", ignoreCase = true)) ||
+        (content is MessageContent.Text && MicroContractCodec.tryParse(content.value, transportType) != null)
+    val isTextOnly = content is MessageContent.Text && attachment == null && !isMicroContract
     val isStructuredPayload = content is MessageContent.Structured ||
         (content is MessageContent.Text && StructuredMessageFormatter.isStructuredOrJsonPayload(content.value, transportType)) ||
         (content is MessageContent.Text && looksLikeJsonPayload(content.value))
@@ -95,7 +99,7 @@ internal fun Message.contextActionPolicy(
         canRetry = !isDeleted && isMine && isFailed,
         canReact = canInteractRemotely && capabilities.allowsReactions,
         canReply = canInteractRemotely,
-        canCopy = !isDeleted && (isTextOnly || hasText) && capabilities.conversationType != ConversationType.SECRET,
+        canCopy = !isDeleted && !isMicroContract && (isTextOnly || hasText) && capabilities.conversationType != ConversationType.SECRET,
         // Secret conversations must never allow saving attachments to device storage.
         canSaveToDevice = !isDeleted &&
             isAttachmentTransferComplete &&
@@ -110,9 +114,9 @@ internal fun Message.contextActionPolicy(
         canTogglePinned = canInteractRemotely &&
             capabilities.allowsPinning &&
             capabilities.conversationType != ConversationType.SECRET,
-        canEdit = canInteractRemotely && isMine && !isStructuredPayload && (isTextOnly || (attachment != null && hasText)),
+        canEdit = canInteractRemotely && isMine && !isMicroContract && !isStructuredPayload && (isTextOnly || (attachment != null && hasText)),
         canSelect = !isDeleted,
         canViewInfo = isServerConfirmed,
-        canDelete = !isDeleted,
+        canDelete = !isDeleted && !isMicroContract,
     )
 }

@@ -46,6 +46,13 @@ data class VistaAudioTrack(
 )
 
 @Immutable
+data class VistaAudioRange(
+    val trackId: String,
+    val startMs: Long,
+    val endMs: Long,
+)
+
+@Immutable
 data class VistaAudioState(
     val track: VistaAudioTrack? = null,
     /** Playback intent (play button shows "pause" while true, even while buffering). */
@@ -100,6 +107,9 @@ object VistaAudioPlayer {
     private val _openPlayerSheetRequests = MutableStateFlow(0L)
     val openPlayerSheetRequests: StateFlow<Long> = _openPlayerSheetRequests.asStateFlow()
 
+    private val _activeRange = MutableStateFlow<VistaAudioRange?>(null)
+    val activeRange: StateFlow<VistaAudioRange?> = _activeRange.asStateFlow()
+
     private val savedPositions = HashMap<String, Long>()
     private var order: List<VistaAudioTrack> = emptyList()
     private var triedFallback = false
@@ -137,7 +147,12 @@ object VistaAudioPlayer {
     fun toggle(track: VistaAudioTrack, queue: List<VistaAudioTrack> = listOf(track)) {
         val current = _state.value
         if (current.track?.id == track.id) {
-            if (current.isPlaying) pause() else resume()
+            if (current.isPlaying) {
+                pause()
+            } else {
+                _activeRange.value = null
+                resume()
+            }
         } else {
             play(track, queue)
         }
@@ -145,6 +160,7 @@ object VistaAudioPlayer {
 
     fun play(track: VistaAudioTrack, queue: List<VistaAudioTrack> = listOf(track), startMs: Long? = null) {
         if (appContext == null) return
+        _activeRange.value = null
         val current = _state.value.track
         if (current != null && current.id != track.id) rememberCurrentPosition()
         val list = queue.takeIf { q -> q.any { it.id == track.id } } ?: (queue + track)
@@ -154,7 +170,43 @@ object VistaAudioPlayer {
         load(track, startMs ?: savedPositions[track.id] ?: 0L)
     }
 
+    /**
+     * Plays a specific [startMs]..[endMs] slice of [track] and automatically pauses
+     * when playback reaches [endMs].
+     */
+    fun playRange(
+        track: VistaAudioTrack,
+        startMs: Long,
+        endMs: Long,
+        queue: List<VistaAudioTrack> = listOf(track),
+    ) {
+        if (appContext == null) return
+        val maxDuration = track.durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
+        val safeStart = startMs.coerceIn(0L, (maxDuration - 500L).coerceAtLeast(0L))
+        val safeEnd = endMs.coerceIn(safeStart + 500L, maxDuration)
+        val range = VistaAudioRange(trackId = track.id, startMs = safeStart, endMs = safeEnd)
+        val current = _state.value
+        if (current.track?.id == track.id && exo != null && !current.hasError &&
+            exo?.playbackState != Player.STATE_IDLE
+        ) {
+            _activeRange.value = range
+            seekToMsInternal(safeStart, clearOutOfRange = false)
+            if (!current.isPlaying) {
+                exo?.playWhenReady = true
+                publish()
+                startTicker()
+            }
+            return
+        }
+        val list = queue.takeIf { q -> q.any { it.id == track.id } } ?: (queue + track)
+        order = list
+        _state.update { it.copy(queue = list) }
+        _activeRange.value = range
+        load(track, safeStart)
+    }
+
     fun pause() {
+        _activeRange.value = null
         val p = exo ?: return
         p.playWhenReady = false
         rememberCurrentPosition()
@@ -179,6 +231,7 @@ object VistaAudioPlayer {
     }
 
     fun stop() {
+        _activeRange.value = null
         rememberCurrentPosition()
         stopTicker()
         exo?.let { p ->
@@ -203,8 +256,16 @@ object VistaAudioPlayer {
     }
 
     fun seekToMs(positionMs: Long) {
+        seekToMsInternal(positionMs, clearOutOfRange = true)
+    }
+
+    private fun seekToMsInternal(positionMs: Long, clearOutOfRange: Boolean) {
         val p = exo ?: return
         val target = positionMs.coerceIn(0L, effectiveDuration().coerceAtLeast(0L))
+        val range = _activeRange.value
+        if (clearOutOfRange && range != null && (target < range.startMs || target >= range.endMs)) {
+            _activeRange.value = null
+        }
         p.seekTo(target)
         _position.value = target
         if (p.playbackState == Player.STATE_ENDED) p.playWhenReady = true
@@ -421,6 +482,7 @@ object VistaAudioPlayer {
 
     /** Voice → following voice message, music → repeat / shuffle aware neighbour. */
     private fun advance(byEnd: Boolean, direction: Int) {
+        _activeRange.value = null
         val track = _state.value.track ?: return
         val list = order.ifEmpty { _state.value.queue }
         val index = list.indexOfFirst { it.id == track.id }
@@ -472,7 +534,16 @@ object VistaAudioPlayer {
     private val tick = object : Runnable {
         override fun run() {
             val p = exo ?: return
-            _position.value = p.currentPosition.coerceAtLeast(0L)
+            val pos = p.currentPosition.coerceAtLeast(0L)
+            _position.value = pos
+            val range = _activeRange.value
+            val currentTrack = _state.value.track
+            if (range != null && currentTrack?.id == range.trackId && pos >= range.endMs) {
+                _activeRange.value = null
+                p.playWhenReady = false
+                publish()
+                return
+            }
             if (_state.value.isPlaying) main.postDelayed(this, POSITION_TICK_MS)
         }
     }

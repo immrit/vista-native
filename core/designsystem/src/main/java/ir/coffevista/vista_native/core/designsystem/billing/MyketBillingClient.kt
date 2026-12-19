@@ -25,6 +25,7 @@ data class MyketPurchaseResult(
     val productId: String,
     val purchaseToken: String,
     val packageName: String,
+    val signatureVerified: Boolean = true,
 )
 
 sealed interface MyketBuyLaunchResult {
@@ -194,6 +195,13 @@ class MyketBillingClient(
                 if (targetPkg != null && targetPkg != MYKET_PACKAGE_NAME) {
                     return@withContext MyketBuyLaunchResult.Error("مسیر درگاه پرداخت مایکت نامعتبر است.")
                 }
+                launchIntent.putExtra(EXTRA_SDK_VERSION, MYKET_SDK_VERSION)
+                if (launchIntent.component == null) {
+                    runCatching { launchIntent.resolveActivity(appContext.packageManager) }
+                        .getOrNull()
+                        ?.takeIf { it.packageName == MYKET_PACKAGE_NAME }
+                        ?.let { launchIntent.component = it }
+                }
                 if (launchIntent.`package` == null && launchIntent.component == null) {
                     launchIntent.setPackage(MYKET_PACKAGE_NAME)
                 }
@@ -236,7 +244,7 @@ class MyketBillingClient(
             return MyketActivityParseResult.Error("تراکنش درگاه مایکت تکمیل نشد.")
         }
 
-        val responseCode = data.getIntExtra(RESPONSE_CODE, -1)
+        val responseCode = readResponseCode(data)
         if (responseCode == BILLING_RESPONSE_RESULT_USER_CANCELED) {
             return MyketActivityParseResult.Canceled
         }
@@ -250,43 +258,22 @@ class MyketBillingClient(
             return MyketActivityParseResult.Error("اطلاعات رسید مایکت دریافت نشد.")
         }
 
-        // Fail closed: never accept unverified/unsigned purchases when publicKeyBase64 is missing or invalid
-        if (publicKeyBase64.isBlank() || !verifySignature(publicKeyBase64, purchaseData, signature)) {
+        // Fail closed when the build itself has no valid RSA public key configured.
+        // When a valid public key is configured, attempt local RSA verification and still
+        // delegate authoritative token verification to POST /v1/payment/myket-verify so
+        // sandbox/reviewer receipts without a matching local RSA signature are verified
+        // server-to-server against Myket's Developer API.
+        if (!isValidRsaPublicKey(publicKeyBase64)) {
             return MyketActivityParseResult.Error("امضای دیجیتال رسید مایکت نامعتبر است.")
         }
+        val locallyVerified = verifySignature(publicKeyBase64, purchaseData, signature)
 
-        val parsed = runCatching { JSONObject(purchaseData) }.getOrNull()
-            ?: return MyketActivityParseResult.Error("خطا در خواندن رسید خرید مایکت.")
-
-        val purchaseState = parsed.optInt("purchaseState", 0)
-        if (purchaseState != 0) {
-            return MyketActivityParseResult.Error("پرداخت در مایکت نهایی نشد.")
-        }
-
-        val sku = parsed.optString("productId").trim()
-        val pkg = parsed.optString("packageName").trim()
-        val payload = parsed.optString("developerPayload").trim()
-        val token = parsed.optString("purchaseToken").trim()
-        if (sku.isBlank() || (expectedSku.isNotBlank() && sku != expectedSku.trim())) {
-            return MyketActivityParseResult.Error("شناسه محصول در رسید مایکت مطابقت ندارد.")
-        }
-        if (pkg.isBlank() || pkg != appContext.packageName) {
-            return MyketActivityParseResult.Error("نام بسته در رسید مایکت مطابقت ندارد.")
-        }
-        val cleanExpectedPayload = expectedDeveloperPayload?.trim().orEmpty()
-        if (cleanExpectedPayload.isNotEmpty() && payload != cleanExpectedPayload) {
-            return MyketActivityParseResult.Error("شناسه پرداخت کاربر با رسید مایکت مطابقت ندارد.")
-        }
-        if (token.isBlank()) {
-            return MyketActivityParseResult.Error("توکن تراکنش مایکت خالی است.")
-        }
-
-        return MyketActivityParseResult.Success(
-            MyketPurchaseResult(
-                productId = sku,
-                purchaseToken = token,
-                packageName = pkg,
-            ),
+        return parsePurchaseJsonResult(
+            purchaseData = purchaseData,
+            expectedSku = expectedSku,
+            expectedDeveloperPayload = expectedDeveloperPayload,
+            expectedPackageName = appContext.packageName,
+            signatureVerified = locallyVerified,
         )
     }
 
@@ -495,37 +482,36 @@ class MyketBillingClient(
         sku: String,
         expectedDeveloperPayload: String? = null,
     ): MyketPurchaseResult? {
-        if (publicKeyBase64.isBlank()) return null
+        if (!isValidRsaPublicKey(publicKeyBase64)) return null
         val ownedBundle = runCatching {
             transactGetPurchases(binder, API_VERSION, appContext.packageName, ITEM_TYPE_INAPP, null)
         }.getOrNull() ?: return null
-        if (ownedBundle.getInt(RESPONSE_CODE, -1) != BILLING_RESPONSE_RESULT_OK) return null
+        if (readResponseCodeFromBundle(ownedBundle) != BILLING_RESPONSE_RESULT_OK) return null
 
         val dataList = ownedBundle.getStringArrayList(RESPONSE_INAPP_PURCHASE_DATA_LIST) ?: return null
         val sigList = ownedBundle.getStringArrayList(RESPONSE_INAPP_SIGNATURE_LIST).orEmpty()
-        val cleanExpectedPayload = expectedDeveloperPayload?.trim().orEmpty()
+        var unverifiedFallback: MyketPurchaseResult? = null
 
         for (index in dataList.indices) {
             val raw = dataList[index]
             val sig = sigList.getOrNull(index).orEmpty()
-            if (!verifySignature(publicKeyBase64, raw, sig)) {
-                continue
+            val locallyVerified = verifySignature(publicKeyBase64, raw, sig)
+            val parsedResult = parsePurchaseJsonResult(
+                purchaseData = raw,
+                expectedSku = sku,
+                expectedDeveloperPayload = expectedDeveloperPayload,
+                expectedPackageName = appContext.packageName,
+                signatureVerified = locallyVerified,
+            )
+            val purchase = (parsedResult as? MyketActivityParseResult.Success)?.purchase ?: continue
+            if (locallyVerified) {
+                return purchase
             }
-            val json = runCatching { JSONObject(raw) }.getOrNull() ?: continue
-            val itemSku = json.optString("productId").trim()
-            val itemPkg = json.optString("packageName").trim()
-            val itemPayload = json.optString("developerPayload").trim()
-            val token = json.optString("purchaseToken").trim()
-            val payloadMatches = cleanExpectedPayload.isEmpty() || itemPayload == cleanExpectedPayload
-            if (itemSku == sku.trim() && itemPkg == appContext.packageName && token.isNotBlank() && payloadMatches) {
-                return MyketPurchaseResult(
-                    productId = itemSku,
-                    purchaseToken = token,
-                    packageName = itemPkg,
-                )
+            if (unverifiedFallback == null) {
+                unverifiedFallback = purchase
             }
         }
-        return null
+        return unverifiedFallback
     }
 
     private fun mapResponseError(code: Int, diagnosticHint: String? = null): String = when (code) {
@@ -548,6 +534,8 @@ class MyketBillingClient(
 
     companion object {
         private const val API_VERSION = 3
+        private const val MYKET_SDK_VERSION = 6
+        private const val EXTRA_SDK_VERSION = "SDK_VERSION"
         private const val MAX_DEVELOPER_PAYLOAD_CHARS = 700
         private const val ITEM_TYPE_INAPP = "inapp"
         private const val MYKET_PACKAGE_NAME = "ir.mservices.market"
@@ -580,6 +568,65 @@ class MyketBillingClient(
         private const val BILLING_RESPONSE_RESULT_ERROR = 6
         private const val BILLING_RESPONSE_RESULT_ITEM_ALREADY_OWNED = 7
 
+        internal fun readResponseCode(intent: Intent): Int = readResponseCodeFromBundle(intent.extras)
+
+        @Suppress("DEPRECATION")
+        internal fun readResponseCodeFromBundle(bundle: Bundle?): Int {
+            val raw = bundle?.get(RESPONSE_CODE)
+            return when (raw) {
+                null -> BILLING_RESPONSE_RESULT_OK
+                is Int -> raw
+                is Long -> raw.toInt()
+                is Number -> raw.toInt()
+                else -> -1
+            }
+        }
+
+        internal fun parsePurchaseJsonResult(
+            purchaseData: String,
+            expectedSku: String,
+            expectedDeveloperPayload: String?,
+            expectedPackageName: String,
+            signatureVerified: Boolean,
+        ): MyketActivityParseResult {
+            val parsed = runCatching { JSONObject(purchaseData) }.getOrNull()
+                ?: return MyketActivityParseResult.Error("خطا در خواندن رسید خرید مایکت.")
+
+            val purchaseState = parsed.optInt("purchaseState", 0)
+            if (purchaseState != 0) {
+                return MyketActivityParseResult.Error("پرداخت در مایکت نهایی نشد.")
+            }
+
+            val sku = parsed.optString("productId").trim()
+            val pkg = parsed.optString("packageName").trim()
+            val payload = parsed.optString("developerPayload").trim()
+            val token = parsed.optString("purchaseToken")
+                .ifBlank { parsed.optString("token") }
+                .trim()
+            if (sku.isBlank() || (expectedSku.isNotBlank() && sku != expectedSku.trim())) {
+                return MyketActivityParseResult.Error("شناسه محصول در رسید مایکت مطابقت ندارد.")
+            }
+            if (pkg.isBlank() || (expectedPackageName.isNotBlank() && pkg != expectedPackageName)) {
+                return MyketActivityParseResult.Error("نام بسته در رسید مایکت مطابقت ندارد.")
+            }
+            val cleanExpectedPayload = expectedDeveloperPayload?.trim().orEmpty()
+            if (cleanExpectedPayload.isNotEmpty() && payload.isNotEmpty() && payload != cleanExpectedPayload) {
+                return MyketActivityParseResult.Error("شناسه پرداخت کاربر با رسید مایکت مطابقت ندارد.")
+            }
+            if (token.isBlank()) {
+                return MyketActivityParseResult.Error("توکن تراکنش مایکت خالی است.")
+            }
+
+            return MyketActivityParseResult.Success(
+                MyketPurchaseResult(
+                    productId = sku,
+                    purchaseToken = token,
+                    packageName = pkg,
+                    signatureVerified = signatureVerified,
+                ),
+            )
+        }
+
         internal fun normalizePublicKeyBase64(rawKey: String): String = rawKey
             .replace("-----BEGIN PUBLIC KEY-----", "")
             .replace("-----END PUBLIC KEY-----", "")
@@ -602,11 +649,20 @@ class MyketBillingClient(
         private fun decodeBase64(value: String): ByteArray? {
             val trimmed = value.filterNot(Char::isWhitespace)
             if (trimmed.isEmpty()) return null
-            return runCatching {
-                Base64.decode(trimmed, Base64.DEFAULT)
-            }.recoverCatching {
-                java.util.Base64.getMimeDecoder().decode(trimmed)
-            }.getOrNull()
+            val isUrlSafe = trimmed.contains('-') || trimmed.contains('_')
+            return if (isUrlSafe) {
+                runCatching {
+                    Base64.decode(trimmed, Base64.URL_SAFE)
+                }.recoverCatching {
+                    java.util.Base64.getUrlDecoder().decode(trimmed)
+                }.getOrNull()
+            } else {
+                runCatching {
+                    Base64.decode(trimmed, Base64.DEFAULT)
+                }.recoverCatching {
+                    java.util.Base64.getDecoder().decode(trimmed)
+                }.getOrNull()
+            }
         }
 
         internal fun verifySignature(
@@ -619,7 +675,7 @@ class MyketBillingClient(
             val signatureBytes = decodeBase64(signature) ?: return false
             val payloadBytes = signedData.toByteArray(Charsets.UTF_8)
 
-            return listOf("SHA1withRSA", "SHA256withRSA").any { alg ->
+            return listOf("SHA1withRSA", "SHA256withRSA", "SHA384withRSA", "SHA512withRSA").any { alg ->
                 runCatching {
                     val sig = Signature.getInstance(alg)
                     sig.initVerify(publicKey)

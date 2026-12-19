@@ -21,6 +21,17 @@ object SharedPostParser {
 
         return runCatching {
             val root = json.parseToJsonElement(trimmed).jsonObject
+            val explicitType = root.string("type").orEmpty()
+            if (explicitType.equals(MicroContractPayload.TYPE_MICRO_CONTRACT, ignoreCase = true) ||
+                explicitType.equals(SprintRoomPayload.TYPE_SPRINT_ROOM, ignoreCase = true) ||
+                explicitType.equals(SprintSummaryPayload.TYPE_SPRINT_SUMMARY, ignoreCase = true) ||
+                explicitType.equals("duel_invite", ignoreCase = true) ||
+                explicitType.equals("session_alert", ignoreCase = true) ||
+                root.containsKey("party_a_signature") ||
+                root.containsKey("party_a_pubkey")
+            ) {
+                return@runCatching null
+            }
             val target = listOf("shared_post_data", "sharedPostData", "post", "data")
                 .firstNotNullOfOrNull { key -> root[key] as? kotlinx.serialization.json.JsonObject }
                 ?: root

@@ -56,12 +56,13 @@ import coil.compose.AsyncImage
 import ir.coffevista.vista_native.core.designsystem.theme.VistaFontFamily
 import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
 import ir.coffevista.vista_native.features.services.data.nearby.NearbyCandidate
+import ir.coffevista.vista_native.features.services.data.nearby.NearbySafetyGuard
 import ir.coffevista.vista_native.features.services.data.nearby.NearbyWallet
 
 private val QuickIntroSuggestions = listOf(
-    "سلام! هم‌شهری هستیم، خوشحال می‌شم آشنا بشیم 👋",
-    "پروفایلت برام جالب بود، پایه‌ی گپ هستی؟ ✨",
-    "سلام، وقتت بخیر! موضوع مشترکی پیدا می‌کنیم؟ ☕",
+    "سلام، هم‌شهری هستیم و خوشحال می‌شوم آشنا شویم",
+    "پروفایلت برایم جالب بود، مایل به گفتگو هستی؟",
+    "سلام، وقت بخیر؛ خوشحال می‌شوم کمی هم‌صحبت شویم",
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -75,7 +76,11 @@ fun NearbyChatRequestDialog(
     onOpenShop: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val sheetBg = if (isDark) Color(0xFF14171E) else Color(0xFFF6F7F9)
+    val textPrimary = if (isDark) Color.White else Color(0xFF0F172A)
     var introMessage by remember(target.userId) { mutableStateOf("") }
+    val safetyCheck = remember(introMessage) { NearbySafetyGuard.checkCleanSpace(introMessage) }
 
     val canSend = wallet.freeDailyRequestsRemaining > 0 ||
         wallet.chatRequestCredits > 0 ||
@@ -217,16 +222,28 @@ fun NearbyChatRequestDialog(
                             color = Color(0xFF64748B),
                         )
                     },
+                    isError = !safetyCheck.allowed,
                     maxLines = 4,
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = VistaBrandColors.ViuBlueDeep,
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
+                        unfocusedBorderColor = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.14f),
+                        focusedTextColor = textPrimary,
+                        unfocusedTextColor = textPrimary,
                     ),
                     modifier = Modifier.fillMaxWidth(),
                 )
+
+                if (!safetyCheck.allowed) {
+                    Text(
+                        text = safetyCheck.reasonFa,
+                        fontFamily = VistaFontFamily,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFEF4444),
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
 
                 Row(
                     modifier = Modifier
@@ -277,8 +294,8 @@ fun NearbyChatRequestDialog(
 
                 if (canSend) {
                     Button(
-                        onClick = { onSend(introMessage.trim()) },
-                        enabled = !isSending,
+                        onClick = { if (safetyCheck.allowed) onSend(introMessage.trim()) },
+                        enabled = !isSending && safetyCheck.allowed,
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = VistaBrandColors.ViuBlueDeep),
                         modifier = Modifier

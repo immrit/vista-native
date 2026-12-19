@@ -127,4 +127,10 @@ interface FeedApi {
     suspend fun summarizePostComments(
         @Path("postId") postId: String,
     ): retrofit2.Response<SocialCommentsSummaryDto>
+
+    @retrofit2.http.POST("v1/social-ai/posts/{postId}/ask")
+    suspend fun askAboutPost(
+        @Path("postId") postId: String,
+        @retrofit2.http.Body request: SocialPostAskRequestDto,
+    ): retrofit2.Response<SocialPostAskResponseDto>
 }

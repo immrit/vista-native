@@ -398,6 +398,29 @@ class OfflineFirstUserProfileRepository @Inject constructor(
         }
     }
 
+    override suspend fun askAboutPublicProfile(
+        userId: String,
+        question: String,
+        history: List<SocialProfileChatTurnDto>,
+    ): Result<SocialProfileAskResponseDto> {
+        return try {
+            val response = api.askAboutPublicProfile(
+                userId,
+                SocialProfileAskRequestDto(question = question, history = history),
+            )
+            val body = response.body()
+            if (response.isSuccessful && body != null) {
+                Result.success(body)
+            } else {
+                val errorBody = response.errorBody()?.string().orEmpty()
+                val parsedMessage = BackendErrorParser.parse(errorBody).message
+                Result.failure(Exception(parsedMessage ?: "گفتگوی هوشمند درباره پروفایل با خطا مواجه شد"))
+            }
+        } catch (error: Exception) {
+            Result.failure(Exception(ErrorClassifier.classify(error, "گفتگوی هوشمند پروفایل").messageFa, error))
+        }
+    }
+
     private fun malformed(detail: String): AppError = AppError(
         kind = ErrorKind.MALFORMED_RESPONSE,
         messageFa = "پاسخ سرور قابل پردازش نبود. لطفاً دوباره تلاش کنید",

@@ -789,6 +789,122 @@ object VistaIcons {
         }
     }
 
+    /** Vault-key memory card icon for On-Device Chat Memory Vault. */
+    val ChatMemoryVault: ImageVector by lazy {
+        strokeIcon("VistaChatMemoryVault") {
+            path(
+                stroke = DefaultFill,
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                // Rounded vault frame
+                moveTo(6.2f, 3.8f)
+                horizontalLineTo(17.8f)
+                curveTo(19.12f, 3.8f, 20.2f, 4.88f, 20.2f, 6.2f)
+                verticalLineTo(17.8f)
+                curveTo(20.2f, 19.12f, 19.12f, 20.2f, 17.8f, 20.2f)
+                horizontalLineTo(6.2f)
+                curveTo(4.88f, 20.2f, 3.8f, 19.12f, 3.8f, 17.8f)
+                verticalLineTo(6.2f)
+                curveTo(3.8f, 4.88f, 4.88f, 3.8f, 6.2f, 3.8f)
+                close()
+                // Keyhole ring & stem
+                moveTo(9.2f, 10.2f)
+                curveTo(9.2f, 8.65f, 10.45f, 7.4f, 12f, 7.4f)
+                curveTo(13.55f, 7.4f, 14.8f, 8.65f, 14.8f, 10.2f)
+                curveTo(14.8f, 11.4f, 14.05f, 12.42f, 13.0f, 12.82f)
+                verticalLineTo(16.4f)
+                horizontalLineTo(11.0f)
+                verticalLineTo(12.82f)
+                curveTo(9.95f, 12.42f, 9.2f, 11.4f, 9.2f, 10.2f)
+                close()
+            }
+            // Memory spark dot
+            circlePath(16.5f, 7.5f, 1.05f)
+        }
+    }
+
+    /** Waveform with pin-point marker for Waveform Pin-Reply. */
+    val VoicePinReply: ImageVector by lazy {
+        strokeIcon("VistaVoicePinReply") {
+            path(
+                stroke = DefaultFill,
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                // Waveform bars
+                moveTo(3.5f, 12.5f)
+                verticalLineTo(16.5f)
+                moveTo(7f, 10f)
+                verticalLineTo(19f)
+                moveTo(10.5f, 12f)
+                verticalLineTo(17f)
+                moveTo(14f, 11f)
+                verticalLineTo(18f)
+                moveTo(17.5f, 13f)
+                verticalLineTo(16f)
+                moveTo(21f, 12f)
+                verticalLineTo(17f)
+                // Pin stem down to selected bar (x = 10.5)
+                moveTo(10.5f, 7.2f)
+                verticalLineTo(9.6f)
+            }
+            // Pin head circle
+            circlePath(10.5f, 4.8f, 2.2f)
+        }
+    }
+
+    /** Cryptographic wax-seal / shield contract icon for Vista Seal Micro-Contracts. */
+    val SealContract: ImageVector by lazy {
+        strokeIcon("VistaSealContract") {
+            path(
+                stroke = DefaultFill,
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(12f, 2.8f)
+                lineTo(19f, 5.8f)
+                verticalLineTo(11.6f)
+                curveTo(19f, 16.2f, 16.05f, 19.75f, 12f, 21.2f)
+                curveTo(7.95f, 19.75f, 5f, 16.2f, 5f, 11.6f)
+                verticalLineTo(5.8f)
+                close()
+                // Document lines inside seal
+                moveTo(8.8f, 9.6f)
+                horizontalLineTo(15.2f)
+                moveTo(8.8f, 13.0f)
+                horizontalLineTo(13.0f)
+            }
+            circlePath(15.2f, 13.2f, 1.1f)
+        }
+    }
+
+    /** Verified Ed25519 seal checkmark icon. */
+    val SealVerified: ImageVector by lazy {
+        strokeIcon("VistaSealVerified") {
+            path(
+                stroke = DefaultFill,
+                strokeLineWidth = 1.85f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(12f, 2.8f)
+                lineTo(19f, 5.8f)
+                verticalLineTo(11.6f)
+                curveTo(19f, 16.2f, 16.05f, 19.75f, 12f, 21.2f)
+                curveTo(7.95f, 19.75f, 5f, 16.2f, 5f, 11.6f)
+                verticalLineTo(5.8f)
+                close()
+                moveTo(8.8f, 12.1f)
+                lineTo(11.1f, 14.4f)
+                lineTo(15.5f, 9.7f)
+            }
+        }
+    }
+
     private inline fun strokeIcon(
         name: String,
         autoMirror: Boolean = false,

@@ -88,6 +88,12 @@ interface PublicProfileApi {
         @Path("userId") userId: String,
         @Body request: SocialProfileAnalyzeRequestDto,
     ): Response<SocialProfileAnalysisDto>
+
+    @POST("v1/social-ai/profiles/{userId}/ask")
+    suspend fun askAboutPublicProfile(
+        @Path("userId") userId: String,
+        @Body request: SocialProfileAskRequestDto,
+    ): Response<SocialProfileAskResponseDto>
 }
 
 @kotlinx.serialization.Serializable
@@ -104,6 +110,27 @@ data class SocialProfileAnalysisDto(
     val highlights: List<String> = emptyList(),
     @kotlinx.serialization.SerialName("compatibility_score") val compatibilityScore: Int? = null,
     val icebreaker: String = "",
+    @kotlinx.serialization.SerialName("suggested_questions") val suggestedQuestions: List<String> = emptyList(),
     val cached: Boolean = false,
+    @kotlinx.serialization.SerialName("provider_used") val providerUsed: String? = null,
+)
+
+@kotlinx.serialization.Serializable
+data class SocialProfileChatTurnDto(
+    val role: String,
+    val content: String,
+)
+
+@kotlinx.serialization.Serializable
+data class SocialProfileAskRequestDto(
+    val question: String,
+    val history: List<SocialProfileChatTurnDto> = emptyList(),
+)
+
+@kotlinx.serialization.Serializable
+data class SocialProfileAskResponseDto(
+    @kotlinx.serialization.SerialName("target_user_id") val targetUserId: String = "",
+    val answer: String = "",
+    @kotlinx.serialization.SerialName("suggested_questions") val suggestedQuestions: List<String> = emptyList(),
     @kotlinx.serialization.SerialName("provider_used") val providerUsed: String? = null,
 )

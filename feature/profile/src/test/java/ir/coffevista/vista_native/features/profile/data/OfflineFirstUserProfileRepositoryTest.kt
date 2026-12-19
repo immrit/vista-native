@@ -42,6 +42,33 @@ class OfflineFirstUserProfileRepositoryTest {
     }
 
     @Test
+    fun askAboutPublicProfileReturnsResponseAndParsesErrors() = runTest {
+        api.askProfileResponse = Response.success(
+            SocialProfileAskResponseDto(
+                targetUserId = "user-b",
+                answer = "این کاربر درباره برنامه‌نویسی می‌نویسد.",
+                suggestedQuestions = listOf("سبک نگارشش چطوره؟"),
+            ),
+        )
+        val ok = repository.askAboutPublicProfile(
+            userId = "user-b",
+            question = "تخصصش چیه؟",
+            history = listOf(SocialProfileChatTurnDto("assistant", "خلاصه")),
+        )
+        assertTrue(ok.isSuccess)
+        assertEquals("این کاربر درباره برنامه‌نویسی می‌نویسد.", ok.getOrNull()?.answer)
+
+        val errBody = okhttp3.ResponseBody.Companion.create(
+            null,
+            """{"code":"AI_ANALYSIS_DISABLED","message":"تحلیل پروفایل غیرفعال شده است."}""",
+        )
+        api.askProfileResponse = Response.error(403, errBody)
+        val failed = repository.askAboutPublicProfile(userId = "user-b", question = "تخصصش چیه؟")
+        assertTrue(failed.isFailure)
+        assertEquals("تحلیل پروفایل غیرفعال شده است.", failed.exceptionOrNull()?.message)
+    }
+
+    @Test
     fun refreshSuccessUpdatesCache() = runTest {
         api.profileResponse = Response.success(dto(followers = 9))
 
@@ -286,6 +313,7 @@ private class FakePublicProfileApi : PublicProfileApi {
     var followHandler: (suspend () -> Response<FollowActionResponseDto>)? = null
     var profileCalls = 0
     var followCalls = 0
+    var askProfileResponse: Response<SocialProfileAskResponseDto>? = null
 
     override suspend fun fetchPublicProfile(userId: String): Response<PublicProfileDto> {
         profileCalls += 1
@@ -351,6 +379,17 @@ private class FakePublicProfileApi : PublicProfileApi {
                 mode = request.mode,
                 title = "تحلیل آزمایشی",
                 summary = "خلاصه آزمایشی",
+            ),
+        )
+
+    override suspend fun askAboutPublicProfile(
+        userId: String,
+        request: SocialProfileAskRequestDto,
+    ): Response<SocialProfileAskResponseDto> =
+        askProfileResponse ?: Response.success(
+            SocialProfileAskResponseDto(
+                targetUserId = userId,
+                answer = "پاسخ آزمایشی",
             ),
         )
 }

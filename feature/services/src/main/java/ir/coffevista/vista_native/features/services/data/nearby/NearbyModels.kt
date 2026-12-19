@@ -22,6 +22,7 @@ data class NearbyCandidate(
     val hideDistance: Boolean = false,
     val hasPendingChatRequest: Boolean = false,
     val compatibilityScore: Int = 0,
+    val activeIntent: ActiveNearbyIntent? = null,
 ) {
     val zoneType: String
         get() {
@@ -224,3 +225,42 @@ data class NearbyBazaarVerifyResult(
     val newBalance: Long?,
     val alreadyProcessed: Boolean,
 )
+
+enum class NearbyIntentType(
+    val wireName: String,
+    val titleFa: String,
+    val subtitleFa: String,
+    val emoji: String,
+    val accentColorArgb: Long,
+) {
+    COFFEE("coffee", "قهوه و گپ", "دیدار کوتاه و گفتگو", "☕", 0xFFF59E0B),
+    COWORK("cowork", "هم‌کاری", "کدنویسی یا کار تیمی", "💻", 0xFF0EA5E9),
+    STUDY("study", "مطالعه", "کافه کتاب یا درس", "📚", 0xFF8B5CF6),
+    GAMING("gaming", "بازی و دوئل", "کوییز یا بازی گروهی", "🎮", 0xFF10B981),
+    SPORT("sport", "ورزش", "پیاده‌روی یا دویدن", "🏃", 0xFFF97316),
+    EXPLORE("explore", "گشت‌وگذار", "کشف جاهای تازه", "🚶", 0xFFEC4899);
+
+    companion object {
+        fun fromWire(raw: String?): NearbyIntentType? {
+            val clean = raw?.trim()?.lowercase() ?: return null
+            return entries.firstOrNull { it.wireName == clean }
+        }
+    }
+}
+
+data class ActiveNearbyIntent(
+    val intentType: NearbyIntentType,
+    val note: String = "",
+    val venueHint: String = "",
+    val expiresAtIso: String = "",
+    val remainingMinutes: Int = 120,
+) {
+    val remainingLabel: String
+        get() = if (remainingMinutes >= 60) {
+            val h = remainingMinutes / 60
+            val m = remainingMinutes % 60
+            if (m == 0) "$h ساعت مانده" else "$h ساعت و $m دقیقه"
+        } else {
+            "$remainingMinutes دقیقه مانده"
+        }
+}

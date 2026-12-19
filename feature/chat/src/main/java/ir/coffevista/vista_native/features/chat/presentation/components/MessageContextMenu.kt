@@ -91,6 +91,8 @@ import ir.coffevista.vista_native.core.designsystem.glass.LocalVistaGlassState
 import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassState
 import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassTokens
 import ir.coffevista.vista_native.core.designsystem.glass.vistaGlass
+import ir.coffevista.vista_native.core.designsystem.icon.VistaIcons
+import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
 import ir.coffevista.vista_native.features.chat.domain.model.Message
 import ir.coffevista.vista_native.features.chat.domain.model.AttachmentKind
 import androidx.compose.material.icons.filled.BookmarkBorder
@@ -110,6 +112,7 @@ internal fun MessageContextMenu(
     onDismiss: () -> Unit,
     onReact: (String) -> Unit,
     onReply: () -> Unit,
+    onPinRangeReply: (() -> Unit)? = null,
     onCopy: () -> Unit,
     onForward: () -> Unit,
     onTogglePinned: () -> Unit,
@@ -393,6 +396,7 @@ internal fun MessageContextMenu(
                                 dividerColor = colors.divider,
                                 deleteColor = colors.delete,
                                 onReply = onReply,
+                                onPinRangeReply = onPinRangeReply,
                                 onCopy = onCopy,
                                 onForward = onForward,
                                 onSelect = onSelect,
@@ -439,6 +443,7 @@ internal fun MessageContextMenu(
                                     dividerColor = colors.divider,
                                     deleteColor = colors.delete,
                                     onReply = onReply,
+                                    onPinRangeReply = onPinRangeReply,
                                     onCopy = onCopy,
                                     onForward = onForward,
                                     onSelect = onSelect,
@@ -492,6 +497,7 @@ private fun MessageContextMenuActions(
     dividerColor: Color,
     deleteColor: Color,
     onReply: () -> Unit,
+    onPinRangeReply: (() -> Unit)? = null,
     onCopy: () -> Unit,
     onForward: () -> Unit,
     onSelect: () -> Unit,
@@ -522,6 +528,17 @@ private fun MessageContextMenuActions(
                 textColor = textPrimaryColor,
                 onClick = onReply,
             )
+            if (onPinRangeReply != null &&
+                (message.attachment?.kind == AttachmentKind.VOICE || message.attachment?.kind == AttachmentKind.AUDIO)
+            ) {
+                MessageContextMenuItem(
+                    icon = VistaIcons.VoicePinReply,
+                    label = "ریپلای روی ثانیه دقیق",
+                    iconColor = VistaBrandColors.ViuBlue,
+                    textColor = textPrimaryColor,
+                    onClick = onPinRangeReply,
+                )
+            }
         }
         if (policy.canCopy) {
             MessageContextMenuItem(

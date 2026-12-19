@@ -1587,8 +1587,8 @@ internal fun ProfilePostCard(
                 ) {
                     Icon(
                         imageVector = VistaIcons.VistaAi,
-                        contentDescription = "تحلیل پست با ویستا AI",
-                        tint = Color(0xFF8B5CF6),
+                        contentDescription = "از ویستا AI بپرس",
+                        tint = actionTint,
                         modifier = Modifier.size(19.dp),
                     )
                 }
@@ -1610,6 +1610,16 @@ internal fun ProfilePostCard(
                     )
                 }
                 val postMenuItems = buildList {
+                    if (onAiAnalyzeClick != null) {
+                        add(
+                            VistaActionItem(
+                                label = "از ویستا AI بپرس",
+                                icon = VistaIcons.VistaAi,
+                                iconTint = ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors.ViuBlue,
+                                onClick = onAiAnalyzeClick,
+                            ),
+                        )
+                    }
                     add(
                         VistaActionItem(
                             label = "اشتراک‌گذاری پست",

@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -110,6 +111,7 @@ fun CommentsBottomSheet(
     onAuthorClick: (String) -> Unit = {},
     onHashtagClick: (String) -> Unit = {},
     onNavigateToPremium: () -> Unit = {},
+    onAskVistaAi: (() -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val summaryState by viewModel.commentsSummaryState.collectAsStateWithLifecycle()
@@ -174,23 +176,24 @@ fun CommentsBottomSheet(
                     uiState.comments.sumOf { 1 + flattenReplies(it.replies).size }
                 }
                 if (totalLoadedComments >= 2) {
+                    val viuAccent = MaterialTheme.vistaColors.viuBlue
                     Surface(
                         onClick = viewModel::summarizeComments,
                         shape = RoundedCornerShape(16.dp),
-                        color = Color(0xFF8B5CF6).copy(alpha = 0.14f),
+                        color = MaterialTheme.vistaColors.viuBlueContainer,
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             VistaAiSparkleIcon(
-                                tint = Color(0xFF8B5CF6),
+                                tint = viuAccent,
                                 modifier = Modifier.size(14.dp),
                             )
                             Spacer(Modifier.width(5.dp))
                             Text(
-                                text = "خلاصه با Vista AI",
-                                color = Color(0xFF8B5CF6),
+                                text = "خلاصه با ویستا AI",
+                                color = viuAccent,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                             )
@@ -311,6 +314,7 @@ fun CommentsBottomSheet(
                 isSubmitting = uiState.isSubmitting,
                 error = uiState.error.takeIf { uiState.comments.isNotEmpty() },
                 currentUserAvatarUrl = uiState.currentUserAvatarUrl,
+                onAskVistaAi = onAskVistaAi,
             )
             }
         }
@@ -1109,6 +1113,7 @@ internal fun CommentComposer(
     error: String? = null,
     currentUserAvatarUrl: String? = null,
     glassState: VistaGlassState? = LocalVistaGlassState.current,
+    onAskVistaAi: (() -> Unit)? = null,
 ) {
     var text by rememberSaveable(replyingTo?.id, editingComment?.id) {
         mutableStateOf(editingComment?.content ?: "")
@@ -1149,25 +1154,27 @@ internal fun CommentComposer(
                     vertical = if (glassState != null) 10.dp else 16.dp,
                 )
         ) {
-            if (editingComment == null && !text.contains("@vista", ignoreCase = true)) {
+            if (editingComment == null && onAskVistaAi != null) {
+                val viuAccent = MaterialTheme.vistaColors.viuBlue
                 Surface(
                     onClick = {
-                        val trimmed = text.trimEnd()
-                        text = if (trimmed.isEmpty()) "@vista " else "$trimmed @vista "
+                        haptics.tap()
+                        onAskVistaAi()
                     },
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFF8B5CF6).copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.vistaColors.viuBlueContainer,
+                    border = BorderStroke(0.8.dp, viuAccent.copy(alpha = 0.28f)),
                     modifier = Modifier.padding(bottom = 8.dp),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        VistaAiSparkleIcon(tint = Color(0xFF8B5CF6), modifier = Modifier.size(13.dp))
+                        VistaAiSparkleIcon(tint = viuAccent, modifier = Modifier.size(13.dp))
                         Spacer(Modifier.width(5.dp))
                         Text(
-                            text = "بپرس از @vista",
-                            color = Color(0xFF8B5CF6),
+                            text = "از ویستا بپرس",
+                            color = viuAccent,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
                         )

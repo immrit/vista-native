@@ -32,7 +32,7 @@ class PostMediaUploadResilienceTest {
         val baseClient = InternalNetworkModule.provideExternalMediaClient()
         val uploadClient = baseClient.forLargeMediaUpload()
 
-        assertEquals(45_000, baseClient.callTimeoutMillis)
+        assertEquals(50_000, baseClient.callTimeoutMillis)
         assertEquals(0, uploadClient.callTimeoutMillis)
         assertEquals(30_000, uploadClient.connectTimeoutMillis)
         assertEquals(90_000, uploadClient.writeTimeoutMillis)

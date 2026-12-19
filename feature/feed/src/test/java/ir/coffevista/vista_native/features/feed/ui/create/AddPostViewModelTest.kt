@@ -102,6 +102,7 @@ class AddPostViewModelTest {
         override suspend fun unfollow(request: ir.coffevista.vista_native.features.feed.data.FollowActionRequestDto) = throw NotImplementedError()
         override suspend fun analyzePost(postId: String, request: ir.coffevista.vista_native.features.feed.data.SocialPostAnalyzeRequestDto) = throw NotImplementedError()
         override suspend fun summarizePostComments(postId: String) = throw NotImplementedError()
+        override suspend fun askAboutPost(postId: String, request: ir.coffevista.vista_native.features.feed.data.SocialPostAskRequestDto) = throw NotImplementedError()
     }
 
     private lateinit var fakeApi: FakeFeedApi

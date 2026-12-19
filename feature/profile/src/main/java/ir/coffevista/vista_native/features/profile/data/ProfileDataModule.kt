@@ -250,6 +250,12 @@ object ProfileDataModule {
                 }
                 return remote.analyzePublicProfile(userId, request)
             }
+
+            override suspend fun askAboutPublicProfile(
+                userId: String,
+                request: SocialProfileAskRequestDto,
+            ): retrofit2.Response<SocialProfileAskResponseDto> =
+                remote.askAboutPublicProfile(userId, request)
         }
     }
 

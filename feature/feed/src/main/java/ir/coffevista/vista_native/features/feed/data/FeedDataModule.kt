@@ -203,6 +203,12 @@ object FeedApiModule {
                 }
                 return remote.summarizePostComments(postId)
             }
+
+            override suspend fun askAboutPost(
+                postId: String,
+                request: SocialPostAskRequestDto,
+            ): retrofit2.Response<SocialPostAskResponseDto> =
+                remote.askAboutPost(postId, request)
         }
     }
 

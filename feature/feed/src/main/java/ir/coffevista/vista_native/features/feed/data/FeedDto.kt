@@ -313,6 +313,7 @@ data class SocialPostAnalysisDto(
     val summary: String = "",
     @SerialName("key_points") val keyPoints: List<String> = emptyList(),
     @SerialName("context_note") val contextNote: String = "",
+    @SerialName("suggested_questions") val suggestedQuestions: List<String> = emptyList(),
     val cached: Boolean = false,
     @SerialName("provider_used") val providerUsed: String? = null,
 )
@@ -325,6 +326,27 @@ data class SocialCommentsSummaryDto(
     val summary: String = "",
     val viewpoints: List<String> = emptyList(),
     val cached: Boolean = false,
+    @SerialName("provider_used") val providerUsed: String? = null,
+)
+
+@Serializable
+data class SocialAiChatTurnDto(
+    val role: String,
+    val content: String,
+)
+
+@Serializable
+data class SocialPostAskRequestDto(
+    val question: String,
+    val history: List<SocialAiChatTurnDto> = emptyList(),
+)
+
+@Serializable
+data class SocialPostAskResponseDto(
+    @SerialName("post_id") val postId: String = "",
+    val answer: String = "",
+    @SerialName("suggested_questions") val suggestedQuestions: List<String> = emptyList(),
+    @SerialName("used_web") val usedWeb: Boolean = false,
     @SerialName("provider_used") val providerUsed: String? = null,
 )
 

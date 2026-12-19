@@ -113,6 +113,17 @@ class FollowersFollowingViewModelTest {
                     mode = request.mode,
                 ),
             )
+
+        override suspend fun askAboutPublicProfile(
+            userId: String,
+            request: ir.coffevista.vista_native.features.profile.data.SocialProfileAskRequestDto,
+        ): Response<ir.coffevista.vista_native.features.profile.data.SocialProfileAskResponseDto> =
+            Response.success(
+                ir.coffevista.vista_native.features.profile.data.SocialProfileAskResponseDto(
+                    targetUserId = userId,
+                    answer = "پاسخ آزمایشی",
+                ),
+            )
     }
 
     private lateinit var fakeApi: FakePublicProfileApi

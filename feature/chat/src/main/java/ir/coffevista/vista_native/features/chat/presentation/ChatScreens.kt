@@ -60,6 +60,29 @@ import ir.coffevista.vista_native.features.chat.presentation.components.SingleEm
 import ir.coffevista.vista_native.features.chat.presentation.components.dragSelectMessages
 import ir.coffevista.vista_native.features.chat.presentation.components.VistaAnimatedEmojiBubble
 import ir.coffevista.vista_native.features.chat.presentation.components.PinnedMessagesBar
+import ir.coffevista.vista_native.features.chat.presentation.components.ChatMemoryVaultBottomSheet
+import ir.coffevista.vista_native.features.chat.presentation.components.VoicePinMarker
+import ir.coffevista.vista_native.features.chat.presentation.components.VoicePinReplySheet
+import ir.coffevista.vista_native.features.chat.presentation.components.AudioSliceMiniWaveform
+import ir.coffevista.vista_native.features.chat.presentation.components.AudioSliceQuoteCard
+import ir.coffevista.vista_native.features.chat.presentation.components.CreateMicroContractSheet
+import ir.coffevista.vista_native.features.chat.presentation.components.MicroContractBubble
+import ir.coffevista.vista_native.features.chat.presentation.components.MicroContractReceiptSheet
+import ir.coffevista.vista_native.features.chat.presentation.components.CreateSprintRoomSheet
+import ir.coffevista.vista_native.features.chat.presentation.components.SprintRoomBubble
+import ir.coffevista.vista_native.features.chat.presentation.components.SprintRoomPinnedHeader
+import ir.coffevista.vista_native.features.chat.presentation.components.SprintSummaryCard
+import ir.coffevista.vista_native.features.chat.data.local.ChatMemoryDismissStore
+import ir.coffevista.vista_native.features.chat.data.security.ContractIdentityStore
+import ir.coffevista.vista_native.features.chat.domain.model.AudioPinRange
+import ir.coffevista.vista_native.features.chat.domain.model.AudioPinReplyCodec
+import ir.coffevista.vista_native.features.chat.domain.model.MicroContractCodec
+import ir.coffevista.vista_native.features.chat.domain.model.MicroContractPayload
+import ir.coffevista.vista_native.features.chat.domain.model.SprintRoomCodec
+import ir.coffevista.vista_native.features.chat.domain.model.SprintRoomPayload
+import ir.coffevista.vista_native.features.chat.domain.model.SprintSummaryPayload
+import ir.coffevista.vista_native.features.chat.domain.model.ChatMemoryExtractor
+import ir.coffevista.vista_native.features.chat.domain.model.ChatMemoryItem
 import ir.coffevista.vista_native.core.common.looksLikeJsonPayload
 import ir.coffevista.vista_native.core.common.toSafeUserError
 import ir.coffevista.vista_native.core.designsystem.navigation.LocalVistaInternalLinkNavigator
@@ -1684,7 +1707,13 @@ fun MessageDetailRoute(
         onRefresh = viewModel::refresh,
         onLoadOlder = viewModel::loadOlder,
         onSend = viewModel::send,
-        onSendReply = viewModel::sendReply,
+        onSendReply = { text, reply, pinRange, onAccepted ->
+            if (pinRange != null) {
+                viewModel.sendAudioPinReply(text, reply, pinRange, onAccepted)
+            } else {
+                viewModel.sendReply(text, reply, onAccepted)
+            }
+        },
         onSendGif = viewModel::sendGif,
         onLoadGifs = viewModel::loadTrendingGifs,
         onToggleSaveGif = viewModel::toggleSaveGif,
@@ -1743,6 +1772,9 @@ fun MessageDetailRoute(
         duelPreviews = state.duelPreviews,
         onRequestDuelPreview = viewModel::loadDuelPreview,
         onSessionAlertAction = viewModel::respondToSessionAlert,
+        onSendMicroContract = viewModel::sendMicroContract,
+        onSendSprintRoom = viewModel::sendSprintRoom,
+        onSendSprintSummary = viewModel::sendSprintSummary,
         onAcceptMessageRequest = viewModel::acceptMessageRequest,
         onRejectMessageRequest = { viewModel.rejectMessageRequest(onRejected = onBack) },
         onRejectAndBlockMessageRequest = { viewModel.rejectAndBlockMessageRequest(onDone = onBack) },
@@ -1764,7 +1796,7 @@ fun MessageDetailScreen(
     onRefresh: () -> Unit,
     onLoadOlder: () -> Unit,
     onSend: (String, () -> Unit) -> Unit,
-    onSendReply: (String, Message, () -> Unit) -> Unit = { _, _, _ -> },
+    onSendReply: (String, Message, AudioPinRange?, () -> Unit) -> Unit = { _, _, _, _ -> },
     onSendGif: (String) -> Unit = {},
     onLoadGifs: (Boolean) -> Unit = {},
     onToggleSaveGif: (String) -> Unit = {},
@@ -1814,6 +1846,9 @@ fun MessageDetailScreen(
     duelPreviews: Map<String, DuelPreviewUiState> = emptyMap(),
     onRequestDuelPreview: (String) -> Unit = {},
     onSessionAlertAction: (Message, String, String) -> Unit = { _, _, _ -> },
+    onSendMicroContract: (MicroContractPayload, String) -> Unit = { _, _ -> },
+    onSendSprintRoom: (SprintRoomPayload) -> Unit = {},
+    onSendSprintSummary: (SprintSummaryPayload) -> Unit = {},
     onAcceptMessageRequest: () -> Unit = {},
     onRejectMessageRequest: () -> Unit = {},
     onRejectAndBlockMessageRequest: () -> Unit = {},
@@ -2016,6 +2051,43 @@ fun MessageDetailScreen(
         dismissMessageInteraction()
     }
     var replyingTo by remember { mutableStateOf<Message?>(null) }
+    var replyingAudioPinRange by remember { mutableStateOf<AudioPinRange?>(null) }
+    var pinPickerMessage by remember { mutableStateOf<Message?>(null) }
+    val coroutineScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    var createContractSheetVisible by rememberSaveable { mutableStateOf(false) }
+    var receiptContract by remember { mutableStateOf<MicroContractPayload?>(null) }
+    var createSprintRoomSheetVisible by rememberSaveable { mutableStateOf(false) }
+    val activeSprintRoom = remember(state.messages) {
+        SprintRoomCodec.resolveLatestActiveRoom(state.messages)
+    }
+    val contractIdentityStore = remember(context) { ContractIdentityStore(context) }
+    val latestContractsById = remember(state.messages) {
+        MicroContractCodec.resolveLatestStates(state.messages)
+    }
+    val myAccountId = remember(state.messages, state.conversation) {
+        state.messages.firstOrNull { it.accountId.isNotBlank() }?.accountId.orEmpty()
+    }
+    fun authenticateAndSign(onAuthenticated: () -> Unit) {
+        val activity = context.findActivity() as? androidx.fragment.app.FragmentActivity
+        val bio = activity?.let {
+            ir.coffevista.vista_native.core.security.AndroidBiometricAuthenticator(context.applicationContext)
+        }
+        if (activity != null && bio != null &&
+            bio.availability() == ir.coffevista.vista_native.core.security.BiometricAvailability.AVAILABLE
+        ) {
+            bio.authenticate(activity) { ok ->
+                if (ok) {
+                    onAuthenticated()
+                } else {
+                    coroutineScope.launch { snackbarHostState.showSnackbar("احراز هویت بیومتریک تأیید نشد") }
+                }
+            }
+        } else {
+            // Device without enrolled biometric/PIN (e.g., emulator) falls back directly to hardware-backed Ed25519 key signing
+            onAuthenticated()
+        }
+    }
     var editingMessage by remember { mutableStateOf<Message?>(null) }
     var deletingMessage by remember { mutableStateOf<Message?>(null) }
     var deletingMessages by remember { mutableStateOf(emptyList<Message>()) }
@@ -2030,6 +2102,35 @@ fun MessageDetailScreen(
     var audioPlayerSheetVisible by remember { mutableStateOf(false) }
     var searchVisible by rememberSaveable { mutableStateOf(false) }
     var searchResultIndex by rememberSaveable { mutableStateOf(0) }
+    var memoryVaultVisible by rememberSaveable { mutableStateOf(false) }
+    var highlightedMessageKey by remember(state.conversationId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(highlightedMessageKey) {
+        if (highlightedMessageKey != null) {
+            kotlinx.coroutines.delay(1150)
+            highlightedMessageKey = null
+        }
+    }
+    val memoryDismissStore = remember(context) { ChatMemoryDismissStore(context) }
+    var hiddenMemoryIds by remember(state.conversationId) {
+        mutableStateOf(
+            state.conversationId?.let(memoryDismissStore::hiddenIdsForConversation).orEmpty(),
+        )
+    }
+    val conversationTitleFallback = state.conversation?.title?.takeIf(String::isNotBlank) ?: title
+    val memoryItems by androidx.compose.runtime.produceState(
+        initialValue = emptyList<ChatMemoryItem>(),
+        key1 = state.messages,
+        key2 = hiddenMemoryIds,
+        key3 = conversationTitleFallback,
+    ) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            ChatMemoryExtractor.extractFromMessages(
+                messages = state.messages,
+                partnerTitle = conversationTitleFallback,
+                hiddenIds = hiddenMemoryIds,
+            )
+        }
+    }
     val clipboard = LocalClipboardManager.current
     val listState = rememberLazyListState()
     val messageRenderItems = remember(state.messages) {
@@ -2038,7 +2139,6 @@ fun MessageDetailScreen(
     val groupMemberById = remember(state.groupMembers) {
         state.groupMembers.associateBy(GroupMember::userId)
     }
-    val conversationTitleFallback = state.conversation?.title?.takeIf(String::isNotBlank) ?: title
     val (voiceQueue, musicQueue) = remember(state.messages, state.downloads, groupMemberById, conversationTitleFallback) {
         val voices = mutableListOf<ChatAudioTrack>()
         val musics = mutableListOf<ChatAudioTrack>()
@@ -2089,6 +2189,85 @@ fun MessageDetailScreen(
         }
         voices.toList() to musics.toList()
     }
+    val voicePinsByTargetKey = remember(state.messages) {
+        val messageById = HashMap<String, Message>(state.messages.size * 2)
+        state.messages.forEach { m ->
+            m.serverId?.takeIf(String::isNotBlank)?.let { messageById[it] = m }
+            if (m.clientId.isNotBlank()) messageById[m.clientId] = m
+        }
+        val grouped = HashMap<String, MutableList<VoicePinMarker>>()
+        state.messages.forEach { replyMsg ->
+            if (replyMsg.content == MessageContent.Deleted) return@forEach
+            val range = AudioPinReplyCodec.parse(replyMsg.replyToKind) ?: return@forEach
+            val targetId = replyMsg.replyToMessageId?.trim().orEmpty()
+            val targetMsg = messageById[targetId] ?: return@forEach
+            val durationMs = ((targetMsg.attachment?.durationSeconds ?: 1).coerceAtLeast(1) * 1000L)
+            val startFrac = (range.startMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+            val endFrac = (range.endMs.toFloat() / durationMs.toFloat()).coerceIn(startFrac, 1f)
+            grouped.getOrPut(targetMsg.stableKey) { mutableListOf() }.add(
+                VoicePinMarker(
+                    replyMessageKey = replyMsg.stableKey,
+                    startFraction = startFrac,
+                    endFraction = endFrac,
+                    label = AudioPinReplyCodec.formatClock(range.startMs),
+                ),
+            )
+        }
+        grouped.mapValues { (_, list) -> list.sortedBy { it.startFraction } }
+    }
+    fun resolveAudioTrackForReplyTarget(replyTargetId: String?): ChatAudioTrack? {
+        val cleanId = replyTargetId?.trim()?.takeIf(String::isNotEmpty) ?: return null
+        val targetMsg = state.messages.firstOrNull { candidate ->
+            candidate.serverId == cleanId || candidate.clientId == cleanId || candidate.stableKey == cleanId
+        } ?: return null
+        val queueMatch = (voiceQueue + musicQueue).firstOrNull { it.id == targetMsg.stableKey }
+        if (queueMatch != null) return queueMatch
+        val att = targetMsg.attachment ?: return null
+        val url = att.localUri?.takeIf(String::isNotBlank)
+            ?: att.remoteUrl?.takeIf(String::isNotBlank)
+            ?: return null
+        val isMusic = att.kind == AttachmentKind.AUDIO
+        val senderLabel = when {
+            targetMsg.isMine -> "شما"
+            state.conversation?.type == ConversationType.GROUP -> groupMemberById[targetMsg.senderId]?.displayName ?: "کاربر"
+            else -> conversationTitleFallback
+        }
+        return ChatAudioTrack(
+            id = targetMsg.stableKey,
+            url = url,
+            kind = if (isMusic) ChatAudioKind.MUSIC else ChatAudioKind.VOICE,
+            title = if (isMusic) resolveMusicTitle(att.audioTitle, att.fileName ?: url) else senderLabel,
+            artist = att.audioArtist,
+            durationMs = (att.durationSeconds ?: 1).coerceAtLeast(1) * 1000L,
+            senderName = senderLabel,
+            conversationId = targetMsg.conversationId,
+            createdAtEpochMillis = targetMsg.createdAtEpochMillis,
+            fallbackUrl = att.remoteUrl?.takeIf { it.isNotBlank() && it != url },
+            conversationTitle = conversationTitleFallback,
+        )
+    }
+    fun resolveSlicedWaveformForReply(replyTargetId: String?, range: AudioPinRange): List<Float> {
+        val cleanId = replyTargetId?.trim()?.takeIf(String::isNotEmpty) ?: return emptyList()
+        val targetMsg = state.messages.firstOrNull { candidate ->
+            candidate.serverId == cleanId || candidate.clientId == cleanId || candidate.stableKey == cleanId
+        } ?: return emptyList()
+        val att = targetMsg.attachment ?: return emptyList()
+        val totalMs = ((att.durationSeconds ?: 1).coerceAtLeast(1) * 1000L).toFloat()
+        val sFrac = (range.startMs.toFloat() / totalMs).coerceIn(0f, 0.96f)
+        val eFrac = (range.endMs.toFloat() / totalMs).coerceIn(sFrac + 0.04f, 1f)
+        val url = att.localUri?.takeIf(String::isNotBlank) ?: att.remoteUrl
+        val rawWave = att.parsedWaveform.takeIf { it.size >= 6 }
+            ?: url?.let { ir.coffevista.vista_native.features.chat.presentation.audio.AudioWaveformExtractor.getCached(it) }
+            ?: emptyList()
+        return AudioPinReplyCodec.sliceWaveform(rawWave, sFrac, eFrac, targetBars = 20)
+    }
+    fun jumpToMessageWithHighlight(targetKey: String) {
+        val index = renderItemIndexForMessage(messageRenderItems, targetKey)
+        if (index >= 0) {
+            highlightedMessageKey = targetKey
+            coroutineScope.launch { listState.animateScrollToItem(index) }
+        }
+    }
     var initialMessageHandled by rememberSaveable(state.conversationId, initialMessageId) {
         mutableStateOf(false)
     }
@@ -2110,8 +2289,6 @@ fun MessageDetailScreen(
     LaunchedEffect(visibleMessageKeys) {
         presentedMessageKeys.addAll(visibleMessageKeys)
     }
-    val coroutineScope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
     var pendingAttachmentDrafts by remember(state.conversationId) {
         mutableStateOf(emptyList<ChatAttachmentDraft>())
     }
@@ -2498,9 +2675,17 @@ fun MessageDetailScreen(
                                 flownMessageKeys = flownSendFlightKeys,
                             )
                             val isFlyingSendTarget = activeSendFlight?.messageKey == message.stableKey || matchesPendingFlight
+                            val isJumpHighlighted = highlightedMessageKey != null &&
+                                (message.stableKey == highlightedMessageKey || message.serverId == highlightedMessageKey)
+                            val rowHighlightColor by androidx.compose.animation.animateColorAsState(
+                                targetValue = if (isJumpHighlighted) MaterialTheme.vistaColors.viuBlue.copy(alpha = 0.22f) else Color.Transparent,
+                                animationSpec = tween(durationMillis = 360),
+                                label = "message_jump_highlight",
+                            )
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .background(rowHighlightColor)
                                     .animateItem(
                                         fadeInSpec = null,
                                         fadeOutSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
@@ -2560,6 +2745,7 @@ fun MessageDetailScreen(
                                             bubbleOnRight = message.isMine,
                                             onReply = {
                                                 replyingTo = message
+                                                replyingAudioPinRange = null
                                                 editingMessage = null
                                             },
                                         ) {
@@ -2615,6 +2801,7 @@ fun MessageDetailScreen(
                                             bubbleOnRight = message.isMine,
                                             onReply = {
                                                 replyingTo = message
+                                                replyingAudioPinRange = null
                                                 editingMessage = null
                                             },
                                         ) {
@@ -2653,6 +2840,7 @@ fun MessageDetailScreen(
                                                 },
                                                 onReply = {
                                                     replyingTo = message
+                                                    replyingAudioPinRange = null
                                                     editingMessage = null
                                                 },
                                                 onReact = { emoji -> onReact(message, emoji) },
@@ -2678,7 +2866,7 @@ fun MessageDetailScreen(
                                                             searchResultIndex = 0
                                                             onSearch("")
                                                         }
-                                                        coroutineScope.launch { listState.animateScrollToItem(targetIndex) }
+                                                        target?.stableKey?.let { jumpToMessageWithHighlight(it) }
                                                     }
                                                 },
                                                 onOpenPost = onOpenPost,
@@ -2697,6 +2885,42 @@ fun MessageDetailScreen(
                                                     else -> conversationTitleFallback
                                                 },
                                                 onOpenAudioPlayer = { audioPlayerSheetVisible = true },
+                                                pinnedVoiceRanges = voicePinsByTargetKey[message.stableKey].orEmpty(),
+                                                onVoicePinClick = { marker ->
+                                                    jumpToMessageWithHighlight(marker.replyMessageKey)
+                                                },
+                                                onLongPressVoiceWaveform = {
+                                                    pinPickerMessage = message
+                                                },
+                                                audioTrackResolver = ::resolveAudioTrackForReplyTarget,
+                                                repliedWaveformResolver = ::resolveSlicedWaveformForReply,
+                                                latestContractsById = latestContractsById,
+                                                currentUserId = myAccountId,
+                                                onCounterSignContract = { contract ->
+                                                    authenticateAndSign {
+                                                        coroutineScope.launch {
+                                                            val kp = contractIdentityStore.getOrCreateKeyPair(myAccountId.ifBlank { "default" })
+                                                            val signed = MicroContractCodec.counterSign(contract, kp)
+                                                            onSendMicroContract(signed, "sign")
+                                                        }
+                                                    }
+                                                },
+                                                onRejectContract = { contract ->
+                                                    val rejected = MicroContractCodec.markRejected(contract)
+                                                    onSendMicroContract(rejected, "reject")
+                                                },
+                                                onCompleteContract = { contract ->
+                                                    val actor = myAccountId.ifBlank { contract.partyAId }
+                                                    val updated = MicroContractCodec.markCompleted(contract, actor)
+                                                    onSendMicroContract(updated, "complete")
+                                                },
+                                                onOpenContractReceipt = { contract ->
+                                                    receiptContract = contract
+                                                },
+                                                onSynthesizeSprintRoom = { room ->
+                                                    val summary = SprintRoomCodec.synthesizeSummary(room, state.messages)
+                                                    onSendSprintSummary(summary)
+                                                },
                                                 onBubbleBoundsInRootChanged = if (isFlyingSendTarget) { boundsInRoot ->
                                                     activeFlightTargetBounds = message.stableKey to boundsInRoot.translate(
                                                         -chatRootTopLeft.x,
@@ -2928,8 +3152,12 @@ fun MessageDetailScreen(
                             conversationId = state.conversationId,
                             title = title,
                             replyingTo = replyingTo,
+                            replyingAudioPinRange = replyingAudioPinRange,
                             editingMessage = editingMessage,
-                            onClearReply = { replyingTo = null },
+                            onClearReply = {
+                                replyingTo = null
+                                replyingAudioPinRange = null
+                            },
                             onClearEdit = { editingMessage = null },
                             onSend = { text, onDone ->
                                 val cleanText = text.trim()
@@ -2949,7 +3177,7 @@ fun MessageDetailScreen(
                                     coroutineScope.launch { listState.animateScrollToItem(0) }
                                 }
                             },
-                            onSendReply = { text, reply, onDone ->
+                            onSendReply = { text, reply, pinRange, onDone ->
                                 val cleanText = text.trim()
                                 val inputBounds = composerInputBoundsInRoot
                                 if (chatEntryMode != "off" && cleanText.isNotEmpty() && inputBounds != null) {
@@ -2957,7 +3185,7 @@ fun MessageDetailScreen(
                                     pendingSendFlight = PendingSendFlight(
                                         flightId = sendFlightSeq,
                                         text = cleanText,
-                                        replyPreview = reply.previewText(),
+                                        replyPreview = if (pinRange != null) AudioPinReplyCodec.formatPreviewLabel(pinRange) else reply.previewText(),
                                         startBoundsLocal = inputBounds.translate(-chatRootTopLeft.x, -chatRootTopLeft.y),
                                         createdAtMs = System.currentTimeMillis(),
                                         replySender = reply.replyDisplayName(title),
@@ -2965,7 +3193,7 @@ fun MessageDetailScreen(
                                             ?.translate(-chatRootTopLeft.x, -chatRootTopLeft.y),
                                     )
                                 }
-                                onSendReply(text, reply, onDone)
+                                onSendReply(text, reply, pinRange, onDone)
                                 if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
                                     coroutineScope.launch { listState.animateScrollToItem(0) }
                                 }
@@ -3448,10 +3676,40 @@ fun MessageDetailScreen(
                                     shadowElevation = 4.dp,
                                 )
                                 .clip(capsuleShape)
-                                .padding(horizontal = if (isSecretConversation) 4.dp else 0.dp),
+                                .padding(horizontal = if (isSecretConversation || memoryItems.isNotEmpty()) 4.dp else 0.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center,
                         ) {
+                            if (memoryItems.isNotEmpty() && !inSelectionMode && !searchVisible) {
+                                Box(contentAlignment = Alignment.TopStart) {
+                                    IconButton(
+                                        onClick = { memoryVaultVisible = true },
+                                        modifier = Modifier.size(38.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = VistaIcons.ChatMemoryVault,
+                                            contentDescription = "حافظه کلیدی گفتگو",
+                                            tint = MaterialTheme.vistaColors.viuBlue,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(top = 4.dp, start = 4.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.vistaColors.viuBlue)
+                                            .padding(horizontal = 4.dp, vertical = 0.5.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = memoryItems.size.toString().toPersianDigits(),
+                                            fontSize = 8.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                        )
+                                    }
+                                }
+                            }
                             if (isSecretConversation) {
                                 IconButton(
                                     onClick = { autoDeleteDialogVisible = true },
@@ -3499,6 +3757,31 @@ fun MessageDetailScreen(
                                             onClick = { searchVisible = true },
                                         ),
                                     )
+                                    add(
+                                        VistaActionItem(
+                                            label = "حافظه کلیدی گفتگو",
+                                            icon = VistaIcons.ChatMemoryVault,
+                                            onClick = { memoryVaultVisible = true },
+                                        ),
+                                    )
+                                    if (state.conversation?.type == ConversationType.PRIVATE && !state.conversation.peerId.isNullOrBlank()) {
+                                        add(
+                                            VistaActionItem(
+                                                label = "ثبت قول‌نامه رمزنگاری‌شده",
+                                                icon = VistaIcons.SealContract,
+                                                onClick = { createContractSheetVisible = true },
+                                            ),
+                                        )
+                                    }
+                                    if (!isSecretConversation) {
+                                        add(
+                                            VistaActionItem(
+                                                label = "اتاق اسپرینت گفتگو",
+                                                icon = VistaIcons.Timer,
+                                                onClick = { createSprintRoomSheetVisible = true },
+                                            ),
+                                        )
+                                    }
                                     if (state.conversation?.type == ConversationType.GROUP) {
                                         add(
                                             VistaActionItem(
@@ -3566,16 +3849,21 @@ fun MessageDetailScreen(
                     }
                 }
 
+                if (activeSprintRoom?.status == SprintRoomPayload.STATUS_ACTIVE && !inSelectionMode && !searchVisible) {
+                    SprintRoomPinnedHeader(
+                        room = activeSprintRoom,
+                        onSynthesize = { room ->
+                            val summary = SprintRoomCodec.synthesizeSummary(room, state.messages)
+                            onSendSprintSummary(summary)
+                        },
+                    )
+                }
                 if (state.pinnedMessages.isNotEmpty()) {
                     PinnedMessagesBar(
                         glassState = chatGlassState,
                         pinnedMessages = state.pinnedMessages,
                         onMessageClick = { pinned ->
-                            val index = renderItemIndexForMessage(
-                                messageRenderItems,
-                                pinned.serverId ?: pinned.clientId,
-                            )
-                            if (index >= 0) coroutineScope.launch { listState.animateScrollToItem(index) }
+                            jumpToMessageWithHighlight(pinned.serverId ?: pinned.clientId)
                         },
                         onUnpinClick = { pinned ->
                             onTogglePinned(pinned)
@@ -3589,8 +3877,7 @@ fun MessageDetailScreen(
                         shape = RoundedCornerShape(22.dp),
                         onOpenFullPlayer = { audioPlayerSheetVisible = true },
                         onJumpToMessage = { targetKey ->
-                            val idx = renderItemIndexForMessage(messageRenderItems, targetKey)
-                            if (idx >= 0) coroutineScope.launch { listState.animateScrollToItem(idx) }
+                            jumpToMessageWithHighlight(targetKey)
                         },
                     )
                 }
@@ -3615,6 +3902,91 @@ fun MessageDetailScreen(
                 onDismiss = { safetyNumberDialogVisible = false },
             )
         }
+        ChatMemoryVaultBottomSheet(
+            visible = memoryVaultVisible,
+            partnerName = conversationTitleFallback,
+            items = memoryItems,
+            onJumpToMessage = { targetKey ->
+                jumpToMessageWithHighlight(targetKey)
+            },
+            onDismissItem = { itemId ->
+                val convId = state.conversationId ?: return@ChatMemoryVaultBottomSheet
+                hiddenMemoryIds = memoryDismissStore.dismiss(convId, itemId)
+            },
+            onDismiss = { memoryVaultVisible = false },
+        )
+        VoicePinReplySheet(
+            message = pinPickerMessage,
+            senderName = pinPickerMessage?.let { msg ->
+                when {
+                    msg.isMine -> "شما"
+                    state.conversation?.type == ConversationType.GROUP -> groupMemberById[msg.senderId]?.displayName ?: "کاربر"
+                    else -> conversationTitleFallback
+                }
+            }.orEmpty(),
+            onConfirmRange = { targetMessage, range ->
+                replyingTo = targetMessage
+                replyingAudioPinRange = range
+                editingMessage = null
+                pinPickerMessage = null
+            },
+            onDismiss = { pinPickerMessage = null },
+        )
+        CreateMicroContractSheet(
+            visible = createContractSheetVisible,
+            partnerName = conversationTitleFallback,
+            onCreateAndSign = { cTitle, cTerms, cAmount, cDueMs, cDueJalali ->
+                val convId = state.conversationId ?: return@CreateMicroContractSheet
+                val peerId = state.conversation?.peerId?.takeIf(String::isNotBlank) ?: convId
+                val actorId = myAccountId.ifBlank { "self" }
+                createContractSheetVisible = false
+                authenticateAndSign {
+                    coroutineScope.launch {
+                        val kp = contractIdentityStore.getOrCreateKeyPair(actorId)
+                        val draft = MicroContractCodec.createSignedDraft(
+                            conversationId = convId,
+                            partyAId = actorId,
+                            partyBId = peerId,
+                            partyAName = "شما",
+                            partyBName = conversationTitleFallback,
+                            title = cTitle,
+                            terms = cTerms,
+                            amountLabel = cAmount,
+                            dueAtEpochMillis = cDueMs,
+                            dueAtJalali = cDueJalali,
+                            keyPair = kp,
+                        )
+                        onSendMicroContract(draft, "create")
+                    }
+                }
+            },
+            onDismiss = { createContractSheetVisible = false },
+        )
+        MicroContractReceiptSheet(
+            contract = receiptContract,
+            onDismiss = { receiptContract = null },
+        )
+        if (createSprintRoomSheetVisible) {
+            CreateSprintRoomSheet(
+                conversationTitle = conversationTitleFallback,
+                onDismiss = { createSprintRoomSheetVisible = false },
+                onCreateRoom = { sTopic, sExcerpt, sDur ->
+                    val convId = state.conversationId ?: return@CreateSprintRoomSheet
+                    val actorId = myAccountId.ifBlank { "self" }
+                    createSprintRoomSheetVisible = false
+                    val draftRoom = SprintRoomCodec.createDraftRoom(
+                        postId = convId,
+                        conversationId = convId,
+                        creatorId = actorId,
+                        creatorName = "شما",
+                        topic = sTopic,
+                        postExcerpt = sExcerpt,
+                        durationMinutes = sDur,
+                    )
+                    onSendSprintRoom(draftRoom)
+                },
+            )
+        }
         AnimatedVisibility(
             visible = partnerProfileVisible && state.conversation?.type != ConversationType.GROUP,
             enter = slideInHorizontally(
@@ -3628,6 +4000,7 @@ fun MessageDetailScreen(
         ) {
             PartnerDetailsScreen(
                 state = state,
+                memoryItems = memoryItems,
                 onDismiss = { partnerProfileVisible = false },
                 onToggleMute = onToggleMute,
                 onOpenProfile = onOpenProfile,
@@ -3639,6 +4012,10 @@ fun MessageDetailScreen(
                 onReportUser = onReportUser,
                 onDeleteConversation = onDeleteConversation,
                 onAttachmentClick = { viewedAttachment = it },
+                onJumpToMemoryMessage = { targetKey ->
+                    partnerProfileVisible = false
+                    jumpToMessageWithHighlight(targetKey)
+                },
             )
         }
 
@@ -3692,6 +4069,9 @@ fun MessageDetailScreen(
                             internalNavigator?.openUrl("https://cafevista.ir/game/duel/create?${params.joinToString("&")}")
                         }
                     },
+                    onMicroContractSelected = if (state.conversation?.type == ConversationType.PRIVATE && !state.conversation.peerId.isNullOrBlank()) {
+                        { createContractSheetVisible = true }
+                    } else null,
                     glassState = chatGlassState,
                 )
             }
@@ -3722,7 +4102,12 @@ fun MessageDetailScreen(
             },
             onReply = {
                 replyingTo = message
+                replyingAudioPinRange = null
                 editingMessage = null
+                dismissMessageInteraction()
+            },
+            onPinRangeReply = {
+                pinPickerMessage = message
                 dismissMessageInteraction()
             },
             onCopy = {
@@ -4707,11 +5092,24 @@ private fun MessageBubble(
     onRequestDuelPreview: (String) -> Unit = {},
     pendingSessionAlertActions: Set<String> = emptySet(),
     onSessionAlertAction: (Message, String, String) -> Unit = { _, _, _ -> },
+    onSendMicroContract: (MicroContractPayload, String) -> Unit = { _, _ -> },
     onOpenGame: (String) -> Unit = {},
     voiceQueue: List<ChatAudioTrack> = emptyList(),
     musicQueue: List<ChatAudioTrack> = emptyList(),
     senderDisplayName: String = if (message.isMine) "شما" else "مخاطب",
     onOpenAudioPlayer: () -> Unit = {},
+    pinnedVoiceRanges: List<VoicePinMarker> = emptyList(),
+    onVoicePinClick: (VoicePinMarker) -> Unit = {},
+    onLongPressVoiceWaveform: () -> Unit = {},
+    audioTrackResolver: (String?) -> ChatAudioTrack? = { null },
+    repliedWaveformResolver: (String?, AudioPinRange) -> List<Float> = { _, _ -> emptyList() },
+    latestContractsById: Map<String, MicroContractPayload> = emptyMap(),
+    currentUserId: String = "",
+    onCounterSignContract: (MicroContractPayload) -> Unit = {},
+    onRejectContract: (MicroContractPayload) -> Unit = {},
+    onCompleteContract: (MicroContractPayload) -> Unit = {},
+    onOpenContractReceipt: (MicroContractPayload) -> Unit = {},
+    onSynthesizeSprintRoom: (SprintRoomPayload) -> Unit = {},
     onBubbleBoundsInRootChanged: ((Rect) -> Unit)? = null,
 ) {
     val isDeleted = message.content == MessageContent.Deleted
@@ -4731,27 +5129,61 @@ private fun MessageBubble(
             else -> null
         }
     }
-    val sharedPost = remember(message.content, duelInvite, sessionAlert) {
+    val microContract = remember(message.content, message.transportType, latestContractsById) {
         if (isDeleted || duelInvite != null || sessionAlert != null) null
+        else {
+            val raw = when (val content = message.content) {
+                is MessageContent.Structured -> content.payload
+                is MessageContent.Text -> content.value
+                else -> null
+            }
+            val parsed = MicroContractCodec.tryParse(raw, message.transportType)
+            parsed?.let { latestContractsById[it.id] ?: it }
+        }
+    }
+    val sprintRoom = remember(message.content, message.transportType, microContract) {
+        if (isDeleted || duelInvite != null || sessionAlert != null || microContract != null) null
+        else {
+            val raw = when (val content = message.content) {
+                is MessageContent.Structured -> content.payload
+                is MessageContent.Text -> content.value
+                else -> null
+            }
+            SprintRoomCodec.tryParseRoom(raw, message.transportType)
+        }
+    }
+    val sprintSummary = remember(message.content, message.transportType, microContract, sprintRoom) {
+        if (isDeleted || duelInvite != null || sessionAlert != null || microContract != null || sprintRoom != null) null
+        else {
+            val raw = when (val content = message.content) {
+                is MessageContent.Structured -> content.payload
+                is MessageContent.Text -> content.value
+                else -> null
+            }
+            SprintRoomCodec.tryParseSummary(raw, message.transportType)
+        }
+    }
+    val sharedPost = remember(message.content, duelInvite, sessionAlert, microContract, sprintRoom, sprintSummary) {
+        if (isDeleted || duelInvite != null || sessionAlert != null || microContract != null || sprintRoom != null || sprintSummary != null) null
         else when (val content = message.content) {
             is MessageContent.Structured -> SharedPostParser.tryParse(content.payload)
             is MessageContent.Text -> SharedPostParser.tryParse(content.value)
             else -> null
         }
     }
-    val text = if (duelInvite != null || sessionAlert != null || sharedPost != null) {
+    val text = if (duelInvite != null || sessionAlert != null || sharedPost != null || microContract != null || sprintRoom != null || sprintSummary != null) {
         ""
     } else {
         StructuredMessageFormatter.formatBubbleText(message)
     }
     val emojiContext = LocalContext.current
-    val singleEmoji = remember(text, message.attachment, message.isForwarded, message.replyToContent, sharedPost, duelInvite, sessionAlert, isDeleted) {
+            val singleEmoji = remember(text, message.attachment, message.isForwarded, message.replyToContent, sharedPost, duelInvite, sessionAlert, microContract, sprintRoom, sprintSummary, isDeleted) {
         SingleEmojiDetector.extractSingleEmoji(
             text = text,
             hasAttachment = message.attachment != null,
             isForwarded = message.isForwarded,
             hasReply = !message.replyToContent.isNullOrBlank(),
-            hasSharedPost = sharedPost != null || duelInvite != null || sessionAlert != null,
+            hasSharedPost = sharedPost != null || duelInvite != null || sessionAlert != null || microContract != null || sprintRoom != null || sprintSummary != null,
             isDeleted = isDeleted,
         )?.takeIf { emoji ->
             AnimatedEmojiCatalog.hasAnimation(emojiContext, emoji)
@@ -4832,7 +5264,7 @@ private fun MessageBubble(
             val isSingleEmoji = singleEmoji != null
             val isRichCardBubble = !isDeleted &&
                 !isSingleEmoji &&
-                (duelInvite != null || sessionAlert != null || sharedPost != null)
+                (duelInvite != null || sessionAlert != null || sharedPost != null || microContract != null)
             val isVisualMediaBubble = !isDeleted &&
                 !isSingleEmoji &&
                 !isRichCardBubble &&
@@ -5074,10 +5506,39 @@ private fun MessageBubble(
                         )
                     }
                 }
-                if (!isDeleted && !message.replyToContent.isNullOrBlank()) {
+                if (!isDeleted && (!message.replyToContent.isNullOrBlank() || AudioPinReplyCodec.parse(message.replyToKind) != null)) {
                     val rawReplyTarget = message.replyToMessageId?.trim().orEmpty()
                     val replySender = message.replyToSenderName?.trim().orEmpty()
                     val replyKind = message.replyToKind?.trim().orEmpty()
+                    val audioPinRange = remember(replyKind) { AudioPinReplyCodec.parse(replyKind) }
+                    if (audioPinRange != null) {
+                        val targetTrack = remember(rawReplyTarget, voiceQueue, musicQueue) {
+                            audioTrackResolver(rawReplyTarget)
+                        }
+                        val slicedAmplitudes = remember(rawReplyTarget, audioPinRange) {
+                            repliedWaveformResolver(rawReplyTarget, audioPinRange)
+                        }
+                        AudioSliceQuoteCard(
+                            senderLabel = replySender.ifBlank { "کاربر" },
+                            range = audioPinRange,
+                            targetTrack = targetTrack,
+                            isOutgoingBubble = message.isMine,
+                            containerColor = if (message.isMine) VistaChatPalette.outgoingNestedCardBg(bubbleIsDark)
+                            else VistaChatPalette.incomingNestedCardBg(bubbleIsDark),
+                            accentColor = if (message.isMine) Color.White.copy(alpha = 0.9f)
+                            else MaterialTheme.vistaColors.viuBlue,
+                            primaryTextColor = if (message.isMine) Color.White else MaterialTheme.colorScheme.onSurface,
+                            secondaryTextColor = if (message.isMine) Color.White.copy(alpha = 0.78f)
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            onJumpToRepliedMessage = onJumpToRepliedMessage,
+                            slicedAmplitudes = slicedAmplitudes,
+                            modifier = if (isVisualMediaBubble || isRichCardBubble) {
+                                Modifier.padding(start = 6.dp, top = 4.dp, end = 6.dp, bottom = 4.dp)
+                            } else {
+                                Modifier.padding(bottom = 6.dp)
+                            },
+                        )
+                    } else {
                     val isNoteReply = rawReplyTarget.startsWith("note:") ||
                         replySender.startsWith("یادداشت") ||
                         replyKind.equals("note", ignoreCase = true)
@@ -5166,6 +5627,7 @@ private fun MessageBubble(
                             )
                         }
                     }
+                    }
                 }
                 val mediaClipShape = remember(cornerRounding, hasHeaderAbove, hasFooterBelowMedia) {
                     telegramXInnerCornerRadii(
@@ -5245,6 +5707,9 @@ private fun MessageBubble(
                         voiceQueue = voiceQueue,
                         musicQueue = musicQueue,
                         onOpenAudioPlayer = onOpenAudioPlayer,
+                        pinnedVoiceRanges = pinnedVoiceRanges,
+                        onVoicePinClick = onVoicePinClick,
+                        onLongPressVoiceWaveform = onLongPressVoiceWaveform,
                         onCancel = { onCancelTransfer(message) },
                         onStartDownload = { onStartDownload(message) },
                         onPauseDownload = onPauseDownload,
@@ -5354,6 +5819,55 @@ private fun MessageBubble(
                             post = sharedPost,
                             isMine = message.isMine,
                             onViewPost = onOpenPost,
+                            shape = cardShape,
+                        )
+                        Box(
+                            Modifier
+                                .align(AbsoluteAlignment.Right)
+                                .padding(start = 8.dp, top = 4.dp, end = 8.dp, bottom = 2.dp),
+                        ) {
+                            metaFooter()
+                        }
+                    }
+                } else if (microContract != null) {
+                    Column(modifier = Modifier.align(AbsoluteAlignment.Right)) {
+                        MicroContractBubble(
+                            contract = microContract,
+                            currentUserId = currentUserId,
+                            isMine = message.isMine,
+                            onCounterSign = onCounterSignContract,
+                            onReject = onRejectContract,
+                            onMarkCompleted = onCompleteContract,
+                            onOpenReceipt = onOpenContractReceipt,
+                            shape = cardShape,
+                        )
+                        Box(
+                            Modifier
+                                .align(AbsoluteAlignment.Right)
+                                .padding(start = 8.dp, top = 4.dp, end = 8.dp, bottom = 2.dp),
+                        ) {
+                            metaFooter()
+                        }
+                    }
+                } else if (sprintRoom != null) {
+                    Column(modifier = Modifier.align(AbsoluteAlignment.Right)) {
+                        SprintRoomBubble(
+                            room = sprintRoom,
+                            onSynthesize = onSynthesizeSprintRoom,
+                            shape = cardShape,
+                        )
+                        Box(
+                            Modifier
+                                .align(AbsoluteAlignment.Right)
+                                .padding(start = 8.dp, top = 4.dp, end = 8.dp, bottom = 2.dp),
+                        ) {
+                            metaFooter()
+                        }
+                    }
+                } else if (sprintSummary != null) {
+                    Column(modifier = Modifier.align(AbsoluteAlignment.Right)) {
+                        SprintSummaryCard(
+                            summary = sprintSummary,
                             shape = cardShape,
                         )
                         Box(
@@ -5536,6 +6050,7 @@ private fun ComposerContextBanner(
     onDismiss: () -> Unit,
     badgeIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     badgeText: String? = null,
+    audioPinRange: AudioPinRange? = null,
     modifier: Modifier = Modifier,
 ) {
     val isDark = isChatDarkTheme()
@@ -5618,13 +6133,37 @@ private fun ComposerContextBanner(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text(
-                text = preview,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 11.5.sp,
-            )
+            if (audioPinRange != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 2.dp),
+                ) {
+                    AudioSliceMiniWaveform(
+                        barColor = MaterialTheme.vistaColors.viuBlue,
+                        activeBarColor = MaterialTheme.vistaColors.viuBlue,
+                        modifier = Modifier
+                            .width(64.dp)
+                            .height(14.dp),
+                    )
+                    Text(
+                        text = preview,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.vistaColors.viuBlue,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            } else {
+                Text(
+                    text = preview,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 11.5.sp,
+                )
+            }
         }
         IconButton(
             onClick = onDismiss,
@@ -6406,6 +6945,9 @@ private fun AttachmentBubble(
     voiceQueue: List<ChatAudioTrack> = emptyList(),
     musicQueue: List<ChatAudioTrack> = emptyList(),
     onOpenAudioPlayer: () -> Unit = {},
+    pinnedVoiceRanges: List<VoicePinMarker> = emptyList(),
+    onVoicePinClick: (VoicePinMarker) -> Unit = {},
+    onLongPressVoiceWaveform: () -> Unit = {},
     onCancel: () -> Unit,
     onStartDownload: () -> Unit = {},
     onPauseDownload: (String) -> Unit = {},
@@ -6702,6 +7244,9 @@ private fun AttachmentBubble(
                         createdAtEpochMillis = message.createdAtEpochMillis,
                         sizeBytes = attachment.sizeBytes,
                         voiceQueue = voiceQueue,
+                        pinnedRanges = pinnedVoiceRanges,
+                        onPinClick = onVoicePinClick,
+                        onLongPressWaveform = onLongPressVoiceWaveform,
                         onStartDownload = onStartDownload,
                         onCancelDownload = onCancelDownload,
                     )
@@ -7286,11 +7831,12 @@ private fun ChatComposerBar(
     conversationId: String?,
     title: String,
     replyingTo: Message?,
+    replyingAudioPinRange: AudioPinRange? = null,
     editingMessage: Message?,
     onClearReply: () -> Unit,
     onClearEdit: () -> Unit,
     onSend: (String, () -> Unit) -> Unit,
-    onSendReply: (String, Message, () -> Unit) -> Unit,
+    onSendReply: (String, Message, AudioPinRange?, () -> Unit) -> Unit,
     onEdit: (Message, String) -> Unit,
     onComposerChanged: (String) -> Unit,
     composerController: ChatComposerController,
@@ -7354,10 +7900,29 @@ private fun ChatComposerBar(
                     StoryReplyParser.tryParse(rawBody, message.transportType) != null
 
                 ComposerContextBanner(
-                    label = if (isStoryReply) "پاسخ به استوری" else if (isNoteReply) "پاسخ به یادداشت" else "پاسخ به $replySender",
-                    preview = message.previewText(),
-                    badgeIcon = if (isStoryReply) Icons.Outlined.AutoStories else if (isNoteReply) Icons.Outlined.EditNote else null,
-                    badgeText = if (isStoryReply) "استوری" else if (isNoteReply) "یادداشت" else null,
+                    label = if (replyingAudioPinRange != null) {
+                        "ریپلای نقطه‌ای به $replySender"
+                    } else if (isStoryReply) {
+                        "پاسخ به استوری"
+                    } else if (isNoteReply) {
+                        "پاسخ به یادداشت"
+                    } else {
+                        "پاسخ به $replySender"
+                    },
+                    preview = replyingAudioPinRange?.let(AudioPinReplyCodec::formatPreviewLabel) ?: message.previewText(),
+                    badgeIcon = when {
+                        replyingAudioPinRange != null -> VistaIcons.VoicePinReply
+                        isStoryReply -> Icons.Outlined.AutoStories
+                        isNoteReply -> Icons.Outlined.EditNote
+                        else -> null
+                    },
+                    badgeText = when {
+                        replyingAudioPinRange != null -> AudioPinReplyCodec.formatRangeCompact(replyingAudioPinRange)
+                        isStoryReply -> "استوری"
+                        isNoteReply -> "یادداشت"
+                        else -> null
+                    },
+                    audioPinRange = replyingAudioPinRange,
                     onDismiss = onClearReply,
                     modifier = Modifier.onGloballyPositioned { coords ->
                         onReplyBannerBoundsChanged(coords.boundsInRoot())
@@ -7406,7 +7971,7 @@ private fun ChatComposerBar(
                                 composerController.openKeyboard()
                             }
                         }
-                        else -> onSendReply(currentText, reply) {
+                        else -> onSendReply(currentText, reply, replyingAudioPinRange) {
                             composerValue = TextFieldValue("", TextRange.Zero)
                             onClearReply()
                             if (!latestEmojiPanelOpen.value) {
@@ -8384,6 +8949,7 @@ private fun PartnerProfileSheet(
 @Composable
 private fun PartnerDetailsScreen(
     state: MessagesUiState,
+    memoryItems: List<ChatMemoryItem> = emptyList(),
     onDismiss: () -> Unit,
     onToggleMute: () -> Unit,
     onOpenProfile: (String) -> Unit,
@@ -8392,6 +8958,7 @@ private fun PartnerDetailsScreen(
     onReportUser: (String, ModerationReason, String?, (Boolean) -> Unit) -> Unit = { _, _, _, complete -> complete(false) },
     onDeleteConversation: (String, (Boolean) -> Unit) -> Unit = { _, complete -> complete(false) },
     onAttachmentClick: (ir.coffevista.vista_native.features.chat.domain.model.Attachment) -> Unit = {},
+    onJumpToMemoryMessage: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -8426,7 +8993,7 @@ private fun PartnerDetailsScreen(
     }
     // Do not render labels for unsupported/fake datasets. Every tab below has a
     // concrete Room-backed source and a deterministic index-to-data mapping.
-    val tabs = listOf("رسانه", "فایل‌ها", "لینک‌ها", "صدا", "GIF")
+    val tabs = listOf("رسانه", "فایل‌ها", "لینک‌ها", "صدا", "GIF", "حافظه کلیدی")
     val isDark = isSystemInDarkTheme()
     val pageBgColor = if (isDark) Color(0xFF0F141A) else Color(0xFFF2F4F7)
     val cardBgColor = if (isDark) Color(0xFF16191E) else Color(0xFFFFFFFF)
@@ -8672,6 +9239,93 @@ private fun PartnerDetailsScreen(
                                     repeat(3 - rowMessages.size) {
                                         Spacer(Modifier.weight(1f))
                                     }
+                                }
+                            }
+                        }
+                    } else if (selectedTabIndex == 5) {
+                        if (memoryItems.isNotEmpty()) {
+                            val localClipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                            Column(Modifier.fillMaxWidth()) {
+                                memoryItems.forEachIndexed { idx, memItem ->
+                                    if (idx > 0) {
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(start = 56.dp),
+                                            thickness = 0.5.dp,
+                                            color = cardBorderColor,
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                localClipboard.setText(AnnotatedString(memItem.primaryValue))
+                                                scope.launch { snackbarHostState.showSnackbar("${memItem.title} کپی شد") }
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.vistaColors.viuBlueContainer),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = VistaIcons.ChatMemoryVault,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.vistaColors.viuBlue,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                text = memItem.formattedValue,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                            Text(
+                                                text = listOfNotNull(memItem.title, memItem.subtitle).joinToString(" • "),
+                                                maxLines = 1,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onJumpToMemoryMessage(memItem.messageStableKey) },
+                                            modifier = Modifier.size(32.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.Reply,
+                                                contentDescription = "نمایش در چت",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(17.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(320.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    VistaViuStateIllustration(
+                                        kind = VistaViuStateKind.Empty,
+                                        size = 120.dp,
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        text = "هیچ اطلاعات کلیدی یافت نشد",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
                         }

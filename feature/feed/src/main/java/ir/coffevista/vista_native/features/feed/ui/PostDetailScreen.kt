@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -40,10 +41,14 @@ import ir.coffevista.vista_native.core.designsystem.glass.rememberVistaGlassStat
 import ir.coffevista.vista_native.core.designsystem.glass.vistaGlass
 import ir.coffevista.vista_native.core.designsystem.glass.vistaGlassHalo
 import ir.coffevista.vista_native.core.designsystem.glass.vistaGlassSource
+import ir.coffevista.vista_native.core.designsystem.icon.VistaIcons
+import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -123,6 +128,8 @@ fun PostDetailScreen(
         onSaveClick = { _, isSaved -> viewModel.toggleSave(isSaved) },
         onShareClick = { showShareSheet = true },
         onAiAnalyzeClick = { post -> viewModel.requestPostAnalysis(post) },
+        onAskVistaAi = { post -> viewModel.requestPostAnalysis(post, mode = "explain", focusInput = true) },
+        onSummarizeCommentsAi = { post -> viewModel.requestPostAnalysis(post, mode = "comments_summary") },
         onEditPost = { showEditDialog = true },
         onDeletePost = viewModel::deletePost,
         onReportPost = { showReportDialog = true },
@@ -248,9 +255,9 @@ fun PostDetailScreen(
         onSelectMode = { mode ->
             postAiState.post?.let { post -> viewModel.requestPostAnalysis(post, mode) }
         },
-        onRetry = {
-            postAiState.post?.let { post -> viewModel.requestPostAnalysis(post, postAiState.mode) }
-        },
+        onSendQuestion = viewModel::askPostQuestion,
+        onRetry = viewModel::retryPostAnalysis,
+        onResetChat = viewModel::resetPostAiChat,
         onDismiss = viewModel::dismissPostAnalysis,
     )
 }
@@ -266,6 +273,8 @@ internal fun PostDetailContent(
     onSaveClick: (String, Boolean) -> Unit = { _, _ -> },
     onShareClick: (FeedPost) -> Unit = {},
     onAiAnalyzeClick: (FeedPost) -> Unit = {},
+    onAskVistaAi: (FeedPost) -> Unit = {},
+    onSummarizeCommentsAi: (FeedPost) -> Unit = {},
     onEditPost: () -> Unit = {},
     onDeletePost: () -> Unit = {},
     onReportPost: () -> Unit = {},
@@ -336,6 +345,7 @@ internal fun PostDetailContent(
                         onSaveClick = onSaveClick,
                         onShareClick = onShareClick,
                         onAiAnalyzeClick = onAiAnalyzeClick,
+                        onSummarizeCommentsAi = onSummarizeCommentsAi,
                         onEditPost = onEditPost,
                         onDeletePost = onDeletePost,
                         onReportPost = onReportPost,
@@ -388,7 +398,14 @@ internal fun PostDetailContent(
                     .fillMaxWidth()
                     .statusBarsPadding(),
             ) {
-                PostDetailAppBar(onBack = onBack, glassState = postDetailGlassState, isDark = isDarkDetail)
+                PostDetailAppBar(
+                    onBack = onBack,
+                    onAiClick = (uiState as? PostDetailUiState.Content)?.let { content ->
+                        { onAskVistaAi(content.post) }
+                    },
+                    glassState = postDetailGlassState,
+                    isDark = isDarkDetail,
+                )
                 VistaMiniPlayerHost(glassState = postDetailGlassState)
             }
         }
@@ -408,6 +425,7 @@ internal fun PostDetailContent(
                     isSubmitting = commentsState.isSubmitting,
                     error = commentsState.error,
                     glassState = postDetailGlassState,
+                    onAskVistaAi = { onAskVistaAi(uiState.post) },
                 )
             }
         }
@@ -425,6 +443,7 @@ internal fun PostDetailContent(
 @Composable
 private fun PostDetailAppBar(
     onBack: () -> Unit,
+    onAiClick: (() -> Unit)? = null,
     glassState: VistaGlassState,
     isDark: Boolean = false,
 ) {
@@ -450,6 +469,21 @@ private fun PostDetailAppBar(
         ) {
             BackArrow(modifier = Modifier.size(20.dp))
         }
+        if (onAiClick != null) {
+            VistaGlassCircleAction(
+                glassState = glassState,
+                isDark = isDark,
+                onClick = onAiClick,
+                modifier = Modifier.align(Alignment.CenterEnd),
+            ) {
+                Icon(
+                    imageVector = VistaIcons.VistaAi,
+                    contentDescription = "از ویستا AI بپرس",
+                    tint = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
     }
 }
 
@@ -468,6 +502,7 @@ private fun ReadOnlyPostDetail(
     onSaveClick: (String, Boolean) -> Unit,
     onShareClick: (FeedPost) -> Unit,
     onAiAnalyzeClick: (FeedPost) -> Unit = {},
+    onSummarizeCommentsAi: (FeedPost) -> Unit = {},
     onEditPost: () -> Unit = {},
     onDeletePost: () -> Unit,
     onReportPost: () -> Unit = {},
@@ -613,6 +648,29 @@ private fun ReadOnlyPostDetail(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text("نظرات", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                if (commentsState.comments.size >= 2 || state.post.commentCount >= 2L) {
+                    val viuAccent = VistaBrandColors.ViuBlue
+                    Surface(
+                        onClick = { onSummarizeCommentsAi(state.post) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = viuAccent.copy(alpha = 0.12f),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            VistaAiSparkleIcon(tint = viuAccent, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = "خلاصه نظرات",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = viuAccent,
+                            )
+                        }
+                    }
+                }
             }
             HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
           }

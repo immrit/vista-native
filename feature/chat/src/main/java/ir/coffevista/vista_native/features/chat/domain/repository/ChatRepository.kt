@@ -1,5 +1,9 @@
 package ir.coffevista.vista_native.features.chat.domain.repository
 
+import ir.coffevista.vista_native.features.chat.domain.model.AudioPinRange
+import ir.coffevista.vista_native.features.chat.domain.model.MicroContractPayload
+import ir.coffevista.vista_native.features.chat.domain.model.SprintRoomPayload
+import ir.coffevista.vista_native.features.chat.domain.model.SprintSummaryPayload
 import ir.coffevista.vista_native.features.chat.domain.model.Conversation
 import ir.coffevista.vista_native.features.chat.domain.model.ChatAttachmentDraft
 import ir.coffevista.vista_native.features.chat.domain.model.BlockStatus
@@ -129,10 +133,33 @@ interface ChatRepository {
         ChatResult.Failure("ارسال پست در دسترس نیست", false)
     suspend fun sendDuelInvite(conversationId: String, payloadJson: String): ChatResult<Message> =
         ChatResult.Failure("ارسال دعوت دوئل در دسترس نیست", false)
+    suspend fun sendMicroContract(
+        conversationId: String,
+        contract: MicroContractPayload,
+        action: String = "create",
+    ): ChatResult<Message> =
+        ChatResult.Failure("ارسال قول‌نامه در دسترس نیست", false)
+    suspend fun sendSprintRoomCard(
+        conversationId: String,
+        room: SprintRoomPayload,
+    ): ChatResult<Message> =
+        ChatResult.Failure("ایجاد اتاق اسپرینت در دسترس نیست", false)
+    suspend fun sendSprintSummaryCard(
+        conversationId: String,
+        summary: SprintSummaryPayload,
+    ): ChatResult<Message> =
+        ChatResult.Failure("ارسال جمع‌بندی اسپرینت در دسترس نیست", false)
     suspend fun getDuelPreview(matchId: String, forceRefresh: Boolean = false): ChatResult<DuelPreview> =
         ChatResult.Failure("دریافت پیش‌نمایش دوئل در دسترس نیست", false)
     suspend fun sendReply(conversationId: String, text: String, replyTo: Message, clientId: String? = null): ChatResult<Message> =
         sendText(conversationId, text, clientId)
+    suspend fun sendAudioPinReply(
+        conversationId: String,
+        text: String,
+        replyTo: Message,
+        range: AudioPinRange,
+        clientId: String? = null,
+    ): ChatResult<Message> = sendReply(conversationId, text, replyTo, clientId)
     suspend fun sendAttachment(conversationId: String, draft: ChatAttachmentDraft): ChatResult<Message>
     suspend fun sendRemoteGif(conversationId: String, url: String): ChatResult<Message>
     suspend fun retryMessage(conversationId: String, clientId: String): ChatResult<Message>

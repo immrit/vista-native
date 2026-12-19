@@ -61,6 +61,12 @@ interface UserProfileRepository {
         userId: String,
         mode: String = "insight",
     ): Result<SocialProfileAnalysisDto> = Result.failure(UnsupportedOperationException("تحلیل پروفایل در دسترس نیست"))
+
+    suspend fun askAboutPublicProfile(
+        userId: String,
+        question: String,
+        history: List<SocialProfileChatTurnDto> = emptyList(),
+    ): Result<SocialProfileAskResponseDto> = Result.failure(UnsupportedOperationException("گفتگو درباره پروفایل در دسترس نیست"))
 }
 
 sealed interface ProfileRefreshResult {

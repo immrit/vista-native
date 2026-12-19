@@ -923,9 +923,9 @@ fun VistaApp(
                                     onSelectMode = { mode ->
                                         postAiState.post?.let { postsViewModel.requestPostAnalysis(it, mode) }
                                     },
-                                    onRetry = {
-                                        postAiState.post?.let { postsViewModel.requestPostAnalysis(it, postAiState.mode) }
-                                    },
+                                    onSendQuestion = postsViewModel::askPostQuestion,
+                                    onRetry = postsViewModel::retryPostAnalysis,
+                                    onResetChat = postsViewModel::resetPostAiChat,
                                     onDismiss = postsViewModel::dismissPostAnalysis,
                                 )
                             }
@@ -1295,9 +1295,9 @@ fun VistaApp(
                                     onSelectMode = { mode ->
                                         postAiState.post?.let { postsViewModel.requestPostAnalysis(it, mode) }
                                     },
-                                    onRetry = {
-                                        postAiState.post?.let { postsViewModel.requestPostAnalysis(it, postAiState.mode) }
-                                    },
+                                    onSendQuestion = postsViewModel::askPostQuestion,
+                                    onRetry = postsViewModel::retryPostAnalysis,
+                                    onResetChat = postsViewModel::resetPostAiChat,
                                     onDismiss = postsViewModel::dismissPostAnalysis,
                                 )
                             }

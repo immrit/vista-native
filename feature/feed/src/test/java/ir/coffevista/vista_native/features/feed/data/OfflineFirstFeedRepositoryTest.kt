@@ -417,11 +417,41 @@ class OfflineFirstFeedRepositoryTest {
         assertEquals(listOf("music-1", "music-2"), repository.observeFeedTab("account-a", FeedTab.Defaults.Music).first().posts.map(FeedPost::id))
         assertEquals(Triple<String?, String?, String?>("music", "music", null), api.filterCalls.last())
     }
+
+    @Test
+    fun askAboutPostReturnsBodyAndParsesBackendErrorEnvelope() = runTest {
+        api.askResponse = retrofit2.Response.success(
+            SocialPostAskResponseDto(
+                postId = "post-1",
+                answer = "این پست درباره هوش مصنوعی است.",
+                suggestedQuestions = listOf("سوال ۱", "سوال ۲"),
+                usedWeb = true,
+            ),
+        )
+        val ok = repository.askAboutPost(
+            postId = "post-1",
+            question = "توضیح بده",
+            history = listOf(SocialAiChatTurnDto("user", "سلام")),
+        )
+        assertTrue(ok.isSuccess)
+        assertEquals("این پست درباره هوش مصنوعی است.", ok.getOrNull()?.answer)
+        assertTrue(ok.getOrNull()?.usedWeb == true)
+
+        val errBody = okhttp3.ResponseBody.Companion.create(
+            null,
+            """{"code":"SOCIAL_AI_LIMIT_REACHED","message":"سهمیه روزانه شما پر شد."}""",
+        )
+        api.askResponse = retrofit2.Response.error(429, errBody)
+        val failed = repository.askAboutPost(postId = "post-1", question = "توضیح بده")
+        assertTrue(failed.isFailure)
+        assertEquals("سهمیه روزانه شما پر شد.", failed.exceptionOrNull()?.message)
+    }
 }
 
 private class FakeFeedApi : FeedApi {
     var response = FeedResponseDto(emptyList(), hasMore = false)
     var topicsResponse = FeedTopicsResponseDto(emptyList())
+    var askResponse: retrofit2.Response<SocialPostAskResponseDto>? = null
     var failure: IOException? = null
     var handler: (suspend (Int, Int) -> FeedResponseDto)? = null
     val calls = mutableListOf<Pair<Int, Int>>()
@@ -517,6 +547,8 @@ private class FakeFeedApi : FeedApi {
     override suspend fun unfollow(request: FollowActionRequestDto) = retrofit2.Response.success(FollowActionResponseDto("none"))
     override suspend fun analyzePost(postId: String, request: SocialPostAnalyzeRequestDto): retrofit2.Response<SocialPostAnalysisDto> = error("unused")
     override suspend fun summarizePostComments(postId: String): retrofit2.Response<SocialCommentsSummaryDto> = error("unused")
+    override suspend fun askAboutPost(postId: String, request: SocialPostAskRequestDto): retrofit2.Response<SocialPostAskResponseDto> =
+        askResponse ?: error("unused")
 }
 
 private class FakeFeedDao : FeedDao {

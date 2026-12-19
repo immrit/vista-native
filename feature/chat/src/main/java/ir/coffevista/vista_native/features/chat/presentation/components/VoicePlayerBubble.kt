@@ -42,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,6 +68,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.Immutable
+import ir.coffevista.vista_native.core.common.toPersianDigits
+import ir.coffevista.vista_native.core.designsystem.icon.VistaIcons
+import ir.coffevista.vista_native.core.designsystem.theme.VistaFontFamily
 import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
 import ir.coffevista.vista_native.features.chat.presentation.VistaChatPalette
 import ir.coffevista.vista_native.features.chat.presentation.isChatDarkTheme
@@ -77,6 +84,14 @@ import ir.coffevista.vista_native.features.chat.presentation.audio.ChatAudioKind
 import ir.coffevista.vista_native.features.chat.presentation.audio.ChatAudioPlayer
 import ir.coffevista.vista_native.features.chat.presentation.audio.ChatAudioTrack
 import java.util.Locale
+
+@Immutable
+data class VoicePinMarker(
+    val replyMessageKey: String,
+    val startFraction: Float,
+    val endFraction: Float,
+    val label: String,
+)
 
 /**
  * حباب حرفه‌ای پخش پیام صوتی با الگوبرداری از `SeekBarWaveform` و `MediaController` تلگرام:
@@ -102,6 +117,9 @@ fun VoicePlayerBubble(
     createdAtEpochMillis: Long = 0L,
     sizeBytes: Long? = null,
     voiceQueue: List<ChatAudioTrack> = emptyList(),
+    pinnedRanges: List<VoicePinMarker> = emptyList(),
+    onPinClick: (VoicePinMarker) -> Unit = {},
+    onLongPressWaveform: (() -> Unit)? = null,
     onStartDownload: () -> Unit = {},
     onCancelDownload: (String) -> Unit = {},
     onPlaybackFinished: () -> Unit = {},
@@ -316,15 +334,20 @@ fun VoicePlayerBubble(
                             progressBarRangeInfo = ProgressBarRangeInfo(displayProgress, 0f..1f)
                             contentDescription = "نوار موقعیت پیام صوتی"
                         }
-                        .pointerInput(trackId, totalDurationMs, readyToPlay) {
-                            if (!readyToPlay) return@pointerInput
-                            detectTapGestures { offset ->
-                                if (size.width > 0) {
-                                    val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                    val queue = voiceQueue.takeIf { it.isNotEmpty() } ?: listOf(track)
-                                    ChatAudioPlayer.seekAndPlay(track, queue, frac)
-                                }
-                            }
+                        .pointerInput(trackId, totalDurationMs, readyToPlay, onLongPressWaveform) {
+                            if (!readyToPlay && onLongPressWaveform == null) return@pointerInput
+                            detectTapGestures(
+                                onTap = { offset ->
+                                    if (readyToPlay && size.width > 0) {
+                                        val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                        val queue = voiceQueue.takeIf { it.isNotEmpty() } ?: listOf(track)
+                                        ChatAudioPlayer.seekAndPlay(track, queue, frac)
+                                    }
+                                },
+                                onLongPress = {
+                                    onLongPressWaveform?.invoke()
+                                },
+                            )
                         }
                         .pointerInput(trackId, totalDurationMs, readyToPlay) {
                             if (!readyToPlay) return@pointerInput
@@ -398,6 +421,32 @@ fun VoicePlayerBubble(
                                 drawBars(inactiveColor)
                             }
                         }
+
+                        // Highlight pinned slices & crisp pin markers directly on waveform canvas
+                        pinnedRanges.forEach { marker ->
+                            val startXBand = (marker.startFraction.coerceIn(0f, 1f) * w)
+                            val endXBand = (marker.endFraction.coerceIn(marker.startFraction, 1f) * w)
+                            if (endXBand > startXBand) {
+                                drawRoundRect(
+                                    color = (if (isOutgoing) Color.White else VistaBrandColors.ViuBlue).copy(alpha = 0.14f),
+                                    topLeft = Offset(startXBand, 2.dp.toPx()),
+                                    size = Size((endXBand - startXBand).coerceAtLeast(3.dp.toPx()), h - 4.dp.toPx()),
+                                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                                )
+                            }
+                            val pinX = startXBand.coerceIn(3.dp.toPx(), (w - 3.dp.toPx()).coerceAtLeast(3.dp.toPx()))
+                            val dotY = 3.dp.toPx()
+                            drawCircle(
+                                color = if (isOutgoing) Color.White else VistaBrandColors.ViuBlue,
+                                radius = 3.dp.toPx(),
+                                center = Offset(pinX, dotY),
+                            )
+                            drawCircle(
+                                color = if (isOutgoing) VistaBrandColors.ViuBlue else Color.White,
+                                radius = 1.4.dp.toPx(),
+                                center = Offset(pinX, dotY),
+                            )
+                        }
                     }
                 }
             }
@@ -458,30 +507,70 @@ fun VoicePlayerBubble(
                         }
                     }
 
-                    val speedLabel = formatSpeedLabel(voiceSpeed)
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(
-                                if (isOutgoing) Color.White.copy(alpha = 0.22f)
-                                else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                            )
-                            .clickable(role = Role.Button) {
-                                if (!isActive) {
-                                    val queue = voiceQueue.takeIf { it.isNotEmpty() } ?: listOf(track)
-                                    ChatAudioPlayer.play(track, queue)
-                                }
-                                ChatAudioPlayer.cycleSpeed()
-                            }
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                            .semantics { contentDescription = "تغییر سرعت پخش صدا" },
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        Text(
-                            text = speedLabel,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isOutgoing) Color.White else VistaChatPalette.incomingActiveWave(isDark),
-                        )
+                        if (pinnedRanges.isNotEmpty()) {
+                            var pinCycleIndex by remember(pinnedRanges.size) { mutableIntStateOf(0) }
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (isOutgoing) Color.White.copy(alpha = 0.22f)
+                                        else VistaBrandColors.ViuBlue.copy(alpha = 0.14f),
+                                    )
+                                    .clickable(role = Role.Button) {
+                                        val marker = pinnedRanges[pinCycleIndex % pinnedRanges.size]
+                                        pinCycleIndex = (pinCycleIndex + 1) % pinnedRanges.size
+                                        onPinClick(marker)
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .semantics { contentDescription = "پرش به ریپلای نقطه‌ای" },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Icon(
+                                    imageVector = VistaIcons.VoicePinReply,
+                                    contentDescription = null,
+                                    tint = if (isOutgoing) Color.White else VistaBrandColors.ViuBlue,
+                                    modifier = Modifier.size(11.dp),
+                                )
+                                Text(
+                                    text = pinnedRanges.size.toPersianDigits(),
+                                    fontFamily = VistaFontFamily,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isOutgoing) Color.White else VistaBrandColors.ViuBlue,
+                                )
+                            }
+                        }
+
+                        val speedLabel = formatSpeedLabel(voiceSpeed)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (isOutgoing) Color.White.copy(alpha = 0.22f)
+                                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                )
+                                .clickable(role = Role.Button) {
+                                    if (!isActive) {
+                                        val queue = voiceQueue.takeIf { it.isNotEmpty() } ?: listOf(track)
+                                        ChatAudioPlayer.play(track, queue)
+                                    }
+                                    ChatAudioPlayer.cycleSpeed()
+                                }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .semantics { contentDescription = "تغییر سرعت پخش صدا" },
+                        ) {
+                            Text(
+                                text = speedLabel,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isOutgoing) Color.White else VistaChatPalette.incomingActiveWave(isDark),
+                            )
+                        }
                     }
                 }
             }

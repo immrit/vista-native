@@ -7,8 +7,10 @@ import ir.coffevista.vista_native.core.common.DeviceLocationSnapshotCache
 import ir.coffevista.vista_native.core.common.StoreBillingConfig
 import ir.coffevista.vista_native.core.common.StoreChannel
 import ir.coffevista.vista_native.core.network.RemoteFailure
+import ir.coffevista.vista_native.features.services.data.nearby.ActiveNearbyIntent
 import ir.coffevista.vista_native.features.services.data.nearby.NearbyBazaarPendingVerification
 import ir.coffevista.vista_native.features.services.data.nearby.NearbyCandidate
+import ir.coffevista.vista_native.features.services.data.nearby.NearbyIntentType
 import ir.coffevista.vista_native.features.services.data.nearby.NearbyChatRequest
 import ir.coffevista.vista_native.features.services.data.nearby.NearbyChatRequestPack
 import ir.coffevista.vista_native.features.services.data.nearby.NearbyCoinPackage
@@ -17,6 +19,7 @@ import ir.coffevista.vista_native.features.services.data.nearby.NearbyMatch
 import ir.coffevista.vista_native.features.services.data.nearby.NearbyPreferences
 import ir.coffevista.vista_native.features.services.data.nearby.NearbyReceivedLike
 import ir.coffevista.vista_native.features.services.data.nearby.NearbyRepository
+import ir.coffevista.vista_native.features.services.data.nearby.NearbySafetyGuard
 import ir.coffevista.vista_native.features.services.data.nearby.NearbyWallet
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,13 +39,13 @@ enum class NearbyZoneFilter(val queryParam: String?, val label: String) {
     SAME_CITY("same_city", "هم‌شهری"),
     SAME_PROVINCE("same_province", "هم‌استانی"),
     ONLINE("online", "آنلاین‌ها"),
-    RANDOM_ONLINE(null, "تصادفی آنلاین"),
+    RANDOM_ONLINE(null, "سراسر ایران"),
 }
 
 data class NearbyUiState(
     val cards: List<NearbyCandidate> = emptyList(),
     val currentIndex: Int = 0,
-    val viewMode: NearbyViewMode = NearbyViewMode.GRID,
+    val viewMode: NearbyViewMode = NearbyViewMode.DECK,
     val zoneFilter: NearbyZoneFilter = NearbyZoneFilter.ALL,
     val isLoading: Boolean = false,
     val isLocating: Boolean = false,
@@ -81,6 +84,11 @@ data class NearbyUiState(
     val previewCandidate: NearbyCandidate? = null,
     val chatRequestTarget: NearbyCandidate? = null,
     val isSendingChatRequest: Boolean = false,
+    val canUndo: Boolean = false,
+    // Intent-Based Time-Limited Radar
+    val myIntent: ActiveNearbyIntent? = null,
+    val selectedIntentFilter: NearbyIntentType? = null,
+    val isIntentSheetVisible: Boolean = false,
 ) {
     val totalInboxBadge: Int
         get() = receivedLikesCount + pendingChatRequestsCount
@@ -120,6 +128,60 @@ class NearbyViewModel @Inject constructor(
             loadReceivedLikesBadge()
             refreshWallet()
             loadIncomingRequestsCount()
+            refreshMyIntent()
+        }
+    }
+
+    fun refreshMyIntent() {
+        viewModelScope.launch {
+            val intent = repository.getMyIntent()
+            _uiState.update { it.copy(myIntent = intent) }
+        }
+    }
+
+    fun setIntentSheetVisible(visible: Boolean) {
+        _uiState.update { it.copy(isIntentSheetVisible = visible) }
+    }
+
+    fun selectIntentFilter(intent: NearbyIntentType?) {
+        if (_uiState.value.selectedIntentFilter == intent) return
+        _uiState.update { it.copy(selectedIntentFilter = intent) }
+        loadCards(reset = true)
+    }
+
+    fun setMyIntent(intentType: NearbyIntentType, note: String, venueHint: String, ttlMinutes: Int) {
+        val noteCheck = NearbySafetyGuard.checkCleanSpace(note)
+        if (!noteCheck.allowed) {
+            _uiState.update { it.copy(errorMessage = noteCheck.reasonFa) }
+            return
+        }
+        val venueCheck = NearbySafetyGuard.checkCleanSpace(venueHint)
+        if (!venueCheck.allowed) {
+            _uiState.update { it.copy(errorMessage = venueCheck.reasonFa) }
+            return
+        }
+        viewModelScope.launch {
+            val saved = repository.setMyIntent(intentType, note, venueHint, ttlMinutes)
+            _uiState.update {
+                it.copy(
+                    myIntent = saved,
+                    isIntentSheetVisible = false,
+                    infoMessage = "حالت «${intentType.titleFa}» ثبت شد",
+                )
+            }
+        }
+    }
+
+    fun clearMyIntent() {
+        viewModelScope.launch {
+            repository.clearMyIntent()
+            _uiState.update {
+                it.copy(
+                    myIntent = null,
+                    isIntentSheetVisible = false,
+                    infoMessage = "حالت هدف رادار خاموش شد",
+                )
+            }
         }
     }
 
@@ -209,7 +271,12 @@ class NearbyViewModel @Inject constructor(
                         repository.discoverRandomOnline(limit = 24)
                     } else {
                         val offset = if (reset) 0 else _uiState.value.cards.size
-                        repository.discoverFiltered(limit = 24, offset = offset, zone = filter.queryParam)
+                        repository.discoverWithIntent(
+                            limit = 24,
+                            offset = offset,
+                            zone = filter.queryParam,
+                            intent = _uiState.value.selectedIntentFilter?.wireName,
+                        )
                     }
                 }.onSuccess { rawCandidates ->
                     val candidates = rawCandidates
@@ -499,6 +566,11 @@ class NearbyViewModel @Inject constructor(
 
     fun sendChatRequest(targetId: String, introMessage: String) {
         if (_uiState.value.isSendingChatRequest) return
+        val check = NearbySafetyGuard.checkCleanSpace(introMessage)
+        if (!check.allowed) {
+            _uiState.update { it.copy(errorMessage = check.reasonFa) }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isSendingChatRequest = true, errorMessage = null) }
             runCatching { repository.sendChatRequest(targetId = targetId, introMessage = introMessage) }
@@ -667,8 +739,8 @@ class NearbyViewModel @Inject constructor(
                             matchedResult = if (result.matched) result else current.matchedResult,
                             matchedCandidate = if (result.matched) candidate else current.matchedCandidate,
                             infoMessage = if (!result.matched && !fromDeck) {
-                                if (action == "superlike") "سوپرلایک ویژه برای ${candidate.fullName} ارسال شد ⭐"
-                                else "لایک برای ${candidate.fullName} ثبت شد 💜"
+                                if (action == "superlike") "علاقه‌مندی ویژه برای ${candidate.fullName} ارسال شد"
+                                else "علاقه‌مندی برای ${candidate.fullName} ثبت شد"
                             } else {
                                 current.infoMessage
                             },
@@ -698,6 +770,7 @@ class NearbyViewModel @Inject constructor(
         if (state.currentIndex < 0 || state.currentIndex >= state.cards.size) return
         val card = state.cards[state.currentIndex]
         lastSwipedCandidate = card
+        _uiState.update { it.copy(canUndo = true) }
 
         viewModelScope.launch {
             runCatching { repository.like(card.userId, action = "pass") }
@@ -711,9 +784,11 @@ class NearbyViewModel @Inject constructor(
             viewModelScope.launch {
                 runCatching { repository.undo(last.userId) }
                 lastSwipedCandidate = null
+                _uiState.update { it.copy(canUndo = false) }
                 advance(forward = false)
             }
         } else {
+            _uiState.update { it.copy(canUndo = false) }
             advance(forward = false)
         }
     }
@@ -795,6 +870,11 @@ class NearbyViewModel @Inject constructor(
     }
 
     fun updatePreferences(prefs: NearbyPreferences) {
+        val statusCheck = NearbySafetyGuard.checkCleanSpace(prefs.statusText)
+        if (!statusCheck.allowed) {
+            _uiState.update { it.copy(errorMessage = statusCheck.reasonFa) }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(preferences = prefs, isPreferencesSheetVisible = false) }
             runCatching { repository.updatePreferences(prefs) }
@@ -841,6 +921,9 @@ class NearbyViewModel @Inject constructor(
             "already_matched_open_chat_directly" -> "شما با هم مَچ هستید و می‌توانید رایگان چت کنید!"
             "inappropriate_intro_message" -> "متن پیام دارای کلمات نامجاز است"
             "inappropriate_status_text" -> "متن وضعیت دارای کلمات نامجاز است"
+            "safety_violation_contact_sharing" -> "نوشتن شماره تماس یا آیدی شبکه‌های اجتماعی مجاز نیست"
+            "safety_violation_solicitation" -> "پیشنهادهای نامتعارف و تبلیغاتی در محیط پاک ویستا مجاز نیست"
+            "safety_violation_profanity" -> "لطفاً با ادب و احترام بنویسید"
             "suspicious_location_jump" -> "تغییر ناگهانی موقعیت مجاز نیست؛ لطفاً کمی بعد تلاش کنید"
             "rate_limit_exceeded" -> "تعداد درخواست‌ها زیاد است؛ کمی صبر کنید"
             "feature_disabled" -> "سرویس اطراف من موقتاً توسط مدیریت غیرفعال است"

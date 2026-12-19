@@ -31,7 +31,19 @@ interface NearbyApi {
         @Query("limit") limit: Int = 20,
         @Query("offset") offset: Int = 0,
         @Query("zone") zone: String? = null,
+        @Query("intent") intent: String? = null,
     ): Response<NearbyDiscoverResponseDto>
+
+    @GET("/v1/nearby/intent")
+    suspend fun getMyIntent(): Response<NearbyIntentResponseDto>
+
+    @PUT("/v1/nearby/intent")
+    suspend fun setMyIntent(
+        @Body request: SetNearbyIntentRequestDto,
+    ): Response<NearbyIntentResponseDto>
+
+    @DELETE("/v1/nearby/intent")
+    suspend fun clearMyIntent(): Response<Unit>
 
     @GET("/v1/nearby/random-online")
     suspend fun discoverRandomOnline(

@@ -661,6 +661,26 @@ class OfflineFirstFeedRepository @Inject constructor(
         }
     }
 
+    override suspend fun askAboutPost(
+        postId: String,
+        question: String,
+        history: List<SocialAiChatTurnDto>,
+    ): Result<SocialPostAskResponseDto> = runCatching {
+        val response = feedApi.askAboutPost(
+            postId,
+            SocialPostAskRequestDto(question = question, history = history),
+        )
+        val body = response.body()
+        if (response.isSuccessful && body != null) {
+            body
+        } else {
+            val raw = response.errorBody()?.string().orEmpty()
+            val msg = ir.coffevista.vista_native.core.network.BackendErrorParser.parse(raw).message
+                ?: "گفتگوی هوشمند با خطا مواجه شد"
+            throw IllegalStateException(msg)
+        }
+    }
+
     private fun storageKey(accountId: String, kind: FeedKind): String = when (kind) {
         FeedKind.Explore -> accountId
         FeedKind.Following -> "$accountId${NAMESPACE_SEPARATOR}following"

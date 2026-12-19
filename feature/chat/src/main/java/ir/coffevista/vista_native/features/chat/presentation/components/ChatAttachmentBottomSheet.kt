@@ -71,6 +71,7 @@ import androidx.core.content.FileProvider
 import ir.coffevista.vista_native.core.common.toPersianDigits
 import ir.coffevista.vista_native.core.designsystem.component.VistaGalleryFilter
 import ir.coffevista.vista_native.core.designsystem.component.ensureShareableContentUri
+import ir.coffevista.vista_native.core.designsystem.icon.VistaIcons
 import ir.coffevista.vista_native.core.designsystem.glass.LocalVistaGlassState
 import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassState
 import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassTokens
@@ -88,6 +89,7 @@ private enum class AttachmentSheetTab {
     MUSIC,
     CAMERA,
     DUEL,
+    SEAL,
 }
 
 private val TelegramGlassBlue = VistaBrandColors.ViuBlueDeep
@@ -105,6 +107,7 @@ fun ChatAttachmentBottomSheet(
     onMediaSelected: (List<Uri>) -> Unit,
     onFilesSelected: (List<Uri>) -> Unit,
     onDuelInviteSelected: (() -> Unit)? = null,
+    onMicroContractSelected: (() -> Unit)? = null,
     glassState: VistaGlassState? = LocalVistaGlassState.current,
 ) {
     val context = LocalContext.current
@@ -507,6 +510,7 @@ fun ChatAttachmentBottomSheet(
                         activeTab = activeTab,
                         selectedCount = totalSelectedCount,
                         showDuelInvite = onDuelInviteSelected != null,
+                        showMicroContract = onMicroContractSelected != null,
                         onSelectGallery = {
                             isCameraPreviewActive = true
                             activeTab = AttachmentSheetTab.GALLERY
@@ -527,6 +531,11 @@ fun ChatAttachmentBottomSheet(
                             activeTab = AttachmentSheetTab.DUEL
                             onDismiss()
                             onDuelInviteSelected?.invoke()
+                        },
+                        onSelectMicroContract = {
+                            activeTab = AttachmentSheetTab.SEAL
+                            onDismiss()
+                            onMicroContractSelected?.invoke()
                         },
                         onClearSelection = {
                             selectedGalleryUris.clear()
@@ -570,11 +579,13 @@ private fun AttachmentGlassFloatingBar(
     activeTab: AttachmentSheetTab,
     selectedCount: Int,
     showDuelInvite: Boolean,
+    showMicroContract: Boolean,
     onSelectGallery: () -> Unit,
     onSelectDocument: () -> Unit,
     onSelectMusic: () -> Unit,
     onSelectCamera: () -> Unit,
     onSelectDuelInvite: () -> Unit,
+    onSelectMicroContract: () -> Unit,
     onClearSelection: () -> Unit,
     onSendSelected: () -> Unit,
     modifier: Modifier = Modifier,
@@ -742,6 +753,18 @@ private fun AttachmentGlassFloatingBar(
                             onClick = onSelectCamera,
                             modifier = Modifier.weight(1f),
                         )
+                        if (showMicroContract) {
+                            AttachmentGlassTabItem(
+                                icon = VistaIcons.SealContract,
+                                label = "قول‌نامه",
+                                selected = activeTab == AttachmentSheetTab.SEAL,
+                                isDark = isDark,
+                                activeColor = activeAccent,
+                                inactiveColor = inactiveColor,
+                                onClick = onSelectMicroContract,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                         if (showDuelInvite) {
                             AttachmentGlassTabItem(
                                 icon = if (activeTab == AttachmentSheetTab.DUEL) Icons.Default.SportsEsports else Icons.Outlined.SportsEsports,

@@ -164,6 +164,7 @@ object StructuredMessageFormatter {
         "storyshare", "story_share", "story",
         "gameinvite", "game_invite", "duel", "duel_invite",
         "session_alert", "sessionalert",
+        "micro_contract", "microcontract",
         "location", "contact", "poll", "sticker",
     )
 
@@ -176,6 +177,9 @@ object StructuredMessageFormatter {
         if (trimmed.startsWith("wf:")) return true
         if (DuelInviteParser.tryParse(trimmed, transportType) != null) return true
         if (SessionAlertParser.tryParse(trimmed, transportType) != null) return true
+        if (MicroContractCodec.tryParse(trimmed, transportType) != null) return true
+        if (SprintRoomCodec.tryParseRoom(trimmed, transportType) != null) return true
+        if (SprintRoomCodec.tryParseSummary(trimmed, transportType) != null) return true
         if (SharedPostParser.tryParse(trimmed) != null) return true
         if (StoryReplyParser.tryParse(trimmed, transportType) != null) return true
         return looksLikeJsonPayload(trimmed)
@@ -197,6 +201,15 @@ object StructuredMessageFormatter {
 
         DuelInviteParser.formatPreviewIfDuel(trimmed, transportType)?.let { return it }
         SessionAlertParser.formatPreview(trimmed, transportType)?.let { return it }
+        MicroContractCodec.tryParse(trimmed, transportType)?.let { contract ->
+            return "📜 قول‌نامه: ${contract.title}"
+        }
+        SprintRoomCodec.tryParseRoom(trimmed, transportType)?.let { room ->
+            return "⚡ اتاق اسپرینت: ${room.topic}"
+        }
+        SprintRoomCodec.tryParseSummary(trimmed, transportType)?.let { summary ->
+            return "🧠 جمع‌بندی اسپرینت: ${summary.topic}"
+        }
         SharedPostParser.tryParse(trimmed)?.let { post ->
             return if (sharedPostWithColon) {
                 "پست از ${post.authorName}: ${post.content.ifBlank { "رسانه" }}"
@@ -335,6 +348,9 @@ object StructuredMessageFormatter {
         isStoryReply: Boolean = false,
         isNoteReply: Boolean = false,
     ): String {
+        AudioPinReplyCodec.parse(replyToKind)?.let { range ->
+            return AudioPinReplyCodec.formatPreviewLabel(range)
+        }
         val raw = rawReplyContent?.trim().orEmpty()
         if (raw.isEmpty()) {
             return when {

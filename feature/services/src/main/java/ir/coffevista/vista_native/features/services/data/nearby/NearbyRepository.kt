@@ -14,6 +14,25 @@ interface NearbyRepository {
     suspend fun discover(limit: Int = 20, offset: Int = 0): List<NearbyCandidate>
     suspend fun discoverFiltered(limit: Int = 20, offset: Int = 0, zone: String? = null): List<NearbyCandidate> =
         discover(limit = limit, offset = offset)
+    suspend fun discoverWithIntent(
+        limit: Int = 20,
+        offset: Int = 0,
+        zone: String? = null,
+        intent: String? = null,
+    ): List<NearbyCandidate> = discoverFiltered(limit = limit, offset = offset, zone = zone)
+    suspend fun getMyIntent(): ActiveNearbyIntent? = null
+    suspend fun setMyIntent(
+        intentType: NearbyIntentType,
+        note: String,
+        venueHint: String,
+        ttlMinutes: Int,
+    ): ActiveNearbyIntent = ActiveNearbyIntent(
+        intentType = intentType,
+        note = note,
+        venueHint = venueHint,
+        remainingMinutes = ttlMinutes.coerceIn(30, 240),
+    )
+    suspend fun clearMyIntent() {}
     suspend fun discoverRandomOnline(limit: Int = 20): List<NearbyCandidate>
     suspend fun like(targetId: String, action: String = "like"): NearbyLikeResult
     suspend fun getMatches(): List<NearbyMatch>
@@ -95,9 +114,49 @@ class DefaultNearbyRepository @Inject constructor(
     override suspend fun discover(limit: Int, offset: Int): List<NearbyCandidate> =
         discoverFiltered(limit = limit, offset = offset, zone = null)
 
-    override suspend fun discoverFiltered(limit: Int, offset: Int, zone: String?): List<NearbyCandidate> {
-        val resp = api.discover(limit = limit, offset = offset, zone = zone).bodyOrThrow("discover_empty")
+    override suspend fun discoverFiltered(limit: Int, offset: Int, zone: String?): List<NearbyCandidate> =
+        discoverWithIntent(limit = limit, offset = offset, zone = zone, intent = null)
+
+    override suspend fun discoverWithIntent(
+        limit: Int,
+        offset: Int,
+        zone: String?,
+        intent: String?,
+    ): List<NearbyCandidate> {
+        val resp = api.discover(limit = limit, offset = offset, zone = zone, intent = intent).bodyOrThrow("discover_empty")
         return resp.candidates.map { it.toDomain() }
+    }
+
+    override suspend fun getMyIntent(): ActiveNearbyIntent? =
+        runCatching { api.getMyIntent().body()?.intent?.toDomain() }.getOrNull()
+
+    override suspend fun setMyIntent(
+        intentType: NearbyIntentType,
+        note: String,
+        venueHint: String,
+        ttlMinutes: Int,
+    ): ActiveNearbyIntent {
+        val fallback = ActiveNearbyIntent(
+            intentType = intentType,
+            note = note.trim(),
+            venueHint = venueHint.trim(),
+            remainingMinutes = ttlMinutes.coerceIn(30, 240),
+        )
+        return runCatching {
+            val res = api.setMyIntent(
+                SetNearbyIntentRequestDto(
+                    intentType = intentType.wireName,
+                    note = note.trim(),
+                    venueHint = venueHint.trim(),
+                    ttlMinutes = ttlMinutes.coerceIn(30, 240),
+                ),
+            )
+            res.body()?.intent?.toDomain() ?: fallback
+        }.getOrDefault(fallback)
+    }
+
+    override suspend fun clearMyIntent() {
+        runCatching { api.clearMyIntent() }
     }
 
     override suspend fun discoverRandomOnline(limit: Int): List<NearbyCandidate> {

@@ -9,9 +9,9 @@ import org.junit.Test
 
 class MyketBillingClientTest {
 
-    private fun generateRsaPair(): Pair<String, java.security.PrivateKey> {
+    private fun generateRsaPair(keySize: Int = 2048): Pair<String, java.security.PrivateKey> {
         val generator = KeyPairGenerator.getInstance("RSA")
-        generator.initialize(2048)
+        generator.initialize(keySize)
         val pair = generator.generateKeyPair()
         val publicBase64 = Base64.getEncoder().encodeToString(pair.public.encoded)
         return publicBase64 to pair.private
@@ -21,11 +21,17 @@ class MyketBillingClientTest {
         privateKey: java.security.PrivateKey,
         algorithm: String,
         payload: String,
+        urlSafe: Boolean = false,
     ): String {
         val signature = Signature.getInstance(algorithm)
         signature.initSign(privateKey)
         signature.update(payload.toByteArray(Charsets.UTF_8))
-        return Base64.getEncoder().encodeToString(signature.sign())
+        val signed = signature.sign()
+        return if (urlSafe) {
+            Base64.getUrlEncoder().withoutPadding().encodeToString(signed)
+        } else {
+            Base64.getEncoder().encodeToString(signed)
+        }
     }
 
     @Test
@@ -35,10 +41,34 @@ class MyketBillingClientTest {
 
         val sha1Sig = signPayload(privateKey, "SHA1withRSA", purchaseJson)
         val sha256Sig = signPayload(privateKey, "SHA256withRSA", purchaseJson)
+        val sha384Sig = signPayload(privateKey, "SHA384withRSA", purchaseJson)
+        val sha512Sig = signPayload(privateKey, "SHA512withRSA", purchaseJson)
 
         assertTrue(MyketBillingClient.isValidRsaPublicKey(publicKeyB64))
         assertTrue(MyketBillingClient.verifySignature(publicKeyB64, purchaseJson, sha1Sig))
         assertTrue(MyketBillingClient.verifySignature(publicKeyB64, purchaseJson, sha256Sig))
+        assertTrue(MyketBillingClient.verifySignature(publicKeyB64, purchaseJson, sha384Sig))
+        assertTrue(MyketBillingClient.verifySignature(publicKeyB64, purchaseJson, sha512Sig))
+    }
+
+    @Test
+    fun verifySignature_acceptsUrlSafeBase64And1024BitRsaKeys() {
+        val (publicKeyB64, privateKey) = generateRsaPair(keySize = 1024)
+        var purchaseJson = ""
+        var urlSafeSig = ""
+        for (i in 0..100) {
+            val candidateJson = """{"orderId":"ord-$i","packageName":"ir.coffevista.vista","productId":"coins_100","purchaseState":0,"token":"tok-url-safe-$i"}"""
+            val candidateSig = signPayload(privateKey, "SHA1withRSA", candidateJson, urlSafe = true)
+            if (candidateSig.contains('-') || candidateSig.contains('_')) {
+                purchaseJson = candidateJson
+                urlSafeSig = candidateSig
+                break
+            }
+        }
+        assertTrue("Expected URL-safe signature containing '-' or '_'", urlSafeSig.contains('-') || urlSafeSig.contains('_'))
+
+        assertTrue(MyketBillingClient.isValidRsaPublicKey(publicKeyB64))
+        assertTrue(MyketBillingClient.verifySignature(publicKeyB64, purchaseJson, urlSafeSig))
     }
 
     @Test
@@ -63,5 +93,12 @@ class MyketBillingClientTest {
         assertFalse(MyketBillingClient.verifySignature(uuidLikeAccessToken, purchaseJson, sig))
         assertFalse(MyketBillingClient.verifySignature(publicKeyB64, purchaseJson.replace("tok-3", "tok-9"), sig))
         assertFalse(MyketBillingClient.verifySignature("", purchaseJson, sig))
+    }
+
+    @Test
+    fun isValidRsaPublicKey_acceptsConfiguredMyketPanelPublicKeyFormat() {
+        val panelPublicKey =
+            "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDQ0vD07uNffK8SmEM7XFsPyNEJoqVlvCkLEXjpFCaZ3RFaFFxSthwaB8uocp5VEcAxiZPYAO39D0Nq+GvBbqF4lLuYUyL+cjc3snnFbJkv+WxEz8HFrdnz3I2smcXgQE0a3WrTRO9oNvEYMQKXY4GGIfX2z2fSF+tyCbFSrARjLQIDAQAB"
+        assertTrue(MyketBillingClient.isValidRsaPublicKey(panelPublicKey))
     }
 }

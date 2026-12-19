@@ -36,7 +36,7 @@ object InternalNetworkModule {
         .apply { if (cache != null) cache(cache) }
         .build()
 
-    internal fun provideExternalMediaClient(): OkHttpClient = buildExternalMediaClient(cache = null)
+    fun provideExternalMediaClient(): OkHttpClient = buildExternalMediaClient(cache = null)
 
     @Provides
     @Singleton

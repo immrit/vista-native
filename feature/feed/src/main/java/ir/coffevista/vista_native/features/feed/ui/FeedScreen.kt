@@ -420,15 +420,21 @@ fun FeedScreen(
     )
 
     showCommentsForPostId?.let { postId ->
-        val postOwnerId = (uiState as? FeedUiState.Content)?.posts?.firstOrNull { it.id == postId }?.userId
+        val targetPost = (uiState as? FeedUiState.Content)?.posts?.firstOrNull { it.id == postId }
         CommentsBottomSheet(
             postId = postId,
             onDismissRequest = { showCommentsForPostId = null },
             viewModel = commentsViewModel,
-            postOwnerId = postOwnerId,
+            postOwnerId = targetPost?.userId,
             onAuthorClick = onAuthorClick,
             onHashtagClick = onHashtagClick,
             onNavigateToPremium = onNavigateToPremium,
+            onAskVistaAi = targetPost?.let { post ->
+                {
+                    showCommentsForPostId = null
+                    viewModel.requestPostAnalysis(post, mode = "explain", focusInput = true)
+                }
+            },
         )
     }
     showShareForPost?.let { post ->
@@ -513,9 +519,9 @@ fun FeedScreen(
         onSelectMode = { mode ->
             postAiState.post?.let { post -> viewModel.requestPostAnalysis(post, mode) }
         },
-        onRetry = {
-            postAiState.post?.let { post -> viewModel.requestPostAnalysis(post, postAiState.mode) }
-        },
+        onSendQuestion = viewModel::askPostQuestion,
+        onRetry = viewModel::retryPostAnalysis,
+        onResetChat = viewModel::resetPostAiChat,
         onDismiss = viewModel::dismissPostAnalysis,
     )
 }
@@ -2749,6 +2755,7 @@ private fun PostActionRow(
         Box(
             modifier = Modifier
                 .size(40.dp)
+                .vistaPressScale(pressedScale = 0.90f)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = ripple(bounded = false, radius = 22.dp),
@@ -2759,8 +2766,10 @@ private fun PostActionRow(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            VistaAiSparkleIcon(
-                tint = Color(0xFF8B5CF6),
+            Icon(
+                imageVector = VistaIcons.VistaAi,
+                contentDescription = "از ویستا AI بپرس",
+                tint = actionTint,
                 modifier = Modifier.size(19.dp),
             )
         }
@@ -2787,6 +2796,14 @@ private fun PostActionRow(
                 )
             }
             val feedPostMenuItems = buildList {
+                add(
+                    VistaActionItem(
+                        label = "از ویستا AI بپرس",
+                        icon = VistaIcons.VistaAi,
+                        iconTint = MaterialTheme.vistaColors.viuBlue,
+                        onClick = onAiAnalyzeClick,
+                    ),
+                )
                 if (!isOwnPost) {
                     add(
                         VistaActionItem(

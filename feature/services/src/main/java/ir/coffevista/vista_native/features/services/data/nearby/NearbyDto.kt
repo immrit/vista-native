@@ -70,6 +70,7 @@ data class NearbyCandidateDto(
     @SerialName("city_name") val cityName: String? = null,
     @SerialName("province_name") val provinceName: String? = null,
     @SerialName("is_online_now") val isOnlineNow: Boolean = false,
+    @SerialName("active_intent") val activeIntent: NearbyIntentDto? = null,
 ) {
     fun toDomain(): NearbyCandidate = NearbyCandidate(
         userId = userId,
@@ -93,8 +94,43 @@ data class NearbyCandidateDto(
         cityName = cityName,
         provinceName = provinceName,
         isOnlineNow = isOnlineNow,
+        activeIntent = activeIntent?.toDomain(),
     )
 }
+
+@Serializable
+data class NearbyIntentDto(
+    @SerialName("user_id") val userId: String = "",
+    @SerialName("intent_type") val intentType: String = "",
+    val note: String = "",
+    @SerialName("venue_hint") val venueHint: String = "",
+    @SerialName("expires_at") val expiresAt: String = "",
+    @SerialName("remaining_minutes") val remainingMinutes: Int = 120,
+) {
+    fun toDomain(): ActiveNearbyIntent? {
+        val type = NearbyIntentType.fromWire(intentType) ?: return null
+        return ActiveNearbyIntent(
+            intentType = type,
+            note = note,
+            venueHint = venueHint,
+            expiresAtIso = expiresAt,
+            remainingMinutes = remainingMinutes.coerceAtLeast(1),
+        )
+    }
+}
+
+@Serializable
+data class SetNearbyIntentRequestDto(
+    @SerialName("intent_type") val intentType: String,
+    val note: String = "",
+    @SerialName("venue_hint") val venueHint: String = "",
+    @SerialName("ttl_minutes") val ttlMinutes: Int = 120,
+)
+
+@Serializable
+data class NearbyIntentResponseDto(
+    val intent: NearbyIntentDto? = null,
+)
 
 @Serializable
 data class NearbyDiscoverResponseDto(
