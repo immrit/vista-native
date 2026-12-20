@@ -1747,41 +1747,96 @@ class OfflineFirstChatRepository(
         contract: ir.coffevista.vista_native.features.chat.domain.model.MicroContractPayload,
         action: String,
     ): ChatResult<Message> {
-        val payloadJson = ir.coffevista.vista_native.features.chat.domain.model.MicroContractCodec.serialize(contract)
-        // Best-effort sync with dedicated PostgreSQL ledger when backend migration 000027 is live.
-        runCatching {
+        var syncedContract = contract
+        val syncResult = runCatching {
             when (action) {
                 "create" -> api.createContract(
                     ir.coffevista.vista_native.features.chat.data.remote.CreateChatContractRequest(
                         id = contract.id,
                         conversationId = contract.conversationId,
                         partyBId = contract.partyBId,
+                        partyAName = contract.partyAName,
+                        partyBName = contract.partyBName,
+                        category = contract.category,
                         title = contract.title,
                         terms = contract.terms,
                         amountLabel = contract.amountLabel,
                         dueAt = contract.dueAtIso,
+                        attachmentName = contract.attachmentName,
                         attachmentSha256 = contract.attachmentSha256,
                         partyAPubKey = contract.partyAPubKey,
                         partyASignature = contract.partyASignature,
                     ),
                 )
-                "sign" -> {
-                    val pubB = contract.partyBPubKey.orEmpty()
-                    val sigB = contract.partyBSignature.orEmpty()
-                    if (pubB.isNotBlank() && sigB.isNotBlank()) {
-                        api.signContract(
-                            contract.id,
-                            ir.coffevista.vista_native.features.chat.data.remote.SignChatContractRequest(
-                                partyBPubKey = pubB,
-                                partyBSignature = sigB,
-                            ),
-                        )
-                    }
-                }
+                "sign" -> api.signContract(
+                    contract.id,
+                    ir.coffevista.vista_native.features.chat.data.remote.SignChatContractRequest(
+                        partyBPubKey = contract.partyBPubKey.orEmpty(),
+                        partyBSignature = contract.partyBSignature.orEmpty(),
+                    ),
+                )
+                "withdraw" -> api.withdrawContract(contract.id)
                 "complete" -> api.completeContract(contract.id)
-                "reject" -> api.rejectContract(contract.id)
+                "reject" -> api.rejectContract(
+                    contract.id,
+                    ir.coffevista.vista_native.features.chat.data.remote.ContractReasonRequest(
+                        reason = contract.rejectionReason,
+                    ),
+                )
+                "terminate_request" -> api.requestContractTermination(
+                    contract.id,
+                    ir.coffevista.vista_native.features.chat.data.remote.TerminationRequestBody(
+                        reason = contract.terminationReason,
+                        pubkey = contract.terminationReqPubKey.orEmpty(),
+                        signature = contract.terminationReqSignature.orEmpty(),
+                        requestedAt = contract.terminationRequestedAtIso,
+                    ),
+                )
+                "terminate_confirm" -> api.confirmContractTermination(
+                    contract.id,
+                    ir.coffevista.vista_native.features.chat.data.remote.TerminationConfirmBody(
+                        pubkey = contract.terminationConfirmPubKey.orEmpty(),
+                        signature = contract.terminationConfirmSignature.orEmpty(),
+                    ),
+                )
+                "terminate_reject" -> api.rejectContractTermination(
+                    contract.id,
+                    ir.coffevista.vista_native.features.chat.data.remote.ContractReasonRequest(
+                        reason = contract.rejectionReason,
+                    ),
+                )
+                "terminate_cancel" -> api.cancelContractTermination(contract.id)
+                "dispute" -> api.disputeContract(
+                    contract.id,
+                    ir.coffevista.vista_native.features.chat.data.remote.ContractReasonRequest(
+                        reason = contract.disputeReason,
+                    ),
+                )
+                else -> null
             }
         }
+        val response = syncResult.getOrElse {
+            return ChatResult.Failure("ارتباط با سرور برای ثبت قول‌نامه برقرار نشد", true)
+        }
+        if (response != null) {
+            if (!response.isSuccessful) {
+                val errBody = runCatching { response.errorBody()?.string().orEmpty() }.getOrDefault("")
+                val serverMsg = Regex(""""message"\s*:\s*"([^"]+)"""").find(errBody)?.groupValues?.getOrNull(1)
+                    ?: Regex(""""error"\s*:\s*"([^"]+)"""").find(errBody)?.groupValues?.getOrNull(1)
+                return ChatResult.Failure(serverMsg?.takeIf { it.isNotBlank() } ?: "ثبت وضعیت قول‌نامه در سرور ناموفق بود", response.code() >= 500)
+            }
+            response.body()?.let { dto ->
+                syncedContract = syncedContract.copy(
+                    trackingCode = dto.trackingCode.ifBlank { syncedContract.trackingCode },
+                    status = dto.status.ifBlank { syncedContract.status },
+                    partyAName = dto.partyAName.takeUnless { it.isBlank() || it == "شما" } ?: syncedContract.partyAName,
+                    partyBName = dto.partyBName.takeUnless { it.isBlank() || it == "شما" } ?: syncedContract.partyBName,
+                    partyACompleted = dto.partyACompleted || syncedContract.partyACompleted,
+                    partyBCompleted = dto.partyBCompleted || syncedContract.partyBCompleted,
+                )
+            }
+        }
+        val payloadJson = ir.coffevista.vista_native.features.chat.domain.model.MicroContractCodec.serialize(syncedContract)
         return sendTextInternal(
             conversationId = conversationId,
             text = payloadJson,
@@ -1789,6 +1844,54 @@ class OfflineFirstChatRepository(
             replyOverride = null,
             messageType = ir.coffevista.vista_native.features.chat.domain.model.MicroContractPayload.TYPE_MICRO_CONTRACT,
         )
+    }
+
+    override suspend fun getContractWebViewUrl(contractId: String): ChatResult<String> = runCatching {
+        val res = api.createContractWebViewToken(contractId)
+        val url = res.body()?.verifyUrl.orEmpty()
+        if (res.isSuccessful && url.isNotBlank()) {
+            ChatResult.Success(url)
+        } else {
+            ChatResult.Failure("دریافت لینک امن نسخه چاپی ناموفق بود", res.code() >= 500)
+        }
+    }.getOrElse {
+        ChatResult.Failure("خطا در ارتباط با سرور برای ساخت لینک چاپی", true)
+    }
+
+    override suspend fun getContractEvents(
+        contractId: String,
+    ): ChatResult<List<ir.coffevista.vista_native.features.chat.domain.model.MicroContractEvent>> = runCatching {
+        val res = api.getContractEvents(contractId)
+        if (res.isSuccessful) {
+            val mapped = res.body()?.events.orEmpty().map {
+                ir.coffevista.vista_native.features.chat.domain.model.MicroContractEvent(
+                    id = it.id,
+                    contractId = it.contractId,
+                    actorId = it.actorId,
+                    actorName = it.actorName,
+                    eventType = it.eventType,
+                    reason = it.reason,
+                    createdAt = it.createdAt,
+                )
+            }
+            ChatResult.Success(mapped)
+        } else {
+            ChatResult.Failure("دریافت تاریخچه قول‌نامه ناموفق بود", res.code() >= 500)
+        }
+    }.getOrElse {
+        ChatResult.Failure("خطا در دریافت تاریخچه قول‌نامه", true)
+    }
+
+    override suspend fun getContractTerminationCanonical(contractId: String): ChatResult<String> = runCatching {
+        val res = api.getContract(contractId)
+        val canon = res.body()?.terminationCanonicalPayload.orEmpty()
+        if (res.isSuccessful && canon.isNotBlank()) {
+            ChatResult.Success(canon)
+        } else {
+            ChatResult.Failure("متن اقاله در سرور یافت نشد", res.code() >= 500)
+        }
+    }.getOrElse {
+        ChatResult.Failure("خطا در دریافت متن اقاله", true)
     }
 
     private fun mapSprintRoomDto(dto: ir.coffevista.vista_native.features.chat.data.remote.SprintRoomDto): ir.coffevista.vista_native.features.chat.domain.model.SprintRoomPayload {

@@ -285,17 +285,64 @@ interface ChatApi {
     @POST("v1/chat/contracts")
     suspend fun createContract(@Body request: CreateChatContractRequest): Response<ChatContractDto>
 
+    @GET("v1/chat/contracts/{id}")
+    suspend fun getContract(@Path("id") contractId: String): Response<ChatContractDto>
+
+    @GET("v1/chat/contracts/{id}/events")
+    suspend fun getContractEvents(@Path("id") contractId: String): Response<ContractEventsResponseDto>
+
+    @GET("v1/me/contracts")
+    suspend fun listMyContracts(@Query("status") status: String? = null): Response<ContractListDto>
+
     @POST("v1/chat/contracts/{id}/sign")
     suspend fun signContract(
         @Path("id") contractId: String,
         @Body request: SignChatContractRequest,
     ): Response<ChatContractDto>
 
+    @POST("v1/chat/contracts/{id}/withdraw")
+    suspend fun withdrawContract(@Path("id") contractId: String): Response<ChatContractDto>
+
     @POST("v1/chat/contracts/{id}/complete")
     suspend fun completeContract(@Path("id") contractId: String): Response<ChatContractDto>
 
     @POST("v1/chat/contracts/{id}/reject")
-    suspend fun rejectContract(@Path("id") contractId: String): Response<ChatContractDto>
+    suspend fun rejectContract(
+        @Path("id") contractId: String,
+        @Body request: ContractReasonRequest = ContractReasonRequest(),
+    ): Response<ChatContractDto>
+
+    @POST("v1/chat/contracts/{id}/terminate/request")
+    suspend fun requestContractTermination(
+        @Path("id") contractId: String,
+        @Body request: TerminationRequestBody,
+    ): Response<ChatContractDto>
+
+    @POST("v1/chat/contracts/{id}/terminate/confirm")
+    suspend fun confirmContractTermination(
+        @Path("id") contractId: String,
+        @Body request: TerminationConfirmBody,
+    ): Response<ChatContractDto>
+
+    @POST("v1/chat/contracts/{id}/terminate/reject")
+    suspend fun rejectContractTermination(
+        @Path("id") contractId: String,
+        @Body request: ContractReasonRequest = ContractReasonRequest(),
+    ): Response<ChatContractDto>
+
+    @POST("v1/chat/contracts/{id}/terminate/cancel")
+    suspend fun cancelContractTermination(@Path("id") contractId: String): Response<ChatContractDto>
+
+    @POST("v1/chat/contracts/{id}/dispute")
+    suspend fun disputeContract(
+        @Path("id") contractId: String,
+        @Body request: ContractReasonRequest,
+    ): Response<ChatContractDto>
+
+    @POST("v1/chat/contracts/{id}/web-view-token")
+    suspend fun createContractWebViewToken(
+        @Path("id") contractId: String,
+    ): Response<ContractWebViewTokenDto>
 
     @POST("v1/chat/sprint-rooms")
     suspend fun createSprintRoom(@Body request: CreateSprintRoomRequest): Response<SprintRoomDto>
@@ -739,10 +786,14 @@ data class CreateChatContractRequest(
     @SerialName("conversation_id") val conversationId: String,
     @SerialName("message_id") val messageId: String? = null,
     @SerialName("party_b_id") val partyBId: String,
+    @SerialName("party_a_name") val partyAName: String = "",
+    @SerialName("party_b_name") val partyBName: String = "",
+    val category: String = "general",
     val title: String,
     val terms: String,
     @SerialName("amount_label") val amountLabel: String = "",
     @SerialName("due_at") val dueAt: String = "",
+    @SerialName("attachment_name") val attachmentName: String = "",
     @SerialName("attachment_sha256") val attachmentSha256: String = "",
     @SerialName("party_a_pubkey") val partyAPubKey: String,
     @SerialName("party_a_signature") val partyASignature: String,
@@ -755,11 +806,66 @@ data class SignChatContractRequest(
 )
 
 @Serializable
+data class ContractReasonRequest(
+    val reason: String = "",
+)
+
+@Serializable
+data class TerminationRequestBody(
+    val reason: String,
+    val pubkey: String,
+    val signature: String,
+    @SerialName("requested_at") val requestedAt: String,
+)
+
+@Serializable
+data class TerminationConfirmBody(
+    val pubkey: String,
+    val signature: String,
+)
+
+@Serializable
+data class ContractEventDto(
+    val id: String = "",
+    @SerialName("contract_id") val contractId: String = "",
+    @SerialName("actor_id") val actorId: String = "",
+    @SerialName("actor_name") val actorName: String = "",
+    @SerialName("event_type") val eventType: String = "",
+    val reason: String = "",
+    @SerialName("created_at") val createdAt: String = "",
+)
+
+@Serializable
+data class ContractEventsResponseDto(
+    val events: List<ContractEventDto> = emptyList(),
+)
+
+@Serializable
+data class ContractWebViewTokenDto(
+    val token: String = "",
+    @SerialName("tracking_code") val trackingCode: String = "",
+    @SerialName("expires_at") val expiresAt: String = "",
+    @SerialName("verify_url") val verifyUrl: String = "",
+)
+
+@Serializable
+data class ContractListDto(
+    val contracts: List<ChatContractDto> = emptyList(),
+)
+
+@Serializable
 data class ChatContractDto(
     val id: String = "",
+    @SerialName("tracking_code") val trackingCode: String = "",
     val status: String = "pending",
+    @SerialName("party_a_name") val partyAName: String = "",
+    @SerialName("party_b_name") val partyBName: String = "",
+    @SerialName("party_a_completed") val partyACompleted: Boolean = false,
+    @SerialName("party_b_completed") val partyBCompleted: Boolean = false,
     @SerialName("party_a_verified") val partyAVerified: Boolean = false,
     @SerialName("party_b_verified") val partyBVerified: Boolean = false,
+    @SerialName("termination_canonical_payload") val terminationCanonicalPayload: String = "",
+    @SerialName("termination_verified") val terminationVerified: Boolean = false,
 )
 
 @Serializable

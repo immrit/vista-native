@@ -202,7 +202,7 @@ object StructuredMessageFormatter {
         DuelInviteParser.formatPreviewIfDuel(trimmed, transportType)?.let { return it }
         SessionAlertParser.formatPreview(trimmed, transportType)?.let { return it }
         MicroContractCodec.tryParse(trimmed, transportType)?.let { contract ->
-            return "📜 قول‌نامه: ${contract.title}"
+            return MicroContractCodec.formatEventPillText(contract)
         }
         SprintRoomCodec.tryParseRoom(trimmed, transportType)?.let { room ->
             return "⚡ اتاق اسپرینت: ${room.topic}"

@@ -23,7 +23,6 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -51,6 +50,7 @@ import ir.coffevista.vista_native.features.profile.data.ProfileUpdateRequestDto
 import ir.coffevista.vista_native.features.profile.ui.components.JalaliDatePickerDialog
 import ir.coffevista.vista_native.features.profile.ui.components.gregorianIsoToJalaliDisplay
 import ir.coffevista.vista_native.features.profile.ui.components.jalaliToGregorianIso
+import ir.coffevista.vista_native.features.profile.ui.components.normalizeDigits
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -64,7 +64,7 @@ data class SetupUiState(
     val fullName: String = "",
     val bio: String = "",
     val birthDate: String = "",
-    val gender: String = "",
+    val gender: String = "prefer_not_to_say",
     val email: String = "",
     val phoneNumber: String = "",
     val websiteUrl: String = "",
@@ -100,7 +100,7 @@ class ProfileSetupViewModel @Inject constructor(
                         birthDate = profile.birthDate
                             ?.let(::gregorianIsoToJalaliDisplay)
                             .orEmpty(),
-                        gender = profile.gender.orEmpty(),
+                        gender = profile.gender.orEmpty().ifBlank { "prefer_not_to_say" },
                         email = profile.email.orEmpty(),
                         phoneNumber = profile.phoneNumber.orEmpty(),
                         websiteUrl = profile.websiteUrl.orEmpty(),
@@ -116,31 +116,34 @@ class ProfileSetupViewModel @Inject constructor(
     fun complete(onCompleted: () -> Unit) {
         val draft = state.value
         val userId = (authenticationStateProvider.state.value as? AuthenticationState.SignedIn)?.context?.userId
-        val username = draft.username.trim().lowercase()
+        val fullName = draft.fullName.trim()
+        val username = draft.username.normalizeDigits().trim().lowercase()
         val birthDate = jalaliToGregorianIso(draft.birthDate)
-        if (!USERNAME.matches(username) || draft.fullName.trim().length < 2 || draft.gender.isBlank() || birthDate == null) {
-            mutableState.update { it.copy(error = "نام کاربری، نام، تاریخ تولد و جنسیت را کامل کنید") }
+        val validationError = when {
+            fullName.length < 2 -> "نام و نام خانوادگی حداقل ۲ حرف باشد"
+            !USERNAME.matches(username) || username.contains("..") || username.endsWith(".") || PHONE_09.matches(username) ->
+                "نام کاربری را با حروف انگلیسی، عدد یا _ (حداقل ۳ کاراکتر، بدون فاصله) وارد کنید"
+            birthDate == null -> "لطفاً تاریخ تولد شمسی را انتخاب کنید"
+            else -> null
+        }
+        if (validationError != null) {
+            mutableState.update { it.copy(error = validationError) }
             return
         }
         if (userId.isNullOrBlank() || draft.isSaving) return
+        val gender = draft.gender.ifBlank { "prefer_not_to_say" }
         viewModelScope.launch {
             mutableState.update { it.copy(isSaving = true, error = null) }
-            val avatarResult = draft.avatarUri?.let { uri -> runCatching { avatarUploader.upload(userId, uri) } }
-            val avatarUrl = avatarResult?.getOrNull()?.url
-            if (avatarResult?.isFailure == true) {
-                mutableState.update { it.copy(isSaving = false, error = "آپلود آواتار ناموفق بود") }
-                return@launch
-            }
             when (val result = ownProfileRepository.updateOwnProfile(
                 ProfileUpdateRequestDto(
                     username = username,
-                    fullName = draft.fullName.trim(),
+                    fullName = fullName,
                     bio = draft.bio.trim(),
                     email = draft.email,
                     phoneNumber = draft.phoneNumber,
                     websiteUrl = draft.websiteUrl,
-                    birthDate = birthDate,
-                    gender = draft.gender,
+                    birthDate = birthDate!!,
+                    gender = gender,
                     maritalStatus = draft.maritalStatus,
                     showEmail = false,
                     showBirthDate = false,
@@ -150,14 +153,12 @@ class ProfileSetupViewModel @Inject constructor(
             )) {
                 is Outcome.Failure -> mutableState.update { it.copy(isSaving = false, error = result.error.messageFa) }
                 is Outcome.Success -> {
-                    if (avatarUrl != null) {
-                        when (val avatarUpdate = ownProfileRepository.updateAvatar(avatarUrl)) {
-                            is Outcome.Failure -> {
-                                mutableState.update { it.copy(isSaving = false, error = avatarUpdate.error.messageFa) }
-                                return@launch
-                            }
-                            is Outcome.Success -> Unit
-                        }
+                    // Best-effort avatar upload after profile save so media hiccups never trap signup.
+                    draft.avatarUri?.let { uri ->
+                        runCatching { avatarUploader.upload(userId, uri) }
+                            .getOrNull()
+                            ?.url
+                            ?.let { url -> ownProfileRepository.updateAvatar(url) }
                     }
                     sessionStore.markProfileCompleted()
                     mutableState.update { it.copy(isSaving = false) }
@@ -168,7 +169,8 @@ class ProfileSetupViewModel @Inject constructor(
     }
 
     private companion object {
-        val USERNAME = Regex("[a-zA-Z0-9_]{3,30}")
+        val USERNAME = Regex("[a-z0-9_][a-z0-9._]{2,29}")
+        val PHONE_09 = Regex("09\\d{9}")
     }
 }
 
@@ -176,9 +178,9 @@ class ProfileSetupViewModel @Inject constructor(
 fun ProfileSetupWizardScreen(onCompleted: () -> Unit) {
     val viewModel: ProfileSetupViewModel = hiltViewModel()
     val state by viewModel.state.collectAsStateWithLifecycle()
-    var page by rememberSaveable { mutableIntStateOf(0) }
     var isBirthDatePickerVisible by rememberSaveable { mutableStateOf(false) }
     var showInAppAvatarPicker by remember { mutableStateOf(false) }
+    var showOptionalFields by rememberSaveable { mutableStateOf(false) }
 
     if (showInAppAvatarPicker) {
         ir.coffevista.vista_native.core.designsystem.component.VistaInAppMediaPickerBottomSheet(
@@ -194,7 +196,7 @@ fun ProfileSetupWizardScreen(onCompleted: () -> Unit) {
     val scrollState = rememberScrollState()
     VistaSettingsGlassScaffold(
         title = "تکمیل ثبت‌نام",
-        subtitle = "مرحله ${page + 1} از ۲",
+        subtitle = "فقط یک قدم تا ورود به ویستا",
         onBack = null,
         scrollableState = scrollState,
         layoutDirection = LayoutDirection.Rtl,
@@ -206,86 +208,86 @@ fun ProfileSetupWizardScreen(onCompleted: () -> Unit) {
                 .padding(PaddingValues(top = topPadding + 10.dp, bottom = bottomPadding, start = 20.dp, end = 20.dp)),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-                if (page == 0) {
-                    Text("خودتان را معرفی کنید", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    val (bufferedUsername, onUsernameChange) = rememberBufferedTextState(
-                        externalValue = state.username,
-                        onValueChange = { value -> viewModel.change { it.copy(username = value) } },
-                    )
-                    OutlinedTextField(
-                        value = bufferedUsername,
-                        onValueChange = onUsernameChange,
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("نام کاربری") },
-                        singleLine = true,
-                    )
-                    val (bufferedFullName, onFullNameChange) = rememberBufferedTextState(
-                        externalValue = state.fullName,
-                        onValueChange = { value -> viewModel.change { it.copy(fullName = value) } },
-                    )
-                    OutlinedTextField(
-                        value = bufferedFullName,
-                        onValueChange = onFullNameChange,
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("نام و نام خانوادگی") },
-                        singleLine = true,
-                    )
-                    val (bufferedBio, onBioChange) = rememberBufferedTextState(
-                        externalValue = state.bio,
-                        onValueChange = { value -> viewModel.change { it.copy(bio = value) } },
-                    )
-                    OutlinedTextField(
-                        value = bufferedBio,
-                        onValueChange = onBioChange,
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("بیو") },
-                        minLines = 3,
-                    )
-                    Button(onClick = { page = 1 }, modifier = Modifier.fillMaxWidth()) { Text("ادامه") }
-                } else {
-                    Text("اطلاعات پایه", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    OutlinedButton(
-                        onClick = { isBirthDatePickerVisible = true },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = state.birthDate.ifBlank { "انتخاب تاریخ تولد شمسی" },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    listOf("male" to "مرد", "female" to "زن", "prefer_not_to_say" to "ترجیح می‌دهم نگویم").forEach { (value, label) ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected = state.gender == value, onClick = { viewModel.change { it.copy(gender = value) } })
-                            Text(label)
-                        }
-                    }
-                    state.avatarUri?.let {
-                        AsyncImage(model = it, contentDescription = "آواتار انتخاب‌شده", modifier = Modifier.height(120.dp).fillMaxWidth())
-                    }
-                    OutlinedButton(
-                        onClick = { showInAppAvatarPicker = true },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("انتخاب آواتار")
-                    }
-                    state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    Button(
-                        onClick = { viewModel.complete(onCompleted) },
-                        enabled = !state.isSaving,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        if (state.isSaving) {
-                            CircularProgressIndicator(modifier = Modifier.height(20.dp), color = MaterialTheme.colorScheme.onPrimary)
-                        } else {
-                            Text("تکمیل ثبت‌نام")
-                        }
-                    }
-                    OutlinedButton(onClick = { page = 0 }, enabled = !state.isSaving, modifier = Modifier.fillMaxWidth()) {
-                        Text("مرحله قبل")
+            Text("پروفایل سریع شما", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            val (bufferedFullName, onFullNameChange) = rememberBufferedTextState(
+                externalValue = state.fullName,
+                onValueChange = { value -> viewModel.change { it.copy(fullName = value) } },
+            )
+            OutlinedTextField(
+                value = bufferedFullName,
+                onValueChange = onFullNameChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("نام و نام خانوادگی") },
+                singleLine = true,
+            )
+            val (bufferedUsername, onUsernameChange) = rememberBufferedTextState(
+                externalValue = state.username,
+                onValueChange = { value -> viewModel.change { it.copy(username = value) } },
+            )
+            OutlinedTextField(
+                value = bufferedUsername,
+                onValueChange = onUsernameChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("نام کاربری (انگلیسی)") },
+                supportingText = { Text("فقط حروف انگلیسی، عدد یا _ (حداقل ۳ کاراکتر، مثلاً ali_reza)") },
+                singleLine = true,
+            )
+            OutlinedButton(
+                onClick = { isBirthDatePickerVisible = true },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = state.birthDate.ifBlank { "انتخاب تاریخ تولد شمسی" },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            OutlinedButton(
+                onClick = { showOptionalFields = !showOptionalFields },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(if (showOptionalFields) "بستن اطلاعات اختیاری" else "اطلاعات اختیاری (جنسیت، بیو، آواتار)")
+            }
+            if (showOptionalFields) {
+                listOf("male" to "مرد", "female" to "زن", "prefer_not_to_say" to "ترجیح می‌دهم نگویم").forEach { (value, label) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = state.gender == value, onClick = { viewModel.change { it.copy(gender = value) } })
+                        Text(label)
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+                val (bufferedBio, onBioChange) = rememberBufferedTextState(
+                    externalValue = state.bio,
+                    onValueChange = { value -> viewModel.change { it.copy(bio = value) } },
+                )
+                OutlinedTextField(
+                    value = bufferedBio,
+                    onValueChange = onBioChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("بیو (اختیاری)") },
+                    minLines = 2,
+                )
+                state.avatarUri?.let {
+                    AsyncImage(model = it, contentDescription = "آواتار انتخاب‌شده", modifier = Modifier.height(120.dp).fillMaxWidth())
+                }
+                OutlinedButton(
+                    onClick = { showInAppAvatarPicker = true },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("انتخاب آواتار (اختیاری)")
+                }
             }
+            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Button(
+                onClick = { viewModel.complete(onCompleted) },
+                enabled = !state.isSaving,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (state.isSaving) {
+                    CircularProgressIndicator(modifier = Modifier.height(20.dp), color = MaterialTheme.colorScheme.onPrimary)
+                } else {
+                    Text("ورود به ویستا")
+                }
+            }
+            Spacer(Modifier.height(12.dp))
         }
         if (isBirthDatePickerVisible) {
             JalaliDatePickerDialog(
@@ -298,3 +300,4 @@ fun ProfileSetupWizardScreen(onCompleted: () -> Unit) {
             )
         }
     }
+}

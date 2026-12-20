@@ -25,9 +25,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -122,7 +125,10 @@ fun PostDetailScreen(
         uiState = uiState,
         commentsState = commentsState,
         sprintState = postSprintState,
-        onOpenCreateSprintSheet = { showCreateSprintSheet = true },
+        onOpenCreateSprintSheet = {
+            viewModel.clearPostSprintError()
+            showCreateSprintSheet = true
+        },
         onJoinPostSprint = { room -> viewModel.joinPostSprint(room, onOpenChat) },
         onRefresh = {
             viewModel.refresh()
@@ -270,9 +276,14 @@ fun PostDetailScreen(
         CreatePostSprintSheet(
             initialExcerpt = currentPost.content.orEmpty(),
             isSubmitting = postSprintState.isSubmitting,
-            onDismiss = { showCreateSprintSheet = false },
+            error = postSprintState.error,
+            onDismiss = {
+                viewModel.clearPostSprintError()
+                showCreateSprintSheet = false
+            },
             onSubmit = { topic, excerpt, dur ->
                 viewModel.createPostSprint(topic, excerpt, dur) { convId, title ->
+                    viewModel.clearPostSprintError()
                     showCreateSprintSheet = false
                     onOpenChat(convId, title)
                 }
@@ -646,6 +657,7 @@ private fun ReadOnlyPostDetail(
                     onCommentClick = {},
                     onShareClick = { onShareClick(state.post) },
                     onAiAnalyzeClick = { onAiAnalyzeClick(state.post) },
+                    onStartSprintClick = if (sprintState.room?.status != "active") onOpenCreateSprintSheet else null,
                     onEditPost = onEditPost,
                     onDeletePost = onDeletePost,
                     onReportPost = onReportPost,
@@ -659,18 +671,21 @@ private fun ReadOnlyPostDetail(
                     modifier = Modifier.testTag(PostDetailTestTags.Author),
                 )
               }
-              item {
-                PostSprintRoomSection(
-                    sprintState = sprintState,
-                    onOpenCreateSheet = onOpenCreateSprintSheet,
-                    onJoinRoom = onJoinPostSprint,
-                )
+              if (sprintState.room != null) {
+                item {
+                  PostSprintRoomSection(
+                      sprintState = sprintState,
+                      onOpenCreateSheet = onOpenCreateSprintSheet,
+                      onJoinRoom = onJoinPostSprint,
+                  )
+                }
               }
           item {
             HorizontalDivider(
                 thickness = 0.5.dp,
                 color = MaterialTheme.colorScheme.outlineVariant,
             )
+            val showSummarizeComments = commentsState.comments.size >= 2 || state.post.commentCount >= 2L
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -684,25 +699,60 @@ private fun ReadOnlyPostDetail(
                 Spacer(Modifier.width(8.dp))
                 Text("نظرات", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
-                if (commentsState.comments.size >= 2 || state.post.commentCount >= 2L) {
-                    val viuAccent = VistaBrandColors.ViuBlue
-                    Surface(
-                        onClick = { onSummarizeCommentsAi(state.post) },
-                        shape = RoundedCornerShape(999.dp),
-                        color = viuAccent.copy(alpha = 0.12f),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (showSummarizeComments) {
+                        val viuAccent = VistaBrandColors.ViuBlue
+                        Surface(
+                            onClick = { onSummarizeCommentsAi(state.post) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = viuAccent.copy(alpha = 0.12f),
                         ) {
-                            VistaAiSparkleIcon(tint = viuAccent, modifier = Modifier.size(13.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = "خلاصه نظرات",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = viuAccent,
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                VistaAiSparkleIcon(tint = viuAccent, modifier = Modifier.size(13.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "خلاصه نظرات",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = viuAccent,
+                                )
+                            }
+                        }
+                    }
+                    if (sprintState.room == null) {
+                        Surface(
+                            onClick = onOpenCreateSprintSheet,
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
+                            border = BorderStroke(
+                                0.5.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                            ),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Bolt,
+                                    contentDescription = null,
+                                    tint = Color(0xFFF0543B),
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (showSummarizeComments) "اسپرینت" else "اتاق اسپرینت",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }

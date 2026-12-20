@@ -109,6 +109,9 @@ data class MessagesUiState(
     val connectionTransport: ConnectionTransport = ConnectionTransport.WIFI,
     val serverSprintRoom: ir.coffevista.vista_native.features.chat.domain.model.SprintRoomPayload? = null,
     val isSprintBusy: Boolean = false,
+    val currentUserId: String = "",
+    val currentUserDisplayName: String = "",
+    val contractEvents: Map<String, List<ir.coffevista.vista_native.features.chat.domain.model.MicroContractEvent>> = emptyMap(),
 ) {
     val isSecret: Boolean get() = conversation?.type == ConversationType.SECRET
 }
@@ -149,6 +152,14 @@ class MessagesViewModel @Inject constructor(
     private val autoDownloadAttemptedKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     init {
+        sessionStore?.read()?.let { sess ->
+            mutableState.update {
+                it.copy(
+                    currentUserId = sess.userId,
+                    currentUserDisplayName = sess.displayName,
+                )
+            }
+        }
         settingsPreferenceStore?.let { store ->
             viewModelScope.launch {
                 store.preferences.collect { prefs ->
@@ -738,6 +749,35 @@ class MessagesViewModel @Inject constructor(
                         )
                     }
                 }
+            }
+        }
+    }
+
+    fun loadContractEvents(contractId: String) {
+        viewModelScope.launch {
+            when (val res = repository.getContractEvents(contractId)) {
+                is ChatResult.Success -> mutableState.update { current ->
+                    current.copy(contractEvents = current.contractEvents + (contractId to res.value))
+                }
+                is ChatResult.Failure -> Unit
+            }
+        }
+    }
+
+    fun openContractWebPrint(contractId: String, onUrlReady: (String) -> Unit) {
+        viewModelScope.launch {
+            when (val res = repository.getContractWebViewUrl(contractId)) {
+                is ChatResult.Success -> onUrlReady(res.value)
+                is ChatResult.Failure -> mutableState.update { it.copy(error = res.message) }
+            }
+        }
+    }
+
+    fun fetchContractTerminationCanonical(contractId: String, onResult: (String?) -> Unit) {
+        viewModelScope.launch {
+            when (val res = repository.getContractTerminationCanonical(contractId)) {
+                is ChatResult.Success -> onResult(res.value)
+                is ChatResult.Failure -> onResult(null)
             }
         }
     }

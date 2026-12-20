@@ -65,6 +65,10 @@ class PostDetailViewModel @Inject constructor(
     private val postId: String = savedStateHandle.get<String>("reference") ?: ""
     private val _uiState = MutableStateFlow<PostDetailUiState>(PostDetailUiState.Loading)
     val uiState: StateFlow<PostDetailUiState> = _uiState.asStateFlow()
+    private val postAiController = PostAiController(viewModelScope, repository)
+    val postAiState: StateFlow<PostAiUiState> = postAiController.state
+    private val _postSprintState = MutableStateFlow(PostSprintUiState())
+    val postSprintState: StateFlow<PostSprintUiState> = _postSprintState.asStateFlow()
 
     init {
         if (postId.isBlank()) {
@@ -299,9 +303,6 @@ class PostDetailViewModel @Inject constructor(
         viewModelScope.launch { runCatching { repository.trackFeedEvent(postId, "share") } }
     }
 
-    private val postAiController = PostAiController(viewModelScope, repository)
-    val postAiState: StateFlow<PostAiUiState> = postAiController.state
-
     fun requestPostAnalysis(
         post: FeedPost,
         mode: String = "explain",
@@ -316,8 +317,9 @@ class PostDetailViewModel @Inject constructor(
 
     fun dismissPostAnalysis() = postAiController.dismiss()
 
-    private val _postSprintState = kotlinx.coroutines.flow.MutableStateFlow(PostSprintUiState())
-    val postSprintState: StateFlow<PostSprintUiState> = _postSprintState.asStateFlow()
+    fun clearPostSprintError() {
+        _postSprintState.value = _postSprintState.value.copy(error = null)
+    }
 
     fun loadPostSprint() {
         viewModelScope.launch {
@@ -326,8 +328,9 @@ class PostDetailViewModel @Inject constructor(
                 .onSuccess { room ->
                     _postSprintState.value = _postSprintState.value.copy(room = room, isLoading = false, error = null)
                 }
-                .onFailure { err ->
-                    _postSprintState.value = _postSprintState.value.copy(isLoading = false, error = err.message)
+                .onFailure {
+                    // Initial status fetch stays silent so unsupported/offline sprint endpoints never pollute post details.
+                    _postSprintState.value = _postSprintState.value.copy(isLoading = false)
                 }
         }
     }

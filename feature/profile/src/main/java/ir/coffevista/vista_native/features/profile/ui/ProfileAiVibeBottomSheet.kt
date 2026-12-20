@@ -7,10 +7,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +25,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -41,7 +40,6 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -72,7 +70,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
@@ -85,11 +82,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ir.coffevista.vista_native.core.designsystem.component.rememberVistaHaptics
-import ir.coffevista.vista_native.core.designsystem.glass.rememberVistaGlassBlurSupported
 import ir.coffevista.vista_native.core.designsystem.icon.VistaIcons
 import ir.coffevista.vista_native.core.designsystem.theme.VistaFontFamily
 import ir.coffevista.vista_native.core.designsystem.theme.vistaColors
-import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
 import ir.coffevista.vista_native.features.profile.data.SocialProfileAnalysisDto
 import kotlinx.coroutines.delay
 import java.util.UUID
@@ -139,15 +134,14 @@ fun ProfileAiVibeBottomSheet(
 ) {
     if (!state.isVisible) return
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val blurSupported = rememberVistaGlassBlurSupported()
     val haptics = rememberVistaHaptics()
     val clipboard = LocalClipboardManager.current
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val vistaColors = MaterialTheme.vistaColors
 
-    val viuAccent = vistaColors.viuBlue
-    val viuDeep = VistaBrandColors.ViuBlueDeep
-    val coralAccent = vistaColors.coral
+    val sheetSurface = MaterialTheme.colorScheme.surface
+    val tonalSurface = MaterialTheme.colorScheme.surfaceVariant
+    val hairline = MaterialTheme.colorScheme.outlineVariant
+    val inkPrimary = MaterialTheme.colorScheme.onSurface
+    val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
 
     var copiedId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(copiedId) {
@@ -169,28 +163,20 @@ fun ProfileAiVibeBottomSheet(
         }
     }
 
-    val sheetSurface = if (isDark) {
-        Color(0xFF0E1015).copy(alpha = if (blurSupported) 0.96f else 1f)
-    } else {
-        Color(0xFFFFFFFF).copy(alpha = if (blurSupported) 0.97f else 1f)
-    }
-    val cardSurface = if (isDark) Color(0xFF161922) else Color(0xFFF3F5F8)
-    val subtleBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.85f else 0.9f)
-
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = sheetSurface,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         contentWindowInsets = { WindowInsets(0) },
         dragHandle = {
             Box(
                 modifier = Modifier
                     .padding(top = 10.dp, bottom = 4.dp)
-                    .width(38.dp)
+                    .width(36.dp)
                     .height(4.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)),
+                    .background(inkSecondary.copy(alpha = 0.28f)),
             )
         },
     ) {
@@ -198,15 +184,15 @@ fun ProfileAiVibeBottomSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(0.88f)
+                    .fillMaxHeight(0.86f)
                     .navigationBarsPadding()
                     .imePadding(),
             ) {
-                // Header
+                // Minimal native header
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 6.dp),
+                        .padding(start = 18.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -214,65 +200,34 @@ fun ProfileAiVibeBottomSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.weight(1f),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(
-                                            viuDeep,
-                                            if (state.mode == "roast") coralAccent else viuAccent,
-                                        ),
-                                    ),
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            ProfileAiSparkleIcon(tint = Color.White, modifier = Modifier.size(20.dp))
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = if (!username.isNullOrBlank()) "تحلیل پروفایل \u2066@$username\u2069" else "تحلیل هوشمند پروفایل",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontFamily = VistaFontFamily,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 15.5.sp,
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "Vista-1 Social · شناخت و گفتگو بر پایه محتوای عمومی",
+                        ProfileAiSparkleIcon(tint = inkPrimary, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (!username.isNullOrBlank()) "تحلیل \u2066@$username\u2069" else "تحلیل پروفایل",
+                            style = MaterialTheme.typography.titleMedium.copy(
                                 fontFamily = VistaFontFamily,
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                            ),
+                            color = inkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         if (state.messages.isNotEmpty()) {
                             IconButton(
                                 onClick = {
                                     haptics.tap()
                                     onResetChat()
                                 },
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(cardSurface),
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Refresh,
                                     contentDescription = "گفتگوی جدید",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(17.dp),
+                                    tint = inkSecondary,
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
                         }
@@ -281,127 +236,104 @@ fun ProfileAiVibeBottomSheet(
                                 haptics.tap()
                                 onDismiss()
                             },
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(cardSurface),
                         ) {
-                            Icon(Icons.Default.Close, contentDescription = "بستن", modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-
-                // Mode Switcher Pills
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = cardSurface,
-                    border = BorderStroke(0.8.dp, subtleBorder),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 6.dp),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        ProfileModeSegmentTab(
-                            label = "پرسونا",
-                            selected = state.mode == "insight",
-                            accent = viuAccent,
-                            isDark = isDark,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                haptics.tap()
-                                onSelectMode("insight")
-                            },
-                        )
-                        ProfileModeSegmentTab(
-                            label = "شوخی / Roast",
-                            selected = state.mode == "roast",
-                            accent = coralAccent,
-                            isDark = isDark,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                haptics.tap()
-                                onSelectMode("roast")
-                            },
-                        )
-                        if (!isOwnProfile) {
-                            ProfileModeSegmentTab(
-                                label = "تفاهم",
-                                selected = state.mode == "compatibility",
-                                accent = viuDeep,
-                                isDark = isDark,
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    haptics.tap()
-                                    onSelectMode("compatibility")
-                                },
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "بستن",
+                                tint = inkSecondary,
+                                modifier = Modifier.size(21.dp),
                             )
                         }
                     }
                 }
 
-                val activeModeAccent = when (state.mode) {
-                    "roast" -> coralAccent
-                    "compatibility" -> viuDeep
-                    else -> viuAccent
+                // Flat native underline tab bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                ) {
+                    ProfileModeUnderlineTab(
+                        label = "پرسونا",
+                        selected = state.mode == "insight",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            haptics.tap()
+                            onSelectMode("insight")
+                        },
+                    )
+                    ProfileModeUnderlineTab(
+                        label = "شوخی / Roast",
+                        selected = state.mode == "roast",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            haptics.tap()
+                            onSelectMode("roast")
+                        },
+                    )
+                    if (!isOwnProfile) {
+                        ProfileModeUnderlineTab(
+                            label = "تفاهم",
+                            selected = state.mode == "compatibility",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                haptics.tap()
+                                onSelectMode("compatibility")
+                            },
+                        )
+                    }
                 }
+                HorizontalDivider(color = hairline, thickness = 0.5.dp)
 
+                // Borderless editorial body + chat thread
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(top = 16.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    item(key = "profile-card-${state.mode}") {
+                    item(key = "profile-body-${state.mode}") {
                         when {
                             state.isLoading -> {
-                                ProfileAiShimmerCard(
-                                    cardSurface = cardSurface,
-                                    subtleBorder = subtleBorder,
-                                    accent = activeModeAccent,
+                                ProfileAiShimmerBlock(
+                                    modifier = Modifier.padding(horizontal = 18.dp),
                                 )
                             }
 
                             state.error != null -> {
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = if (isDark) 0.25f else 0.55f),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.28f)),
-                                    modifier = Modifier.fillMaxWidth(),
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 18.dp),
                                 ) {
-                                    Column(modifier = Modifier.padding(14.dp)) {
+                                    Text(
+                                        text = state.error,
+                                        fontFamily = VistaFontFamily,
+                                        color = MaterialTheme.colorScheme.error,
+                                        fontSize = 13.5.sp,
+                                        lineHeight = 22.sp,
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    Button(
+                                        onClick = {
+                                            haptics.tap()
+                                            onRetry()
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        ),
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+                                    ) {
                                         Text(
-                                            state.error,
+                                            text = "تلاش مجدد",
                                             fontFamily = VistaFontFamily,
-                                            color = MaterialTheme.colorScheme.error,
                                             fontSize = 13.sp,
-                                            lineHeight = 20.sp,
+                                            fontWeight = FontWeight.SemiBold,
                                         )
-                                        Spacer(Modifier.height(10.dp))
-                                        Button(
-                                            onClick = {
-                                                haptics.tap()
-                                                onRetry()
-                                            },
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = viuDeep,
-                                                contentColor = Color.White,
-                                            ),
-                                            shape = RoundedCornerShape(12.dp),
-                                        ) {
-                                            Text(
-                                                "تلاش مجدد",
-                                                fontFamily = VistaFontFamily,
-                                                fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                            )
-                                        }
                                     }
                                 }
                             }
@@ -409,117 +341,120 @@ fun ProfileAiVibeBottomSheet(
                             state.result != null -> {
                                 val res = state.result
                                 val iceCopied = copiedId == "icebreaker"
-                                Surface(
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = cardSurface,
-                                    border = BorderStroke(1.dp, activeModeAccent.copy(alpha = 0.30f)),
-                                    modifier = Modifier.fillMaxWidth(),
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 18.dp),
                                 ) {
-                                    Column(modifier = Modifier.padding(16.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = res.title.ifBlank { "تحلیل پروفایل" },
+                                            fontFamily = VistaFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 17.sp,
+                                            lineHeight = 24.sp,
+                                            color = inkPrimary,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        res.compatibilityScore?.let { score ->
+                                            Spacer(Modifier.width(12.dp))
+                                            MinimalCompatibilityRing(score = score)
+                                        }
+                                    }
+
+                                    if (res.summary.isNotBlank()) {
+                                        Spacer(Modifier.height(10.dp))
+                                        Text(
+                                            text = res.summary,
+                                            fontFamily = VistaFontFamily,
+                                            fontSize = 14.5.sp,
+                                            lineHeight = 25.sp,
+                                            color = inkPrimary.copy(alpha = 0.92f),
+                                        )
+                                    }
+
+                                    if (res.highlights.isNotEmpty()) {
+                                        Spacer(Modifier.height(14.dp))
+                                        res.highlights.forEach { hl ->
+                                            Row(
+                                                modifier = Modifier.padding(vertical = 4.dp),
+                                                verticalAlignment = Alignment.Top,
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .padding(top = 9.dp)
+                                                        .size(5.dp)
+                                                        .clip(CircleShape)
+                                                        .background(inkSecondary.copy(alpha = 0.55f)),
+                                                )
+                                                Spacer(Modifier.width(10.dp))
                                                 Text(
-                                                    text = res.title.ifBlank { "تحلیل پروفایل" },
+                                                    text = hl,
                                                     fontFamily = VistaFontFamily,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    fontSize = 16.sp,
-                                                    lineHeight = 22.sp,
+                                                    fontSize = 14.sp,
+                                                    lineHeight = 23.sp,
+                                                    color = inkPrimary.copy(alpha = 0.90f),
+                                                    modifier = Modifier.weight(1f),
                                                 )
                                             }
-                                            res.compatibilityScore?.let { score ->
-                                                Spacer(Modifier.width(12.dp))
-                                                CompatibilityGaugeBadge(score = score, accent = viuAccent, deepAccent = viuDeep)
-                                            }
                                         }
+                                    }
 
-                                        if (res.summary.isNotBlank()) {
-                                            Spacer(Modifier.height(10.dp))
-                                            Text(
-                                                text = res.summary,
-                                                fontFamily = VistaFontFamily,
-                                                fontSize = 13.5.sp,
-                                                lineHeight = 23.sp,
-                                            )
-                                        }
-
-                                        if (res.highlights.isNotEmpty()) {
-                                            Spacer(Modifier.height(12.dp))
-                                            HorizontalDivider(color = subtleBorder, thickness = 0.8.dp)
-                                            Spacer(Modifier.height(10.dp))
-                                            res.highlights.forEach { hl ->
+                                    if (res.icebreaker.isNotBlank()) {
+                                        Spacer(Modifier.height(16.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = tonalSurface,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    haptics.confirm()
+                                                    clipboard.setText(AnnotatedString(res.icebreaker))
+                                                    copiedId = "icebreaker"
+                                                },
+                                        ) {
+                                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                                                 Row(
-                                                    modifier = Modifier.padding(vertical = 3.5.dp),
-                                                    verticalAlignment = Alignment.Top,
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically,
                                                 ) {
-                                                    Text("✦", color = activeModeAccent, fontSize = 13.sp)
-                                                    Spacer(Modifier.width(8.dp))
                                                     Text(
-                                                        text = hl,
+                                                        text = "پیشنهاد شروع گفتگو",
                                                         fontFamily = VistaFontFamily,
-                                                        fontSize = 12.5.sp,
-                                                        lineHeight = 20.sp,
-                                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = inkSecondary,
                                                     )
-                                                }
-                                            }
-                                        }
-
-                                        if (res.icebreaker.isNotBlank()) {
-                                            Spacer(Modifier.height(12.dp))
-                                            Surface(
-                                                shape = RoundedCornerShape(14.dp),
-                                                color = vistaColors.viuBlueContainer.copy(alpha = if (isDark) 0.55f else 0.78f),
-                                                border = BorderStroke(1.dp, viuAccent.copy(alpha = 0.25f)),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clickable {
-                                                        haptics.confirm()
-                                                        clipboard.setText(AnnotatedString(res.icebreaker))
-                                                        copiedId = "icebreaker"
-                                                    },
-                                            ) {
-                                                Column(modifier = Modifier.padding(12.dp)) {
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                    ) {
-                                                        Text(
-                                                            text = "پیشنهاد شروع گفتگو",
-                                                            fontFamily = VistaFontFamily,
-                                                            fontSize = 11.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = viuAccent,
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        Icon(
+                                                            imageVector = if (iceCopied) Icons.Default.Check else Icons.Default.ContentCopy,
+                                                            contentDescription = null,
+                                                            tint = if (iceCopied) MaterialTheme.vistaColors.success else inkSecondary,
+                                                            modifier = Modifier.size(13.dp),
                                                         )
-                                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                                            Icon(
-                                                                imageVector = if (iceCopied) Icons.Default.Check else Icons.Default.ContentCopy,
-                                                                contentDescription = null,
-                                                                tint = if (iceCopied) vistaColors.success else viuAccent,
-                                                                modifier = Modifier.size(12.dp),
-                                                            )
-                                                            Spacer(Modifier.width(4.dp))
-                                                            Text(
-                                                                text = if (iceCopied) "کپی شد" else "کپی",
-                                                                fontFamily = VistaFontFamily,
-                                                                fontSize = 10.5.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                                color = if (iceCopied) vistaColors.success else viuAccent,
-                                                            )
-                                                        }
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text(
+                                                            text = if (iceCopied) "کپی شد" else "کپی",
+                                                            fontFamily = VistaFontFamily,
+                                                            fontSize = 11.5.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = if (iceCopied) MaterialTheme.vistaColors.success else inkSecondary,
+                                                        )
                                                     }
-                                                    Spacer(Modifier.height(5.dp))
-                                                    Text(
-                                                        text = res.icebreaker,
-                                                        fontFamily = VistaFontFamily,
-                                                        fontSize = 12.5.sp,
-                                                        lineHeight = 20.sp,
-                                                    )
                                                 }
+                                                Spacer(Modifier.height(6.dp))
+                                                Text(
+                                                    text = res.icebreaker,
+                                                    fontFamily = VistaFontFamily,
+                                                    fontSize = 13.5.sp,
+                                                    lineHeight = 22.sp,
+                                                    color = inkPrimary,
+                                                )
                                             }
                                         }
                                     }
@@ -528,92 +463,78 @@ fun ProfileAiVibeBottomSheet(
                         }
                     }
 
-                    // Conversational follow-up messages
+                    // Natural follow-up messages
                     items(state.messages, key = { it.id }) { msg ->
                         if (msg.isUser) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.Start,
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(
-                                        topStart = 18.dp,
-                                        topEnd = 4.dp,
-                                        bottomStart = 18.dp,
-                                        bottomEnd = 18.dp,
-                                    ),
-                                    color = if (isDark) VistaBrandColors.ViuBlueSurfaceDark else VistaBrandColors.ViuBlueSurfaceLight,
-                                    border = BorderStroke(0.8.dp, viuAccent.copy(alpha = 0.30f)),
-                                    modifier = Modifier.fillMaxWidth(0.84f),
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = tonalSurface,
+                                    modifier = Modifier.widthIn(max = 280.dp),
                                 ) {
                                     Text(
                                         text = msg.text,
                                         fontFamily = VistaFontFamily,
-                                        fontSize = 13.5.sp,
+                                        fontSize = 14.sp,
                                         lineHeight = 22.sp,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        color = inkPrimary,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
                                     )
                                 }
                             }
                         } else {
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = if (msg.isError) {
-                                    MaterialTheme.colorScheme.errorContainer.copy(alpha = if (isDark) 0.25f else 0.55f)
-                                } else {
-                                    cardSurface
-                                },
-                                border = BorderStroke(
-                                    0.8.dp,
-                                    if (msg.isError) MaterialTheme.colorScheme.error.copy(alpha = 0.35f) else subtleBorder,
-                                ),
-                                modifier = Modifier.fillMaxWidth(),
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp),
                             ) {
-                                Column(modifier = Modifier.padding(14.dp)) {
+                                ProfileAiSparkleIcon(
+                                    tint = if (msg.isError) MaterialTheme.colorScheme.error else inkSecondary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = msg.text,
+                                    fontFamily = VistaFontFamily,
+                                    fontSize = 14.5.sp,
+                                    lineHeight = 25.sp,
+                                    color = if (msg.isError) MaterialTheme.colorScheme.error else inkPrimary.copy(alpha = 0.92f),
+                                )
+                                if (!msg.isError) {
+                                    val isCopied = copiedId == msg.id
+                                    val successColor = MaterialTheme.vistaColors.success
+                                    Spacer(Modifier.height(6.dp))
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                haptics.confirm()
+                                                clipboard.setText(AnnotatedString(msg.text))
+                                                copiedId = msg.id
+                                            }
+                                            .padding(horizontal = 4.dp, vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            ProfileAiSparkleIcon(
-                                                tint = if (msg.isError) MaterialTheme.colorScheme.error else viuAccent,
-                                                modifier = Modifier.size(15.dp),
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(
-                                                text = "ویستا AI",
-                                                fontFamily = VistaFontFamily,
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (msg.isError) MaterialTheme.colorScheme.error else viuAccent,
-                                            )
-                                        }
-                                        if (!msg.isError) {
-                                            val isCopied = copiedId == msg.id
-                                            Icon(
-                                                imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
-                                                contentDescription = "کپی پاسخ",
-                                                tint = if (isCopied) vistaColors.success else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier
-                                                    .size(15.dp)
-                                                    .clickable {
-                                                        haptics.confirm()
-                                                        clipboard.setText(AnnotatedString(msg.text))
-                                                        copiedId = msg.id
-                                                    },
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
+                                            contentDescription = if (isCopied) "کپی شد" else "کپی",
+                                            tint = if (isCopied) successColor else inkSecondary,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text = if (isCopied) "کپی شد" else "کپی",
+                                            fontFamily = VistaFontFamily,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (isCopied) successColor else inkSecondary,
+                                        )
                                     }
-                                    Spacer(Modifier.height(8.dp))
-                                    Text(
-                                        text = msg.text,
-                                        fontFamily = VistaFontFamily,
-                                        fontSize = 13.5.sp,
-                                        lineHeight = 23.sp,
-                                        color = if (msg.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                                    )
                                 }
                             }
                         }
@@ -621,18 +542,17 @@ fun ProfileAiVibeBottomSheet(
 
                     if (state.isSendingMessage) {
                         item(key = "profile-sending") {
-                            ProfileAiShimmerCard(
-                                cardSurface = cardSurface,
-                                subtleBorder = subtleBorder,
-                                accent = viuAccent,
-                                statusLabel = "در حال نوشتن پاسخ…",
+                            ProfileAiShimmerBlock(
+                                statusLabel = "در حال پاسخ…",
+                                compact = true,
+                                modifier = Modifier.padding(horizontal = 18.dp),
                             )
                         }
                     }
                 }
 
-                // Sticky bottom chips + ask input
-                HorizontalDivider(color = subtleBorder, thickness = 0.6.dp)
+                // Clean monochrome bottom composer
+                HorizontalDivider(color = hairline, thickness = 0.5.dp)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -641,7 +561,7 @@ fun ProfileAiVibeBottomSheet(
                 ) {
                     if (state.suggestedQuestions.isNotEmpty() && !state.isSendingMessage) {
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 18.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.padding(bottom = 8.dp),
                         ) {
@@ -652,17 +572,16 @@ fun ProfileAiVibeBottomSheet(
                                         onSendQuestion(suggestion)
                                     },
                                     shape = RoundedCornerShape(999.dp),
-                                    color = cardSurface,
-                                    border = BorderStroke(0.8.dp, viuAccent.copy(alpha = 0.35f)),
+                                    color = tonalSurface,
                                 ) {
                                     Text(
                                         text = suggestion,
                                         fontFamily = VistaFontFamily,
-                                        fontSize = 11.5.sp,
+                                        fontSize = 12.sp,
                                         fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurface,
+                                        color = inkPrimary.copy(alpha = 0.88f),
                                         maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
                                     )
                                 }
                             }
@@ -679,19 +598,18 @@ fun ProfileAiVibeBottomSheet(
                         }
                     }
                     val placeholder = if (!username.isNullOrBlank()) {
-                        "درباره \u2066@$username\u2069 بپرس..."
+                        "درباره \u2066@$username\u2069 بپرس…"
                     } else {
-                        "هر سوالی درباره این پروفایل داری بپرس..."
+                        "سوالی درباره این پروفایل…"
                     }
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
+                            .padding(horizontal = 14.dp)
                             .clip(RoundedCornerShape(24.dp))
-                            .background(cardSurface)
-                            .border(1.dp, subtleBorder, RoundedCornerShape(24.dp))
-                            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                            .background(tonalSurface)
+                            .padding(start = 16.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(
@@ -703,8 +621,8 @@ fun ProfileAiVibeBottomSheet(
                                 Text(
                                     text = placeholder,
                                     fontFamily = VistaFontFamily,
-                                    fontSize = 13.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 13.5.sp,
+                                    color = inkSecondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -715,11 +633,11 @@ fun ProfileAiVibeBottomSheet(
                                 modifier = Modifier.fillMaxWidth(),
                                 textStyle = TextStyle(
                                     fontFamily = VistaFontFamily,
-                                    fontSize = 13.5.sp,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 14.sp,
+                                    color = inkPrimary,
                                     textDirection = TextDirection.Content,
                                 ),
-                                cursorBrush = SolidColor(viuAccent),
+                                cursorBrush = SolidColor(inkPrimary),
                                 maxLines = 4,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                                 keyboardActions = KeyboardActions(onSend = { submitAction() }),
@@ -730,42 +648,18 @@ fun ProfileAiVibeBottomSheet(
                             onClick = { if (canSend) submitAction() },
                             enabled = canSend,
                             shape = CircleShape,
-                            color = if (canSend) viuDeep else subtleBorder,
+                            color = if (canSend) MaterialTheme.colorScheme.primary else inkPrimary.copy(alpha = 0.10f),
                             modifier = Modifier.size(36.dp),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.Send,
                                     contentDescription = "ارسال سوال",
-                                    tint = if (canSend) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(17.dp),
+                                    tint = if (canSend) MaterialTheme.colorScheme.onPrimary else inkSecondary.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(16.dp),
                                 )
                             }
                         }
-                    }
-
-                    Spacer(Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                            modifier = Modifier.size(11.dp),
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = "فقط بر اساس بیو و پست‌های عمومی — چت‌ها و ارتباطات خصوصی هرگز بررسی نمی‌شوند.",
-                            fontFamily = VistaFontFamily,
-                            fontSize = 10.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
                 }
             }
@@ -774,99 +668,90 @@ fun ProfileAiVibeBottomSheet(
 }
 
 @Composable
-private fun CompatibilityGaugeBadge(
-    score: Int,
-    accent: Color,
-    deepAccent: Color,
-) {
+private fun MinimalCompatibilityRing(score: Int) {
     val clamped = score.coerceIn(0, 100)
+    val inkPrimary = MaterialTheme.colorScheme.onSurface
+    val trackColor = MaterialTheme.colorScheme.outlineVariant
     val animatedSweep by animateFloatAsState(
         targetValue = clamped / 100f * 360f,
-        animationSpec = tween(durationMillis = 850),
+        animationSpec = tween(durationMillis = 700),
         label = "compatSweep",
     )
     Box(
-        modifier = Modifier.size(56.dp),
+        modifier = Modifier.size(48.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.size(56.dp)) {
-            val strokeWidth = 5.dp.toPx()
+        Canvas(modifier = Modifier.size(48.dp)) {
+            val strokeWidth = 3.dp.toPx()
             drawArc(
-                color = accent.copy(alpha = 0.18f),
+                color = trackColor,
                 startAngle = 0f,
                 sweepAngle = 360f,
                 useCenter = false,
                 style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
             )
             drawArc(
-                brush = Brush.sweepGradient(listOf(deepAccent, accent, deepAccent)),
+                color = inkPrimary,
                 startAngle = -90f,
                 sweepAngle = animatedSweep,
                 useCenter = false,
                 style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
             )
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = "$clamped٪",
-                fontFamily = VistaFontFamily,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = accent,
-            )
-            Text(
-                text = "تفاهم",
-                fontFamily = VistaFontFamily,
-                fontSize = 8.5.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        Text(
+            text = "$clamped٪",
+            fontFamily = VistaFontFamily,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = inkPrimary,
+        )
     }
 }
 
 @Composable
-private fun ProfileModeSegmentTab(
+private fun ProfileModeUnderlineTab(
     label: String,
     selected: Boolean,
-    accent: Color,
-    isDark: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    val activeBg = if (isDark) Color(0xFF232834) else Color.White
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
-        color = if (selected) activeBg else Color.Transparent,
-        border = if (selected) BorderStroke(1.dp, accent.copy(alpha = 0.45f)) else null,
-        shadowElevation = if (selected && !isDark) 1.5.dp else 0.dp,
-        modifier = modifier,
+    val inkPrimary = MaterialTheme.colorScheme.onSurface
+    val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        modifier = modifier
+            .clickable(onClick = onClick)
+            .padding(top = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        Text(
+            text = label,
+            fontFamily = VistaFontFamily,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) inkPrimary else inkSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+        )
+        Spacer(Modifier.height(2.dp))
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 8.dp, horizontal = 6.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = label,
-                fontFamily = VistaFontFamily,
-                fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
-        }
+                .fillMaxWidth(0.68f)
+                .height(2.dp)
+                .clip(CircleShape)
+                .background(if (selected) inkPrimary else Color.Transparent),
+        )
     }
 }
 
 @Composable
-private fun ProfileAiShimmerCard(
-    cardSurface: Color,
-    subtleBorder: Color,
-    accent: Color,
-    statusLabel: String = "در حال بررسی بیو و پست‌های عمومی…",
+private fun ProfileAiShimmerBlock(
+    modifier: Modifier = Modifier,
+    statusLabel: String = "در حال تحلیل پروفایل…",
+    compact: Boolean = false,
 ) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
     val transition = rememberInfiniteTransition(label = "profAiShimmer")
     val shift by transition.animateFloat(
         initialValue = -0.3f,
@@ -878,8 +763,8 @@ private fun ProfileAiShimmerCard(
         label = "shift",
     )
     val pulse by transition.animateFloat(
-        initialValue = 0.88f,
-        targetValue = 1.08f,
+        initialValue = 0.65f,
+        targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 850),
             repeatMode = RepeatMode.Reverse,
@@ -888,58 +773,63 @@ private fun ProfileAiShimmerCard(
     )
     val shimmerBrush = Brush.linearGradient(
         colors = listOf(
-            accent.copy(alpha = 0.08f),
-            accent.copy(alpha = 0.24f),
-            accent.copy(alpha = 0.08f),
+            ink.copy(alpha = 0.06f),
+            ink.copy(alpha = 0.13f),
+            ink.copy(alpha = 0.06f),
         ),
         start = Offset(shift * 600f - 200f, 0f),
         end = Offset(shift * 600f + 200f, 120f),
     )
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = cardSurface,
-        border = BorderStroke(0.8.dp, subtleBorder),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ProfileAiSparkleIcon(
-                    tint = accent,
-                    modifier = Modifier
-                        .size(17.dp)
-                        .graphicsLayer(scaleX = pulse, scaleY = pulse),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = statusLabel,
-                    fontFamily = VistaFontFamily,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Spacer(Modifier.height(12.dp))
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ProfileAiSparkleIcon(
+                tint = inkSecondary,
+                modifier = Modifier
+                    .size(16.dp)
+                    .graphicsLayer(alpha = pulse),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = statusLabel,
+                fontFamily = VistaFontFamily,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = inkSecondary,
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        if (!compact) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.58f)
-                    .height(14.dp)
+                    .fillMaxWidth(0.55f)
+                    .height(15.dp)
                     .clip(RoundedCornerShape(7.dp))
                     .background(shimmerBrush),
             )
-            Spacer(Modifier.height(9.dp))
+            Spacer(Modifier.height(12.dp))
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(12.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(shimmerBrush),
+        )
+        Spacer(Modifier.height(8.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.84f)
+                .height(12.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(shimmerBrush),
+        )
+        if (!compact) {
+            Spacer(Modifier.height(8.dp))
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(11.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(shimmerBrush),
-            )
-            Spacer(Modifier.height(7.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(0.82f)
-                    .height(11.dp)
+                    .fillMaxWidth(0.62f)
+                    .height(12.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .background(shimmerBrush),
             )

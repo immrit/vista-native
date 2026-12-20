@@ -1,0 +1,183 @@
+package ir.coffevista.vista_native.features.services.ui.ai
+
+import ir.coffevista.vista_native.features.services.data.ai.VISTA_AI_UPGRADE_URL
+import ir.coffevista.vista_native.features.services.data.ai.VistaAiAttachment
+import ir.coffevista.vista_native.features.services.data.ai.VistaAiBootstrapData
+import ir.coffevista.vista_native.features.services.data.ai.VistaAiChatRequest
+import ir.coffevista.vista_native.features.services.data.ai.VistaAiConversationDetail
+import ir.coffevista.vista_native.features.services.data.ai.VistaAiConversationSummary
+import ir.coffevista.vista_native.features.services.data.ai.VistaAiModelOption
+import ir.coffevista.vista_native.features.services.data.ai.VistaAiPlanStatus
+import ir.coffevista.vista_native.features.services.data.ai.VistaAiRepository
+import ir.coffevista.vista_native.features.services.data.ai.VistaAiStreamEvent
+import ir.coffevista.vista_native.features.services.data.ai.VistaAiUsage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class VistaAiViewModelTest {
+
+    private val testDispatcher = StandardTestDispatcher()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private class FakeVistaAiRepository(
+        private val bootstrapData: VistaAiBootstrapData = VistaAiBootstrapData(
+            models = listOf(
+                VistaAiModelOption(id = "auto", label = "خودکار", locked = false),
+                VistaAiModelOption(id = "pro-1", label = "مدل پیشرفته", locked = true, minRoleLabel = "پرو"),
+            ),
+            conversations = listOf(
+                VistaAiConversationSummary(id = "c1", title = "گفتگوی قبلی"),
+            ),
+            planStatus = VistaAiPlanStatus(userId = "u1", roleDisplayName = "رایگان"),
+            usage = VistaAiUsage(requestsUsed = 2, requestsLimit = 10, exceeded = false, fiveHUsedPct = 20),
+        ),
+        private val streamHandler: (VistaAiChatRequest) -> Flow<VistaAiStreamEvent> = {
+            flow {
+                emit(VistaAiStreamEvent.Status("thinking", "در حال تفکر…"))
+                emit(VistaAiStreamEvent.Meta("c2", "سوال تستی", "u-msg", "a-msg", "Vista-1", emptyList()))
+                emit(VistaAiStreamEvent.Delta("سلام "))
+                emit(VistaAiStreamEvent.Delta("ویستا!"))
+                emit(VistaAiStreamEvent.Done("c2", "سوال تستی", "a-msg", "سلام ویستا!", "Vista-1", emptyList()))
+            }
+        },
+    ) : VistaAiRepository {
+        override suspend fun bootstrap(userId: String) = Result.success(bootstrapData)
+        override suspend fun refreshUsageAndPlan(userId: String) =
+            Result.success(bootstrapData.planStatus to bootstrapData.usage)
+
+        override suspend fun listConversations(userId: String) = Result.success(bootstrapData.conversations)
+        override suspend fun getConversation(userId: String, conversationId: String) = Result.success(
+            VistaAiConversationDetail(
+                conversation = VistaAiConversationSummary(id = conversationId, title = "گفتگوی قبلی"),
+                messages = emptyList(),
+            ),
+        )
+
+        override suspend fun deleteConversation(userId: String, conversationId: String) = Result.success(Unit)
+        override suspend fun sendFeedback(userId: String, messageId: String, rating: String) = Result.success(Unit)
+        override suspend fun extractAttachment(
+            userId: String,
+            filename: String,
+            mimeType: String,
+            bytes: ByteArray,
+        ) = Result.success(VistaAiAttachment(filename = filename, mimeType = mimeType))
+
+        override fun streamChat(userId: String, request: VistaAiChatRequest) = streamHandler(request)
+        override fun clearSessionForUser(userId: String?) = Unit
+    }
+
+    @Test
+    fun bootstrapLoadsModelsAndConversationsAndStreamsChat() = runTest {
+        val vm = VistaAiViewModel(FakeVistaAiRepository())
+        vm.ensureInitialized("u1")
+        advanceUntilIdle()
+
+        assertEquals(2, vm.uiState.value.models.size)
+        assertEquals("auto", vm.uiState.value.selectedModelId)
+
+        vm.sendMessage("سلام")
+        advanceUntilIdle()
+
+        val msgs = vm.uiState.value.messages
+        assertEquals(2, msgs.size)
+        assertEquals("سلام", msgs[0].content)
+        assertEquals("سلام ویستا!", msgs[1].content)
+        assertEquals("c2", vm.uiState.value.activeConversationId)
+        assertFalse(vm.uiState.value.isStreaming)
+    }
+
+    @Test
+    fun selectingLockedModelOpensWebsiteUpgradeNotice() = runTest {
+        val vm = VistaAiViewModel(FakeVistaAiRepository())
+        vm.ensureInitialized("u1")
+        advanceUntilIdle()
+
+        val lockedModel = vm.uiState.value.models.first { it.locked }
+        vm.selectModel(lockedModel)
+
+        assertEquals("auto", vm.uiState.value.selectedModelId)
+        val notice = vm.uiState.value.limitNotice
+        assertNotNull(notice)
+        assertEquals(VistaAiLimitReason.LockedModel, notice!!.reasonType)
+        assertEquals(VISTA_AI_UPGRADE_URL, notice.websiteUrl)
+        assertTrue(notice.message.contains("پرو"))
+
+        vm.dismissLimitNotice()
+        assertNull(vm.uiState.value.limitNotice)
+    }
+
+    @Test
+    fun quotaExceededStreamErrorOpensLimitNoticeWithWebsiteUrl() = runTest {
+        val repo = FakeVistaAiRepository(
+            streamHandler = {
+                flow {
+                    emit(VistaAiStreamEvent.Error("سهمیه شما تمام شده است", code = "quota_exceeded"))
+                }
+            },
+        )
+        val vm = VistaAiViewModel(repo)
+        vm.ensureInitialized("u1")
+        advanceUntilIdle()
+
+        vm.sendMessage("سوال تست")
+        advanceUntilIdle()
+
+        val notice = vm.uiState.value.limitNotice
+        assertNotNull(notice)
+        assertEquals(VistaAiLimitReason.QuotaExceeded, notice!!.reasonType)
+        assertEquals(VISTA_AI_UPGRADE_URL, notice.websiteUrl)
+        assertTrue(vm.uiState.value.messages.last().isError)
+        assertEquals("quota_exceeded", vm.uiState.value.messages.last().errorCode)
+    }
+
+    @Test
+    fun stopStreamingCancelsActiveStreamCleanly() = runTest {
+        val repo = FakeVistaAiRepository(
+            streamHandler = {
+                flow {
+                    emit(VistaAiStreamEvent.Delta("بخشی از پاسخ"))
+                    awaitCancellation()
+                }
+            },
+        )
+        val vm = VistaAiViewModel(repo)
+        vm.ensureInitialized("u1")
+        advanceUntilIdle()
+
+        vm.sendMessage("ادامه بده")
+        testScheduler.runCurrent()
+        assertTrue(vm.uiState.value.isStreaming)
+
+        vm.stopStreaming()
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isStreaming)
+        assertEquals("بخشی از پاسخ", vm.uiState.value.messages.last().content)
+    }
+}

@@ -687,12 +687,7 @@ class OfflineFirstFeedRepository @Inject constructor(
         when {
             response.isSuccessful && body != null -> body
             response.code() == 404 -> null
-            else -> {
-                val raw = response.errorBody()?.string().orEmpty()
-                val msg = ir.coffevista.vista_native.core.network.BackendErrorParser.parse(raw).message
-                    ?: "دریافت وضعیت اسپرینت ناموفق بود"
-                throw IllegalStateException(msg)
-            }
+            else -> throw IllegalStateException(parseSprintError(response, "دریافت وضعیت اسپرینت ناموفق بود"))
         }
     }
 
@@ -714,10 +709,7 @@ class OfflineFirstFeedRepository @Inject constructor(
         if (response.isSuccessful && body != null) {
             body
         } else {
-            val raw = response.errorBody()?.string().orEmpty()
-            val msg = ir.coffevista.vista_native.core.network.BackendErrorParser.parse(raw).message
-                ?: "ایجاد اتاق اسپرینت ناموفق بود"
-            throw IllegalStateException(msg)
+            throw IllegalStateException(parseSprintError(response, "ایجاد اتاق اسپرینت ناموفق بود"))
         }
     }
 
@@ -727,10 +719,21 @@ class OfflineFirstFeedRepository @Inject constructor(
         if (response.isSuccessful && body != null) {
             body
         } else {
-            val raw = response.errorBody()?.string().orEmpty()
-            val msg = ir.coffevista.vista_native.core.network.BackendErrorParser.parse(raw).message
-                ?: "پیوستن به اتاق اسپرینت ناموفق بود"
-            throw IllegalStateException(msg)
+            throw IllegalStateException(parseSprintError(response, "پیوستن به اتاق اسپرینت ناموفق بود"))
+        }
+    }
+
+    private fun parseSprintError(response: retrofit2.Response<*>, fallback: String): String {
+        val raw = response.errorBody()?.string().orEmpty()
+        val parsed = ir.coffevista.vista_native.core.network.BackendErrorParser.parse(raw).message
+        val normalized = parsed?.trim().orEmpty()
+        val isGenericServerError = response.code() >= 500 ||
+            normalized.equals("internal server error", ignoreCase = true) ||
+            normalized.equals("internal_error", ignoreCase = true)
+        return when {
+            isGenericServerError -> "سرویس اتاق اسپرینت موقتاً در دسترس نیست"
+            normalized.isNotBlank() -> normalized
+            else -> fallback
         }
     }
 

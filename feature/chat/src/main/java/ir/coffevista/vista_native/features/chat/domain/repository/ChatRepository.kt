@@ -1,6 +1,7 @@
 package ir.coffevista.vista_native.features.chat.domain.repository
 
 import ir.coffevista.vista_native.features.chat.domain.model.AudioPinRange
+import ir.coffevista.vista_native.features.chat.domain.model.MicroContractEvent
 import ir.coffevista.vista_native.features.chat.domain.model.MicroContractPayload
 import ir.coffevista.vista_native.features.chat.domain.model.SprintRoomPayload
 import ir.coffevista.vista_native.features.chat.domain.model.SprintSummaryPayload
@@ -139,6 +140,12 @@ interface ChatRepository {
         action: String = "create",
     ): ChatResult<Message> =
         ChatResult.Failure("ارسال قول‌نامه در دسترس نیست", false)
+    suspend fun getContractWebViewUrl(contractId: String): ChatResult<String> =
+        ChatResult.Failure("دریافت لینک نسخه چاپی در دسترس نیست", false)
+    suspend fun getContractEvents(contractId: String): ChatResult<List<MicroContractEvent>> =
+        ChatResult.Success(emptyList())
+    suspend fun getContractTerminationCanonical(contractId: String): ChatResult<String> =
+        ChatResult.Failure("اطلاعات اقاله در دسترس نیست", false)
     suspend fun getConversationSprintRoom(conversationId: String): ChatResult<SprintRoomPayload?> =
         ChatResult.Success(null)
     suspend fun createGroupSprintRoom(

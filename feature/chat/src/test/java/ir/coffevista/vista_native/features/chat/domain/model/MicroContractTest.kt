@@ -29,6 +29,7 @@ class MicroContractTest {
             keyPair = partyAKeys,
             contractId = "contract-1",
             nowEpochMillis = 1_799_000_000_000L,
+            category = MicroContractPayload.CATEGORY_FREELANCE,
         )
 
         assertEquals(MicroContractPayload.STATUS_PENDING, draft.status)
@@ -46,6 +47,26 @@ class MicroContractTest {
         assertTrue(sealed.verifyPartyA())
         assertTrue(sealed.verifyPartyB())
         assertTrue(sealed.isCryptographicallyValid())
+    }
+
+    @Test
+    fun `createSignedDraft sanitizes hardcoded You placeholder for party names`() {
+        val keys = Ed25519Crypto.generateKeyPair()
+        val draft = MicroContractCodec.createSignedDraft(
+            conversationId = "conv-1",
+            partyAId = "user-a",
+            partyBId = "user-b",
+            partyAName = "شما",
+            partyBName = "سارا",
+            title = "تست نام",
+            terms = "تست جلوگیری از نمایش شما",
+            amountLabel = "",
+            dueAtEpochMillis = null,
+            dueAtJalali = "",
+            keyPair = keys,
+        )
+        assertEquals("طرف اول", draft.partyAName)
+        assertEquals("سارا", draft.partyBName)
     }
 
     @Test
@@ -77,43 +98,103 @@ class MicroContractTest {
     }
 
     @Test
-    fun `markCompleted transitions to completed only when both parties confirm`() {
+    fun `bilateral termination Ed25519 flow verifies and rejects tampering`() {
         val partyAKeys = Ed25519Crypto.generateKeyPair()
         val partyBKeys = Ed25519Crypto.generateKeyPair()
 
         val sealed = MicroContractCodec.counterSign(
             MicroContractCodec.createSignedDraft(
-                conversationId = "conv-1",
+                conversationId = "conv-t",
                 partyAId = "user-a",
                 partyBId = "user-b",
-                partyAName = "احمد",
-                partyBName = "سارا",
-                title = "تحویل پروژه",
-                terms = "طبق توافق",
-                amountLabel = "",
+                partyAName = "علی",
+                partyBName = "مریم",
+                title = "اجاره تجهیز فیلم‌برداری",
+                terms = "تحویل سالم در تهران",
+                amountLabel = "۸ میلیون تومان",
                 dueAtEpochMillis = null,
                 dueAtJalali = "",
                 keyPair = partyAKeys,
-                contractId = "contract-3",
-                nowEpochMillis = 1_000L,
-            ),
+                contractId = "contract-term-1",
+                nowEpochMillis = 1_799_000_000_000L,
+            ).copy(trackingCode = "VST-1405-K7M4-P9Q2"),
             partyBKeys,
-            nowEpochMillis = 2_000L,
+            nowEpochMillis = 1_799_000_100_000L,
         )
 
-        val aDone = MicroContractCodec.markCompleted(sealed, actorId = "user-a", nowEpochMillis = 3_000L)
-        assertTrue(aDone.partyACompleted)
-        assertFalse(aDone.partyBCompleted)
-        assertEquals(MicroContractPayload.STATUS_SEALED, aDone.status)
+        val requested = MicroContractCodec.requestTermination(
+            contract = sealed,
+            requesterId = "user-a",
+            reason = "لغو پروژه و توافق کامل دو طرف",
+            keyPair = partyAKeys,
+            nowEpochMillis = 1_799_000_500_000L,
+        )
+        assertEquals(MicroContractPayload.STATUS_TERMINATION_REQUESTED, requested.status)
+        assertTrue(requested.verifyTerminationReq())
+        assertFalse(requested.verifyTerminationConfirm())
 
-        val bothDone = MicroContractCodec.markCompleted(aDone, actorId = "user-b", nowEpochMillis = 4_000L)
-        assertTrue(bothDone.partyACompleted)
-        assertTrue(bothDone.partyBCompleted)
-        assertEquals(MicroContractPayload.STATUS_COMPLETED, bothDone.status)
+        val cancelled = MicroContractCodec.cancelTermination(requested, nowEpochMillis = 1_799_000_600_000L)
+        assertEquals(MicroContractPayload.STATUS_SEALED, cancelled.status)
+        assertNull(cancelled.terminationRequestedBy)
+
+        val terminated = MicroContractCodec.confirmTermination(
+            contract = requested,
+            keyPair = partyBKeys,
+            nowEpochMillis = 1_799_000_700_000L,
+        )
+        assertEquals(MicroContractPayload.STATUS_TERMINATED, terminated.status)
+        assertTrue(terminated.verifyTerminationReq())
+        assertTrue(terminated.verifyTerminationConfirm())
+        assertTrue(terminated.isCryptographicallyValid())
+
+        val tamperedTerm = terminated.copy(terminationReason = "دلیل دستکاری شده")
+        assertFalse(tamperedTerm.verifyTerminationReq())
+        assertFalse(tamperedTerm.verifyTerminationConfirm())
+        assertFalse(tamperedTerm.isCryptographicallyValid())
     }
 
     @Test
-    fun `tryParse and resolveLatestStates pick newest verified contract frame`() {
+    fun `withdraw reject dispute and v1 backward compatibility work cleanly`() {
+        val keys = Ed25519Crypto.generateKeyPair()
+        val draft = MicroContractCodec.createSignedDraft(
+            conversationId = "conv-1",
+            partyAId = "user-a",
+            partyBId = "user-b",
+            partyAName = "احمد",
+            partyBName = "سارا",
+            title = "تحویل پروژه",
+            terms = "طبق توافق",
+            amountLabel = "",
+            dueAtEpochMillis = null,
+            dueAtJalali = "",
+            keyPair = keys,
+            contractId = "contract-3",
+            nowEpochMillis = 1_000L,
+        )
+
+        val withdrawn = MicroContractCodec.markWithdrawn(draft, 2_000L)
+        assertEquals(MicroContractPayload.STATUS_WITHDRAWN, withdrawn.status)
+
+        val rejected = MicroContractCodec.markRejected(draft, reason = "نیاز به اصلاح مبلغ", nowEpochMillis = 3_000L)
+        assertEquals(MicroContractPayload.STATUS_REJECTED, rejected.status)
+        assertEquals("نیاز به اصلاح مبلغ", rejected.rejectionReason)
+
+        val disputed = MicroContractCodec.markDisputed(draft, actorId = "user-b", reason = "تاخیر در تحویل خروجی", nowEpochMillis = 4_000L)
+        assertEquals(MicroContractPayload.STATUS_DISPUTED, disputed.status)
+        assertEquals("تاخیر در تحویل خروجی", disputed.disputeReason)
+
+        // Legacy v1 JSON without tracking_code/category/termination fields must parse cleanly
+        val legacyJson = """
+            {"type":"micro_contract","id":"legacy-1","conversation_id":"conv-1","party_a_id":"user-a","party_b_id":"user-b","title":"قولنامه قدیمی","terms":"شرایط نسخه یک","party_a_pubkey":"${draft.partyAPubKey}","party_a_signature":"${draft.partyASignature}","party_a_signed_at":1000,"status":"pending"}
+        """.trimIndent()
+        val parsedLegacy = MicroContractCodec.tryParse(legacyJson)
+        assertNotNull(parsedLegacy)
+        assertEquals("", parsedLegacy?.trackingCode)
+        assertEquals(MicroContractPayload.CATEGORY_GENERAL, parsedLegacy?.category)
+    }
+
+    @Test
+    fun `tryParse resolveLatestStates and resolveOriginMessageKeys compress event frames`() {
         val partyAKeys = Ed25519Crypto.generateKeyPair()
         val partyBKeys = Ed25519Crypto.generateKeyPair()
 
@@ -131,7 +212,7 @@ class MicroContractTest {
             keyPair = partyAKeys,
             contractId = "contract-4",
             nowEpochMillis = 1_000L,
-        )
+        ).copy(trackingCode = "VST-1405-AAAA-BBBB")
         val sealed = MicroContractCodec.counterSign(draft, partyBKeys, nowEpochMillis = 5_000L)
 
         val serializedDraft = MicroContractCodec.serialize(draft)
@@ -140,22 +221,8 @@ class MicroContractTest {
         assertNull(SharedPostParser.tryParse(serializedDraft))
         assertNull(MicroContractCodec.tryParse("""{"text":"hello"}"""))
 
+        // Android message lists are newest-first
         val messages = listOf(
-            Message(
-                accountId = "acc-1",
-                conversationId = "conv-1",
-                clientId = "m1",
-                serverId = "s1",
-                senderId = "user-a",
-                content = MessageContent.Structured(
-                    kind = MicroContractPayload.TYPE_MICRO_CONTRACT,
-                    payload = serializedDraft,
-                ),
-                transportType = MicroContractPayload.TYPE_MICRO_CONTRACT,
-                createdAtEpochMillis = 1_000L,
-                status = MessageStatus.SENT,
-                isMine = true,
-            ),
             Message(
                 accountId = "acc-1",
                 conversationId = "conv-1",
@@ -171,11 +238,29 @@ class MicroContractTest {
                 status = MessageStatus.SENT,
                 isMine = false,
             ),
+            Message(
+                accountId = "acc-1",
+                conversationId = "conv-1",
+                clientId = "m1",
+                serverId = "s1",
+                senderId = "user-a",
+                content = MessageContent.Structured(
+                    kind = MicroContractPayload.TYPE_MICRO_CONTRACT,
+                    payload = serializedDraft,
+                ),
+                transportType = MicroContractPayload.TYPE_MICRO_CONTRACT,
+                createdAtEpochMillis = 1_000L,
+                status = MessageStatus.SENT,
+                isMine = true,
+            ),
         )
 
         val resolved = MicroContractCodec.resolveLatestStates(messages)
+        val origins = MicroContractCodec.resolveOriginMessageKeys(messages)
         assertEquals(1, resolved.size)
         assertEquals(MicroContractPayload.STATUS_SEALED, resolved["contract-4"]?.status)
+        assertEquals("VST-1405-AAAA-BBBB", resolved["contract-4"]?.trackingCode)
         assertTrue(resolved["contract-4"]?.verifyPartyB() == true)
+        assertEquals(messages[1].stableKey, origins["contract-4"])
     }
 }

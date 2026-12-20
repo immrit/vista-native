@@ -65,9 +65,13 @@ import ir.coffevista.vista_native.features.chat.presentation.components.VoicePin
 import ir.coffevista.vista_native.features.chat.presentation.components.VoicePinReplySheet
 import ir.coffevista.vista_native.features.chat.presentation.components.AudioSliceMiniWaveform
 import ir.coffevista.vista_native.features.chat.presentation.components.AudioSliceQuoteCard
+import ir.coffevista.vista_native.features.chat.presentation.components.ActiveContractQuickStrip
+import ir.coffevista.vista_native.features.chat.presentation.components.ContractActionSheetMode
 import ir.coffevista.vista_native.features.chat.presentation.components.CreateMicroContractSheet
 import ir.coffevista.vista_native.features.chat.presentation.components.MicroContractBubble
+import ir.coffevista.vista_native.features.chat.presentation.components.MicroContractEventPill
 import ir.coffevista.vista_native.features.chat.presentation.components.MicroContractReceiptSheet
+import ir.coffevista.vista_native.features.chat.presentation.components.TerminateMicroContractSheet
 import ir.coffevista.vista_native.features.chat.presentation.components.CreateSprintRoomSheet
 import ir.coffevista.vista_native.features.chat.presentation.components.SprintRoomBubble
 import ir.coffevista.vista_native.features.chat.presentation.components.SprintRoomPinnedHeader
@@ -1773,6 +1777,9 @@ fun MessageDetailRoute(
         onRequestDuelPreview = viewModel::loadDuelPreview,
         onSessionAlertAction = viewModel::respondToSessionAlert,
         onSendMicroContract = viewModel::sendMicroContract,
+        onLoadContractEvents = viewModel::loadContractEvents,
+        onOpenContractWebPrint = viewModel::openContractWebPrint,
+        onFetchTerminationCanonical = viewModel::fetchContractTerminationCanonical,
         onCreateGroupSprint = viewModel::startGroupSprint,
         onSynthesizeSprintRoom = viewModel::synthesizeSprintRoom,
         onAcceptMessageRequest = viewModel::acceptMessageRequest,
@@ -1847,6 +1854,9 @@ fun MessageDetailScreen(
     onRequestDuelPreview: (String) -> Unit = {},
     onSessionAlertAction: (Message, String, String) -> Unit = { _, _, _ -> },
     onSendMicroContract: (MicroContractPayload, String) -> Unit = { _, _ -> },
+    onLoadContractEvents: (String) -> Unit = {},
+    onOpenContractWebPrint: (String, (String) -> Unit) -> Unit = { _, _ -> },
+    onFetchTerminationCanonical: (String, (String?) -> Unit) -> Unit = { _, cb -> cb(null) },
     onCreateGroupSprint: (String, String, Int) -> Unit = { _, _, _ -> },
     onSynthesizeSprintRoom: (SprintRoomPayload) -> Unit = {},
     onAcceptMessageRequest: () -> Unit = {},
@@ -2057,6 +2067,7 @@ fun MessageDetailScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var createContractSheetVisible by rememberSaveable { mutableStateOf(false) }
     var receiptContract by remember { mutableStateOf<MicroContractPayload?>(null) }
+    var contractActionTarget by remember { mutableStateOf<Pair<MicroContractPayload, ContractActionSheetMode>?>(null) }
     var createSprintRoomSheetVisible by rememberSaveable { mutableStateOf(false) }
     val activeSprintRoom = remember(state.serverSprintRoom, state.messages) {
         state.serverSprintRoom ?: SprintRoomCodec.resolveLatestActiveRoom(state.messages)
@@ -2065,8 +2076,19 @@ fun MessageDetailScreen(
     val latestContractsById = remember(state.messages) {
         MicroContractCodec.resolveLatestStates(state.messages)
     }
-    val myAccountId = remember(state.messages, state.conversation) {
-        state.messages.firstOrNull { it.accountId.isNotBlank() }?.accountId.orEmpty()
+    val originContractMessageKeys = remember(state.messages) {
+        MicroContractCodec.resolveOriginMessageKeys(state.messages)
+    }
+    val myAccountId = remember(state.currentUserId, state.messages) {
+        state.currentUserId.ifBlank {
+            state.messages.firstOrNull { it.accountId.isNotBlank() }?.accountId.orEmpty()
+        }
+    }
+    val myDisplayName = remember(state.currentUserDisplayName) {
+        state.currentUserDisplayName.takeUnless { it.isBlank() || it == "شما" } ?: "طرف اول"
+    }
+    LaunchedEffect(receiptContract?.id) {
+        receiptContract?.id?.let(onLoadContractEvents)
     }
     fun authenticateAndSign(onAuthenticated: () -> Unit) {
         val activity = context.findActivity() as? androidx.fragment.app.FragmentActivity
@@ -2895,7 +2917,11 @@ fun MessageDetailScreen(
                                                 audioTrackResolver = ::resolveAudioTrackForReplyTarget,
                                                 repliedWaveformResolver = ::resolveSlicedWaveformForReply,
                                                 latestContractsById = latestContractsById,
+                                                originContractMessageKeys = originContractMessageKeys,
                                                 currentUserId = myAccountId,
+                                                onJumpToContractOrigin = { originKey ->
+                                                    jumpToMessageWithHighlight(originKey)
+                                                },
                                                 onCounterSignContract = { contract ->
                                                     authenticateAndSign {
                                                         coroutineScope.launch {
@@ -2906,13 +2932,32 @@ fun MessageDetailScreen(
                                                     }
                                                 },
                                                 onRejectContract = { contract ->
-                                                    val rejected = MicroContractCodec.markRejected(contract)
-                                                    onSendMicroContract(rejected, "reject")
+                                                    contractActionTarget = contract to ContractActionSheetMode.REJECT_DRAFT
+                                                },
+                                                onWithdrawContract = { contract ->
+                                                    val withdrawn = MicroContractCodec.markWithdrawn(contract)
+                                                    onSendMicroContract(withdrawn, "withdraw")
                                                 },
                                                 onCompleteContract = { contract ->
                                                     val actor = myAccountId.ifBlank { contract.partyAId }
                                                     val updated = MicroContractCodec.markCompleted(contract, actor)
                                                     onSendMicroContract(updated, "complete")
+                                                },
+                                                onRequestContractTermination = { contract ->
+                                                    contractActionTarget = contract to ContractActionSheetMode.REQUEST_TERMINATION
+                                                },
+                                                onConfirmContractTermination = { contract ->
+                                                    contractActionTarget = contract to ContractActionSheetMode.CONFIRM_TERMINATION
+                                                },
+                                                onRejectContractTermination = { contract ->
+                                                    contractActionTarget = contract to ContractActionSheetMode.REJECT_TERMINATION
+                                                },
+                                                onCancelContractTermination = { contract ->
+                                                    val cancelled = MicroContractCodec.cancelTermination(contract)
+                                                    onSendMicroContract(cancelled, "terminate_cancel")
+                                                },
+                                                onDisputeContract = { contract ->
+                                                    contractActionTarget = contract to ContractActionSheetMode.DISPUTE
                                                 },
                                                 onOpenContractReceipt = { contract ->
                                                     receiptContract = contract
@@ -3860,6 +3905,27 @@ fun MessageDetailScreen(
                         onSynthesize = { room -> onSynthesizeSprintRoom(room) },
                     )
                 }
+                val activeActionableContract = remember(latestContractsById) {
+                    latestContractsById.values.firstOrNull {
+                        it.status == MicroContractPayload.STATUS_TERMINATION_REQUESTED ||
+                            it.status == MicroContractPayload.STATUS_PENDING
+                    }
+                }
+                if (state.conversation?.type == ConversationType.PRIVATE &&
+                    activeActionableContract != null &&
+                    !inSelectionMode &&
+                    !searchVisible
+                ) {
+                    ActiveContractQuickStrip(
+                        contract = activeActionableContract,
+                        onJump = {
+                            originContractMessageKeys[activeActionableContract.id]?.let(::jumpToMessageWithHighlight)
+                        },
+                        onOpenReceipt = {
+                            receiptContract = activeActionableContract
+                        },
+                    )
+                }
                 if (state.pinnedMessages.isNotEmpty()) {
                     PinnedMessagesBar(
                         glassState = chatGlassState,
@@ -3937,10 +4003,10 @@ fun MessageDetailScreen(
         CreateMicroContractSheet(
             visible = createContractSheetVisible,
             partnerName = conversationTitleFallback,
-            onCreateAndSign = { cTitle, cTerms, cAmount, cDueMs, cDueJalali ->
+            onCreateAndSign = { cCategory, cTitle, cTerms, cAmount, cDueMs, cDueJalali, cAttachName, cAttachHash ->
                 val convId = state.conversationId ?: return@CreateMicroContractSheet
                 val peerId = state.conversation?.peerId?.takeIf(String::isNotBlank) ?: convId
-                val actorId = myAccountId.ifBlank { "self" }
+                val actorId = myAccountId.ifBlank { return@CreateMicroContractSheet }
                 createContractSheetVisible = false
                 authenticateAndSign {
                     coroutineScope.launch {
@@ -3949,7 +4015,7 @@ fun MessageDetailScreen(
                             conversationId = convId,
                             partyAId = actorId,
                             partyBId = peerId,
-                            partyAName = "شما",
+                            partyAName = myDisplayName,
                             partyBName = conversationTitleFallback,
                             title = cTitle,
                             terms = cTerms,
@@ -3957,6 +4023,9 @@ fun MessageDetailScreen(
                             dueAtEpochMillis = cDueMs,
                             dueAtJalali = cDueJalali,
                             keyPair = kp,
+                            category = cCategory,
+                            attachmentName = cAttachName,
+                            attachmentSha256 = cAttachHash,
                         )
                         onSendMicroContract(draft, "create")
                     }
@@ -3966,7 +4035,76 @@ fun MessageDetailScreen(
         )
         MicroContractReceiptSheet(
             contract = receiptContract,
+            currentUserId = myAccountId,
+            events = receiptContract?.let { state.contractEvents[it.id] }.orEmpty(),
+            onOpenWebPrint = { contract ->
+                onOpenContractWebPrint(contract.id) { url ->
+                    runCatching {
+                        val intent = android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse(url),
+                        )
+                        context.startActivity(intent)
+                    }.onFailure {
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar("امکان باز کردن مرورگر وجود ندارد")
+                        }
+                    }
+                }
+            },
+            onRequestTermination = { c -> contractActionTarget = c to ContractActionSheetMode.REQUEST_TERMINATION },
+            onConfirmTermination = { c -> contractActionTarget = c to ContractActionSheetMode.CONFIRM_TERMINATION },
+            onDispute = { c -> contractActionTarget = c to ContractActionSheetMode.DISPUTE },
             onDismiss = { receiptContract = null },
+        )
+        TerminateMicroContractSheet(
+            contract = contractActionTarget?.first,
+            mode = contractActionTarget?.second,
+            onConfirm = { contract, mode, reason ->
+                contractActionTarget = null
+                val actorId = myAccountId.ifBlank { return@TerminateMicroContractSheet }
+                when (mode) {
+                    ContractActionSheetMode.REJECT_DRAFT -> {
+                        val rejected = MicroContractCodec.markRejected(contract, reason)
+                        onSendMicroContract(rejected, "reject")
+                    }
+                    ContractActionSheetMode.REQUEST_TERMINATION -> {
+                        authenticateAndSign {
+                            coroutineScope.launch {
+                                val kp = contractIdentityStore.getOrCreateKeyPair(actorId)
+                                val updated = MicroContractCodec.requestTermination(contract, actorId, reason, kp)
+                                onSendMicroContract(updated, "terminate_request")
+                            }
+                        }
+                    }
+                    ContractActionSheetMode.CONFIRM_TERMINATION -> {
+                        authenticateAndSign {
+                            onFetchTerminationCanonical(contract.id) { serverCanon ->
+                                coroutineScope.launch {
+                                    val kp = contractIdentityStore.getOrCreateKeyPair(actorId)
+                                    val updated = runCatching {
+                                        MicroContractCodec.confirmTermination(contract, kp, canonicalOverride = serverCanon)
+                                    }.getOrNull()
+                                    if (updated != null) {
+                                        onSendMicroContract(updated, "terminate_confirm")
+                                    } else {
+                                        snackbarHostState.showSnackbar("متن اقاله در دسترس نیست")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    ContractActionSheetMode.REJECT_TERMINATION -> {
+                        val updated = MicroContractCodec.rejectTermination(contract, reason)
+                        onSendMicroContract(updated, "terminate_reject")
+                    }
+                    ContractActionSheetMode.DISPUTE -> {
+                        val updated = MicroContractCodec.markDisputed(contract, actorId, reason)
+                        onSendMicroContract(updated, "dispute")
+                    }
+                }
+            },
+            onDismiss = { contractActionTarget = null },
         )
         if (createSprintRoomSheetVisible && state.conversation?.type == ConversationType.GROUP) {
             CreateSprintRoomSheet(
@@ -5095,10 +5233,18 @@ private fun MessageBubble(
     audioTrackResolver: (String?) -> ChatAudioTrack? = { null },
     repliedWaveformResolver: (String?, AudioPinRange) -> List<Float> = { _, _ -> emptyList() },
     latestContractsById: Map<String, MicroContractPayload> = emptyMap(),
+    originContractMessageKeys: Map<String, String> = emptyMap(),
     currentUserId: String = "",
+    onJumpToContractOrigin: (String) -> Unit = {},
     onCounterSignContract: (MicroContractPayload) -> Unit = {},
     onRejectContract: (MicroContractPayload) -> Unit = {},
+    onWithdrawContract: (MicroContractPayload) -> Unit = {},
     onCompleteContract: (MicroContractPayload) -> Unit = {},
+    onRequestContractTermination: (MicroContractPayload) -> Unit = {},
+    onConfirmContractTermination: (MicroContractPayload) -> Unit = {},
+    onRejectContractTermination: (MicroContractPayload) -> Unit = {},
+    onCancelContractTermination: (MicroContractPayload) -> Unit = {},
+    onDisputeContract: (MicroContractPayload) -> Unit = {},
     onOpenContractReceipt: (MicroContractPayload) -> Unit = {},
     onSynthesizeSprintRoom: (SprintRoomPayload) -> Unit = {},
     onBubbleBoundsInRootChanged: ((Rect) -> Unit)? = null,
@@ -5821,23 +5967,40 @@ private fun MessageBubble(
                         }
                     }
                 } else if (microContract != null) {
-                    Column(modifier = Modifier.align(AbsoluteAlignment.Right)) {
-                        MicroContractBubble(
-                            contract = microContract,
-                            currentUserId = currentUserId,
-                            isMine = message.isMine,
-                            onCounterSign = onCounterSignContract,
-                            onReject = onRejectContract,
-                            onMarkCompleted = onCompleteContract,
-                            onOpenReceipt = onOpenContractReceipt,
-                            shape = cardShape,
-                        )
-                        Box(
-                            Modifier
-                                .align(AbsoluteAlignment.Right)
-                                .padding(start = 8.dp, top = 4.dp, end = 8.dp, bottom = 2.dp),
-                        ) {
-                            metaFooter()
+                    val originKey = originContractMessageKeys[microContract.id]
+                    val isEventFrame = originKey != null && originKey != message.stableKey
+                    if (isEventFrame) {
+                        Box(modifier = Modifier.align(AbsoluteAlignment.Right)) {
+                            MicroContractEventPill(
+                                contract = microContract,
+                                onClick = { onJumpToContractOrigin(originKey) },
+                            )
+                        }
+                    } else {
+                        Column(modifier = Modifier.align(AbsoluteAlignment.Right)) {
+                            MicroContractBubble(
+                                contract = microContract,
+                                currentUserId = currentUserId,
+                                isMine = message.isMine,
+                                onCounterSign = onCounterSignContract,
+                                onReject = onRejectContract,
+                                onWithdraw = onWithdrawContract,
+                                onMarkCompleted = onCompleteContract,
+                                onRequestTermination = onRequestContractTermination,
+                                onConfirmTermination = onConfirmContractTermination,
+                                onRejectTermination = onRejectContractTermination,
+                                onCancelTermination = onCancelContractTermination,
+                                onDispute = onDisputeContract,
+                                onOpenReceipt = onOpenContractReceipt,
+                                shape = cardShape,
+                            )
+                            Box(
+                                Modifier
+                                    .align(AbsoluteAlignment.Right)
+                                    .padding(start = 8.dp, top = 4.dp, end = 8.dp, bottom = 2.dp),
+                            ) {
+                                metaFooter()
+                            }
                         }
                     }
                 } else if (sprintRoom != null) {

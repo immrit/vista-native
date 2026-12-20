@@ -1154,33 +1154,6 @@ internal fun CommentComposer(
                     vertical = if (glassState != null) 10.dp else 16.dp,
                 )
         ) {
-            if (editingComment == null && onAskVistaAi != null) {
-                val viuAccent = MaterialTheme.vistaColors.viuBlue
-                Surface(
-                    onClick = {
-                        haptics.tap()
-                        onAskVistaAi()
-                    },
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.vistaColors.viuBlueContainer,
-                    border = BorderStroke(0.8.dp, viuAccent.copy(alpha = 0.28f)),
-                    modifier = Modifier.padding(bottom = 8.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        VistaAiSparkleIcon(tint = viuAccent, modifier = Modifier.size(13.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = "از ویستا بپرس",
-                            color = viuAccent,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
-            }
             // Mention autocomplete chip row
             if (mentionMatch != null && availableMentions.isNotEmpty()) {
                 val matches = availableMentions.filter {

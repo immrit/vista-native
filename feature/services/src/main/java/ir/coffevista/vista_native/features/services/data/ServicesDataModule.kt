@@ -8,9 +8,12 @@ import ir.coffevista.vista_native.core.network.InternalApi
 import retrofit2.Retrofit
 import javax.inject.Singleton
 
+import ir.coffevista.vista_native.features.services.data.ai.DefaultVistaAiRepository
+import ir.coffevista.vista_native.features.services.data.ai.VistaAiRepository
 import ir.coffevista.vista_native.features.services.data.nearby.DefaultNearbyRepository
 import ir.coffevista.vista_native.features.services.data.nearby.NearbyApi
 import ir.coffevista.vista_native.features.services.data.nearby.NearbyRepository
+import ir.coffevista.vista_native.features.services.ui.ai.VistaAiWebViewRegistry
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -39,4 +42,14 @@ object ServicesDataModule {
     fun provideNearbyRepository(
         api: NearbyApi,
     ): NearbyRepository = DefaultNearbyRepository(api)
+
+    @Provides
+    @Singleton
+    fun provideVistaAiRepository(
+        servicesRepository: ServicesRepository,
+    ): VistaAiRepository = DefaultVistaAiRepository(servicesRepository).also { repo ->
+        VistaAiWebViewRegistry.registerSessionCleaner { userId ->
+            repo.clearSessionForUser(userId)
+        }
+    }
 }

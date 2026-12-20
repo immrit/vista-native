@@ -65,6 +65,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Memory
@@ -2014,6 +2015,7 @@ fun VistaFeedPostCard(
     onCommentClick: (String) -> Unit = {},
     onShareClick: () -> Unit = {},
     onAiAnalyzeClick: () -> Unit = {},
+    onStartSprintClick: (() -> Unit)? = null,
     onEditPost: () -> Unit = {},
     onDeletePost: () -> Unit = {},
     onReportPost: () -> Unit = {},
@@ -2226,6 +2228,7 @@ fun VistaFeedPostCard(
             onCommentClick = { onCommentClick(post.id) },
             onShareClick = onShareClick,
             onAiAnalyzeClick = onAiAnalyzeClick,
+            onStartSprintClick = onStartSprintClick,
             onEditPost = onEditPost,
             onDeletePost = onDeletePost,
             onReportPost = onReportPost,
@@ -2580,6 +2583,7 @@ private fun PostActionRow(
     onCommentClick: () -> Unit,
     onShareClick: () -> Unit,
     onAiAnalyzeClick: () -> Unit = {},
+    onStartSprintClick: (() -> Unit)? = null,
     onEditPost: () -> Unit,
     onDeletePost: () -> Unit,
     onReportPost: () -> Unit,
@@ -2804,6 +2808,16 @@ private fun PostActionRow(
                         onClick = onAiAnalyzeClick,
                     ),
                 )
+                if (onStartSprintClick != null) {
+                    add(
+                        VistaActionItem(
+                            label = "شروع اتاق اسپرینت گفتگو",
+                            icon = Icons.Rounded.Bolt,
+                            iconTint = Color(0xFFF0543B),
+                            onClick = onStartSprintClick,
+                        ),
+                    )
+                }
                 if (!isOwnPost) {
                     add(
                         VistaActionItem(

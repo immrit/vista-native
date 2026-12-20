@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.sp
 import ir.coffevista.vista_native.core.common.toPersianDigits
 import ir.coffevista.vista_native.core.designsystem.component.rememberVistaHaptics
 import ir.coffevista.vista_native.core.designsystem.motion.vistaPressScale
+import ir.coffevista.vista_native.core.designsystem.theme.vistaColors
 import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
 import ir.coffevista.vista_native.features.feed.data.PostSprintRoomDto
 import kotlinx.coroutines.delay
@@ -78,21 +79,21 @@ internal fun PostSprintRoomSection(
     onJoinRoom: (PostSprintRoomDto) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val isDark = isSystemInDarkTheme()
-    val cardBg = if (isDark) Color(0xFF151922) else Color(0xFFFFFFFF)
-    val hairline = if (isDark) Color(0x18FFFFFF) else Color(0x14000000)
-    val viuBlue = VistaBrandColors.ViuBlue
-    val coral = Color(0xFFF0543B)
-    val green = Color(0xFF10B981)
+    val tonalSurface = MaterialTheme.colorScheme.surfaceVariant
+    val hairline = MaterialTheme.colorScheme.outlineVariant
+    val inkPrimary = MaterialTheme.colorScheme.onSurface
+    val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
+    val coral = MaterialTheme.vistaColors.coral
+    val green = MaterialTheme.vistaColors.success
     val haptics = rememberVistaHaptics()
 
-    val room = sprintState.room
-    var remainingSeconds by rememberSaveable(room?.id, room?.remainingSeconds) {
-        mutableLongStateOf(room?.remainingSeconds ?: 0L)
+    val room = sprintState.room ?: return
+    var remainingSeconds by rememberSaveable(room.id, room.remainingSeconds) {
+        mutableLongStateOf(room.remainingSeconds)
     }
-    LaunchedEffect(room?.id, room?.status, room?.remainingSeconds) {
-        remainingSeconds = room?.remainingSeconds ?: 0L
-        while (room?.status == "active" && remainingSeconds > 0L) {
+    LaunchedEffect(room.id, room.status, room.remainingSeconds) {
+        remainingSeconds = room.remainingSeconds
+        while (room.status == "active" && remainingSeconds > 0L) {
             delay(1000L)
             remainingSeconds = (remainingSeconds - 1L).coerceAtLeast(0L)
         }
@@ -105,133 +106,46 @@ internal fun PostSprintRoomSection(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         when {
-            sprintState.isLoading && room == null -> {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = cardBg,
-                    border = BorderStroke(0.6.dp, hairline),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = viuBlue)
-                        Text(
-                            text = "در حال بررسی اتاق اسپرینت این پست...",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-
-            room == null -> {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = cardBg,
-                    border = BorderStroke(0.6.dp, hairline),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(coral.copy(alpha = 0.14f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.Rounded.Bolt, contentDescription = null, tint = coral, modifier = Modifier.size(20.dp))
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "اتاق اسپرینت گفتگو روی این پست",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = "یک گروه زمان‌دار بسازید تا اعضا روی همین پست بحث و توسط هوش مصنوعی جمع‌بندی کنند",
-                                fontSize = 11.sp,
-                                lineHeight = 16.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = viuBlue,
-                            modifier = Modifier
-                                .vistaPressScale()
-                                .clickable(enabled = !sprintState.isSubmitting) {
-                                    haptics.tap()
-                                    onOpenCreateSheet()
-                                },
-                        ) {
-                            Text(
-                                text = "شروع اسپرینت",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
             room.status == "active" && remainingSeconds > 0L -> {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = cardBg,
-                    border = BorderStroke(0.8.dp, coral.copy(alpha = 0.35f)),
+                    shape = RoundedCornerShape(16.dp),
+                    color = tonalSurface,
+                    border = BorderStroke(0.5.dp, hairline),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(coral.copy(alpha = 0.08f))
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(Icons.Rounded.Bolt, contentDescription = null, tint = coral, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.Bolt, contentDescription = null, tint = coral, modifier = Modifier.size(16.dp))
                             Text(
-                                text = "اتاق اسپرینت فعال روی این پست",
+                                text = "اتاق اسپرینت فعال",
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = coral,
+                                fontWeight = FontWeight.SemiBold,
+                                color = inkPrimary,
                                 modifier = Modifier.weight(1f),
                             )
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = coral.copy(alpha = 0.16f),
-                            ) {
-                                Text(
-                                    text = formatSprintRemainingText(remainingSeconds),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = coral,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                                )
-                            }
+                            Text(
+                                text = formatSprintRemainingText(remainingSeconds),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = inkSecondary,
+                            )
                         }
+                        HorizontalDivider(thickness = 0.5.dp, color = hairline)
                         Column(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text(
                                 text = room.topic,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = inkPrimary,
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -245,13 +159,13 @@ internal fun PostSprintRoomSection(
                                     Icon(
                                         Icons.Rounded.Groups,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        tint = inkSecondary,
                                         modifier = Modifier.size(15.dp),
                                     )
                                     Text(
                                         text = "${room.participantCount.toString().toPersianDigits()} مشارکت‌کننده • ${room.durationMinutes.toString().toPersianDigits()} دقیقه",
                                         fontSize = 11.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = inkSecondary,
                                     )
                                 }
                                 Button(
@@ -262,14 +176,14 @@ internal fun PostSprintRoomSection(
                                     enabled = !sprintState.isSubmitting,
                                     shape = RoundedCornerShape(12.dp),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = viuBlue,
-                                        contentColor = Color.White,
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
                                     ),
                                 ) {
                                     Text(
-                                        text = if (sprintState.isSubmitting) "در حال ورود…" else "ورود به اتاق اسپرینت",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        text = if (sprintState.isSubmitting) "در حال ورود…" else "ورود به اتاق",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                     )
                                 }
                             }
@@ -281,40 +195,40 @@ internal fun PostSprintRoomSection(
             else -> {
                 val summary = room.summary
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = cardBg,
-                    border = BorderStroke(0.8.dp, viuBlue.copy(alpha = 0.32f)),
+                    shape = RoundedCornerShape(16.dp),
+                    color = tonalSurface,
+                    border = BorderStroke(0.5.dp, hairline),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(viuBlue.copy(alpha = 0.08f))
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = viuBlue, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = inkSecondary, modifier = Modifier.size(16.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (summary?.usedAi == true) "جمع‌بندی هوش مصنوعی ویستا از اسپرینت قبلی" else "جمع‌بندی اسپرینت قبلی این پست",
+                                    text = if (summary?.usedAi == true) "جمع‌بندی هوشمند اسپرینت قبلی" else "جمع‌بندی اسپرینت قبلی",
                                     fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = viuBlue,
+                                    fontWeight = FontWeight.Medium,
+                                    color = inkSecondary,
                                 )
                                 Text(
                                     text = room.topic,
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = inkPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = hairline,
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(0.5.dp, hairline),
                                 modifier = Modifier
                                     .vistaPressScale()
                                     .clickable(enabled = !sprintState.isSubmitting) {
@@ -325,14 +239,15 @@ internal fun PostSprintRoomSection(
                                 Text(
                                     text = "اسپرینت جدید",
                                     fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = inkPrimary,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                 )
                             }
                         }
 
                         if (summary != null) {
+                            HorizontalDivider(thickness = 0.5.dp, color = hairline)
                             Column(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -340,9 +255,9 @@ internal fun PostSprintRoomSection(
                                 if (summary.overview.isNotBlank()) {
                                     Text(
                                         text = summary.overview,
-                                        fontSize = 12.5.sp,
-                                        lineHeight = 18.sp,
-                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontSize = 13.sp,
+                                        lineHeight = 20.sp,
+                                        color = inkPrimary.copy(alpha = 0.92f),
                                     )
                                 }
                                 summary.consensusPoints.forEach { pt ->
@@ -355,9 +270,9 @@ internal fun PostSprintRoomSection(
                                         )
                                         Text(
                                             text = pt,
-                                            fontSize = 12.sp,
-                                            lineHeight = 17.sp,
-                                            color = MaterialTheme.colorScheme.onSurface,
+                                            fontSize = 12.5.sp,
+                                            lineHeight = 19.sp,
+                                            color = inkPrimary,
                                         )
                                     }
                                 }
@@ -366,13 +281,13 @@ internal fun PostSprintRoomSection(
                                         Icon(
                                             Icons.Rounded.FormatQuote,
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            tint = inkSecondary,
                                             modifier = Modifier.padding(top = 2.dp).size(14.dp),
                                         )
                                         Text(
                                             text = quote,
-                                            fontSize = 11.5.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontSize = 12.sp,
+                                            color = inkSecondary,
                                         )
                                     }
                                 }
@@ -382,13 +297,14 @@ internal fun PostSprintRoomSection(
                                         Text(
                                             text = "• $action",
                                             fontSize = 12.sp,
-                                            lineHeight = 17.sp,
-                                            color = viuBlue,
+                                            lineHeight = 18.sp,
+                                            color = inkPrimary.copy(alpha = 0.88f),
                                         )
                                     }
                                 }
                             }
                         } else {
+                            HorizontalDivider(thickness = 0.5.dp, color = hairline)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -399,11 +315,12 @@ internal fun PostSprintRoomSection(
                                 Text(
                                     text = "زمان این اتاق به پایان رسیده است.",
                                     fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = inkSecondary,
                                 )
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
-                                    color = viuBlue.copy(alpha = 0.14f),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(0.5.dp, hairline),
                                     modifier = Modifier
                                         .vistaPressScale()
                                         .clickable(enabled = !sprintState.isSubmitting) {
@@ -414,8 +331,8 @@ internal fun PostSprintRoomSection(
                                     Text(
                                         text = "مشاهده گفتگو",
                                         fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = viuBlue,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = inkPrimary,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                     )
                                 }
@@ -425,15 +342,6 @@ internal fun PostSprintRoomSection(
                 }
             }
         }
-
-        if (!sprintState.error.isNullOrBlank()) {
-            Text(
-                text = sprintState.error,
-                fontSize = 11.5.sp,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
-        }
     }
 }
 
@@ -442,20 +350,22 @@ internal fun PostSprintRoomSection(
 internal fun CreatePostSprintSheet(
     initialExcerpt: String,
     isSubmitting: Boolean,
+    error: String? = null,
     onDismiss: () -> Unit,
     onSubmit: (topic: String, excerpt: String, durationMinutes: Int) -> Unit,
 ) {
-    val isDark = isSystemInDarkTheme()
     val haptics = rememberVistaHaptics()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val sheetSurface = if (isDark) Color(0xFF111215) else Color(0xFFF4F5F7)
-    val groupSurface = if (isDark) Color(0xFF1B1E24) else Color(0xFFFFFFFF)
-    val hairline = if (isDark) Color(0x18FFFFFF) else Color(0x14000000)
-    val viuBlue = VistaBrandColors.ViuBlue
-    val coral = Color(0xFFF0543B)
+    val sheetSurface = MaterialTheme.colorScheme.surface
+    val tonalSurface = MaterialTheme.colorScheme.surfaceVariant
+    val hairline = MaterialTheme.colorScheme.outlineVariant
+    val inkPrimary = MaterialTheme.colorScheme.onSurface
+    val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
 
     var topic by rememberSaveable { mutableStateOf("") }
-    var excerpt by rememberSaveable(initialExcerpt) { mutableStateOf(initialExcerpt.take(240)) }
+    var excerpt by rememberSaveable(initialExcerpt) {
+        mutableStateOf(trimExcerptAtWordBoundary(initialExcerpt, 200))
+    }
     var durationMinutes by rememberSaveable { mutableIntStateOf(60) }
 
     val durations = listOf(
@@ -492,43 +402,37 @@ internal fun CreatePostSprintSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 8.dp),
+                        .padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(coral.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Rounded.Bolt, contentDescription = null, tint = coral, modifier = Modifier.size(22.dp))
-                    }
-                    Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "ساخت اتاق اسپرینت برای این پست",
-                            fontSize = 15.5.sp,
+                            text = "اتاق اسپرینت",
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = inkPrimary,
                         )
                         Text(
-                            text = "یک گروه زمان‌دار اختصاصی ساخته می‌شود و علاقه‌مندان می‌توانند بپیوندند",
-                            fontSize = 11.5.sp,
-                            color = viuBlue,
+                            text = "ساخت گروه بحث زمان‌دار با جمع‌بندی هوشمند",
+                            fontSize = 12.sp,
+                            color = inkSecondary,
                         )
                     }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "بستن", modifier = Modifier.size(20.dp))
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "بستن",
+                            tint = inkSecondary,
+                            modifier = Modifier.size(21.dp),
+                        )
                     }
                 }
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
 
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = groupSurface,
-                    border = BorderStroke(0.6.dp, hairline),
+                    shape = RoundedCornerShape(16.dp),
+                    color = tonalSurface,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
@@ -536,10 +440,10 @@ internal fun CreatePostSprintSheet(
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                             Text(
-                                text = "موضوع بحث اسپرینت",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = viuBlue,
+                                text = "موضوع بحث",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = inkSecondary,
                             )
                             Spacer(Modifier.height(6.dp))
                             BasicTextField(
@@ -547,17 +451,17 @@ internal fun CreatePostSprintSheet(
                                 onValueChange = { if (it.length <= 120) topic = it },
                                 textStyle = TextStyle(
                                     fontSize = 14.5.sp,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color = inkPrimary,
                                     fontWeight = FontWeight.Medium,
                                 ),
-                                cursorBrush = SolidColor(viuBlue),
+                                cursorBrush = SolidColor(inkPrimary),
                                 modifier = Modifier.fillMaxWidth(),
                                 decorationBox = { inner ->
                                     if (topic.isEmpty()) {
                                         Text(
                                             text = "مثلاً: بررسی راهکارهای پیاده‌سازی این ایده",
                                             fontSize = 14.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                            color = inkSecondary.copy(alpha = 0.6f),
                                         )
                                     }
                                     inner()
@@ -567,27 +471,27 @@ internal fun CreatePostSprintSheet(
                         HorizontalDivider(thickness = 0.5.dp, color = hairline)
                         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                             Text(
-                                text = "خلاصه یا پیش‌زمینه پست",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = "پیش‌زمینه پست",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = inkSecondary,
                             )
                             Spacer(Modifier.height(6.dp))
                             BasicTextField(
                                 value = excerpt,
                                 onValueChange = { if (it.length <= 240) excerpt = it },
                                 textStyle = TextStyle(
-                                    fontSize = 13.sp,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 13.5.sp,
+                                    color = inkPrimary,
                                 ),
-                                cursorBrush = SolidColor(viuBlue),
+                                cursorBrush = SolidColor(inkPrimary),
                                 modifier = Modifier.fillMaxWidth(),
                                 decorationBox = { inner ->
                                     if (excerpt.isEmpty()) {
                                         Text(
-                                            text = "نکته اصلی پست برای شروع بحث گروهی...",
+                                            text = "نکته اصلی پست برای شروع بحث گروهی…",
                                             fontSize = 13.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                            color = inkSecondary.copy(alpha = 0.6f),
                                         )
                                     }
                                     inner()
@@ -597,57 +501,67 @@ internal fun CreatePostSprintSheet(
                     }
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(16.dp))
                 Text(
-                    text = "مدت زمان اسپرینت",
+                    text = "مدت زمان",
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = viuBlue,
+                    fontWeight = FontWeight.Medium,
+                    color = inkSecondary,
                     modifier = Modifier.padding(horizontal = 20.dp),
                 )
                 Spacer(Modifier.height(8.dp))
-                FlowRow(
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = tonalSurface,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    durations.forEach { (mins, label) ->
-                        val selected = durationMinutes == mins
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (selected) viuBlue else groupSurface,
-                            border = BorderStroke(0.6.dp, if (selected) viuBlue else hairline),
-                            modifier = Modifier
-                                .vistaPressScale()
-                                .clickable {
-                                    haptics.tap()
-                                    durationMinutes = mins
-                                },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        durations.forEach { (mins, label) ->
+                            val selected = durationMinutes == mins
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable {
+                                        haptics.tap()
+                                        durationMinutes = mins
+                                    },
                             ) {
-                                Icon(
-                                    Icons.Rounded.Timer,
-                                    contentDescription = null,
-                                    tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                                Text(
-                                    text = label,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                )
+                                Box(
+                                    modifier = Modifier.padding(vertical = 9.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimary else inkSecondary,
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
+                if (!error.isNullOrBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = error,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 18.dp),
+                    )
+                }
+
+                Spacer(Modifier.height(18.dp))
                 Button(
                     onClick = {
                         haptics.confirm()
@@ -656,20 +570,18 @@ internal fun CreatePostSprintSheet(
                     enabled = topic.trim().isNotEmpty() && !isSubmitting,
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = coral,
-                        contentColor = Color.White,
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                        .height(50.dp),
+                        .height(48.dp),
                 ) {
-                    Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (isSubmitting) "در حال ساخت گروه اسپرینت…" else "ساخت گروه و شروع اسپرینت",
+                        text = if (isSubmitting) "در حال ساخت…" else "ساخت گروه و شروع",
                         fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
             }
@@ -688,5 +600,17 @@ private fun formatSprintRemainingText(remainingSeconds: Long): String {
         "${h.toString().toPersianDigits()} ساعت و ${m.toString().toPersianDigits()} دقیقه"
     } else {
         "${mins.toString().padStart(2, '0').toPersianDigits()}:${secs.toString().padStart(2, '0').toPersianDigits()}"
+    }
+}
+
+private fun trimExcerptAtWordBoundary(text: String, maxChars: Int): String {
+    val clean = text.trim()
+    if (clean.length <= maxChars) return clean
+    val slice = clean.take(maxChars)
+    val lastSpace = slice.lastIndexOfAny(charArrayOf(' ', '\n', '\t'))
+    return if (lastSpace > maxChars / 2) {
+        slice.substring(0, lastSpace).trimEnd()
+    } else {
+        slice.trimEnd()
     }
 }
