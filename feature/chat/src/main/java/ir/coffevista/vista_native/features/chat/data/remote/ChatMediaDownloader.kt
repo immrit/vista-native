@@ -18,6 +18,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -42,7 +43,10 @@ class ChatMediaDownloader(
         fileName: String,
         mimeType: String?,
     ): DownloadTaskEntity {
-        require(remoteUrl.startsWith("https://") || remoteUrl.startsWith("http://")) { "نشانی دانلود فایل معتبر نیست" }
+        require(remoteUrl.startsWith("https://")) { "نشانی دانلود فایل باید با پروتکل امن HTTPS باشد" }
+        runCatching { validateSafeDownloadUrl(remoteUrl) }.onFailure {
+            throw IllegalArgumentException(it.message ?: "نشانی دانلود فایل معتبر نیست")
+        }
         val existing = dao.download(accountId, messageId)
         if (existing?.state == DownloadState.COMPLETE.name && existing.localPath?.let(::File)?.isFile == true) {
             return existing
@@ -192,9 +196,14 @@ class ChatMediaDownloader(
             }
             response.use { activeResponse ->
                 if (!activeResponse.isSuccessful) throw IOException("HTTP ${activeResponse.code}")
+                validateSafeDownloadUrl(activeResponse.request.url.toString())
                 val body = activeResponse.body ?: throw IOException("پاسخ دانلود خالی است")
                 val contentLength = body.contentLength().coerceAtLeast(0L)
                 val total = if (activeResponse.code == 206) received + contentLength else contentLength
+                if (total > MAX_DOWNLOAD_BYTES) {
+                    partFile.delete()
+                    throw IOException("حجم فایل بیش از سقف مجاز دانلود است")
+                }
                 row = row.copy(
                     receivedBytes = received,
                     totalBytes = total,
@@ -212,8 +221,13 @@ class ChatMediaDownloader(
                     while (true) {
                         val count = input.read(buffer)
                         if (count < 0) break
-                        output.write(buffer, 0, count)
                         received += count
+                        if (received > MAX_DOWNLOAD_BYTES) {
+                            output.flush()
+                            partFile.delete()
+                            throw IOException("حجم جریان دانلود از سقف مجاز فراتر رفت")
+                        }
+                        output.write(buffer, 0, count)
                         if (received - lastPersisted >= PROGRESS_STEP_BYTES) {
                             dao.advanceDownload(accountId, messageId, received, total, now())
                             lastPersisted = received
@@ -244,12 +258,55 @@ class ChatMediaDownloader(
     }
 
     private fun execute(accountId: String, messageId: String, url: String, offset: Long): okhttp3.Response {
+        validateSafeDownloadUrl(url)
         val request = Request.Builder().url(url).apply {
             if (offset > 0L) header("Range", "bytes=$offset-")
         }.build()
         val call = client.newCall(request)
         activeCalls[key(accountId, messageId)] = call
         return call.execute()
+    }
+
+    private fun validateSafeDownloadUrl(rawUrl: String) {
+        val parsed = rawUrl.toHttpUrlOrNull()
+            ?: throw IOException("آدرس دانلود نامعتبر است")
+        if (!parsed.isHttps) {
+            throw IOException("دانلود فایل تنها از طریق اتصال امن HTTPS مجاز است")
+        }
+        val host = parsed.host.lowercase()
+        if (host.isBlank() ||
+            host == "localhost" ||
+            host.endsWith(".local") ||
+            host.endsWith(".internal")
+        ) {
+            throw IOException("میزبان دانلود مجاز نیست")
+        }
+        val addresses = runCatching { java.net.InetAddress.getAllByName(host) }.getOrNull().orEmpty()
+        for (addr in addresses) {
+            if (addr.isAnyLocalAddress ||
+                addr.isLoopbackAddress ||
+                addr.isLinkLocalAddress ||
+                addr.isSiteLocalAddress ||
+                addr.isMulticastAddress ||
+                isCarrierGradeNatOrReservedIpv4(addr)
+            ) {
+                throw IOException("دانلود از آدرس شبکه داخلی مجاز نیست")
+            }
+        }
+    }
+
+    private fun isCarrierGradeNatOrReservedIpv4(address: java.net.InetAddress): Boolean {
+        val bytes = address.address
+        if (bytes.size != 4) return false
+        val b0 = bytes[0].toInt() and 0xFF
+        val b1 = bytes[1].toInt() and 0xFF
+        return b0 == 0 ||
+            b0 == 127 ||
+            b0 == 10 ||
+            (b0 == 100 && b1 in 64..127) ||
+            (b0 == 169 && b1 == 254) ||
+            (b0 == 172 && b1 in 16..31) ||
+            (b0 == 192 && b1 == 168)
     }
 
     private fun finalFile(row: DownloadTaskEntity, displayName: String): File {
@@ -262,6 +319,10 @@ class ChatMediaDownloader(
         row.localPath?.let(::File)?.delete()
         val directory = accountDirectory(row.accountId)
         directory.listFiles()?.filter { it.name.startsWith(sha256(row.messageId)) }?.forEach(File::delete)
+    }
+
+    suspend fun reconcileMissingFiles(accountId: String) {
+        cleanupCache(accountId, maxAgeMillis = null)
     }
 
     private suspend fun cleanupCache(accountId: String, maxAgeMillis: Long? = CACHE_MAX_AGE_MILLIS) {
@@ -305,6 +366,7 @@ class ChatMediaDownloader(
 
     private companion object {
         const val PROGRESS_STEP_BYTES = 64L * 1024L
+        const val MAX_DOWNLOAD_BYTES = 250L * 1024L * 1024L
         const val CACHE_MAX_AGE_MILLIS = 30L * 24L * 60L * 60L * 1_000L
     }
 }

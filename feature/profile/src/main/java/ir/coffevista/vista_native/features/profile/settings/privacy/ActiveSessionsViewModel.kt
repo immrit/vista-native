@@ -28,6 +28,15 @@ import java.time.temporal.ChronoUnit
 import java.util.Locale
 import javax.inject.Inject
 
+data class QrLoginConfirmationUiModel(
+    val token: String,
+    val deviceName: String = "دستگاه جدید ویستا",
+    val platform: String = "وب / دسکتاپ",
+    val ipAddress: String = "نامشخص",
+    val location: String = "موقعیت نامشخص",
+    val isLoadingPreview: Boolean = true,
+)
+
 data class ActiveSessionsUiState(
     val sessions: List<SessionItemUiModel> = emptyList(),
     val autoTerminateDays: Int = 180,
@@ -35,6 +44,7 @@ data class ActiveSessionsUiState(
     val isMutating: Boolean = false,
     val isSavingSettings: Boolean = false,
     val isApprovingQr: Boolean = false,
+    val pendingQrApproval: QrLoginConfirmationUiModel? = null,
     val errorMessage: String? = null,
     val feedbackMessage: String? = null,
 )
@@ -205,8 +215,87 @@ class ActiveSessionsViewModel @Inject constructor(
         }
     }
 
-    fun approveQrToken(rawQrContent: String, onSuccess: () -> Unit = {}) {
-        val cleanedToken = extractQrLoginToken(rawQrContent)
+    fun requestQrApproval(rawQrContent: String, allowRawManualCode: Boolean = false): Boolean {
+        val cleanedToken = extractQrLoginToken(rawQrContent, allowRawManualCode = allowRawManualCode)
+        if (cleanedToken.isBlank()) {
+            mutableUiState.update {
+                it.copy(feedbackMessage = "کد QR متعلق به ورود رسمی ویستا نیست")
+            }
+            return false
+        }
+        mutableUiState.update {
+            it.copy(
+                pendingQrApproval = QrLoginConfirmationUiModel(
+                    token = cleanedToken,
+                    isLoadingPreview = true,
+                ),
+                feedbackMessage = null,
+            )
+        }
+        viewModelScope.launch {
+            val previewResp = runCatching { api.previewQr(cleanedToken) }.getOrNull()
+            if (previewResp != null && previewResp.isSuccessful) {
+                val dto = previewResp.body()
+                val place = listOfNotNull(
+                    dto?.locationCity?.cleanPlaceToken(),
+                    dto?.locationCountry?.cleanPlaceToken(),
+                ).distinct().joinToString("، ").ifBlank { "موقعیت نامشخص" }
+                val platformLabel = when (dto?.platform?.trim()?.lowercase()) {
+                    "web" -> "نسخه وب ویستا"
+                    "android" -> "ویستا اندروید"
+                    "ios" -> "ویستا iOS"
+                    "desktop", "windows", "macos", "linux" -> "ویستا دسکتاپ"
+                    else -> dto?.platform?.takeIf(String::isNotBlank) ?: "وب / دسکتاپ"
+                }
+                mutableUiState.update { current ->
+                    val existing = current.pendingQrApproval ?: return@update current
+                    if (existing.token != cleanedToken) return@update current
+                    current.copy(
+                        pendingQrApproval = existing.copy(
+                            deviceName = dto?.deviceName?.takeIf(String::isNotBlank) ?: "دستگاه جدید ویستا",
+                            platform = platformLabel,
+                            ipAddress = dto?.ipAddress?.takeIf(String::isNotBlank) ?: "نامشخص",
+                            location = place,
+                            isLoadingPreview = false,
+                        ),
+                    )
+                }
+            } else if (previewResp != null && previewResp.code() in setOf(404, 410)) {
+                val errMsg = parseApiErrorMessage(previewResp.errorBody()?.string())
+                    ?: "این کد QR منقضی یا نامعتبر است"
+                mutableUiState.update {
+                    it.copy(pendingQrApproval = null, feedbackMessage = errMsg)
+                }
+            } else {
+                // Keep confirmation dialog open even if preview metadata is unavailable
+                mutableUiState.update { current ->
+                    val existing = current.pendingQrApproval ?: return@update current
+                    if (existing.token != cleanedToken) return@update current
+                    current.copy(pendingQrApproval = existing.copy(isLoadingPreview = false))
+                }
+            }
+        }
+        return true
+    }
+
+    fun dismissPendingQrApproval() {
+        mutableUiState.update { it.copy(pendingQrApproval = null) }
+    }
+
+    fun confirmPendingQrApproval(onSuccess: () -> Unit = {}) {
+        val pending = mutableUiState.value.pendingQrApproval ?: return
+        approveQrToken(pending.token, allowRawManualCode = true) {
+            mutableUiState.update { it.copy(pendingQrApproval = null) }
+            onSuccess()
+        }
+    }
+
+    fun approveQrToken(
+        rawQrContent: String,
+        allowRawManualCode: Boolean = false,
+        onSuccess: () -> Unit = {},
+    ) {
+        val cleanedToken = extractQrLoginToken(rawQrContent, allowRawManualCode = allowRawManualCode)
         if (cleanedToken.isBlank()) {
             mutableUiState.update { it.copy(feedbackMessage = "کد ورود نامعتبر است") }
             return
@@ -220,6 +309,7 @@ class ActiveSessionsViewModel @Inject constructor(
                 mutableUiState.update {
                     it.copy(
                         isApprovingQr = false,
+                        pendingQrApproval = null,
                         feedbackMessage = "دستگاه جدید با موفقیت متصل شد",
                     )
                 }
@@ -420,15 +510,42 @@ private fun String.cleanPlaceToken(): String? {
     return trimmed
 }
 
-private val QR_TOKEN_PARAM_REGEX = Regex("""(?:^|[?&])token=([^&\s]+)""", RegexOption.IGNORE_CASE)
+private val QR_TOKEN_PARAM_REGEX = Regex("""(?:^|[?&])(?:token|qr_token)=([^&\s]+)""", RegexOption.IGNORE_CASE)
+private val SAFE_OPAQUE_TOKEN_REGEX = Regex("""^[A-Za-z0-9._~-]{16,256}$""")
+private val TRUSTED_QR_SCHEMES = setOf("vista", "coffevista")
+private val TRUSTED_QR_HOSTS = setOf(
+    "cafevista.ir",
+    "www.cafevista.ir",
+    "web.cafevista.ir",
+    "app.cafevista.ir",
+    "coffevista.ir",
+    "www.coffevista.ir",
+)
 
-private fun extractQrLoginToken(raw: String): String {
+internal fun extractQrLoginToken(raw: String, allowRawManualCode: Boolean = false): String {
     val cleaned = raw.trim().trim('"', '\'').trim()
     if (cleaned.isEmpty()) return ""
-    val match = QR_TOKEN_PARAM_REGEX.find(cleaned) ?: return cleaned
-    val encoded = match.groupValues.getOrNull(1)?.trim().orEmpty()
-    if (encoded.isEmpty()) return cleaned
-    return runCatching {
-        java.net.URLDecoder.decode(encoded, "UTF-8").trim()
-    }.getOrDefault(encoded)
+    val lower = cleaned.lowercase(Locale.US)
+    val hasScheme = lower.contains("://")
+    if (hasScheme) {
+        val uri = runCatching { java.net.URI(cleaned) }.getOrNull() ?: return ""
+        val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
+        val host = uri.host?.lowercase(Locale.US).orEmpty()
+        val isTrustedScheme = scheme in TRUSTED_QR_SCHEMES
+        val isTrustedWeb = scheme == "https" && host in TRUSTED_QR_HOSTS
+        if (!isTrustedScheme && !isTrustedWeb) {
+            return ""
+        }
+        val query = uri.rawQuery.orEmpty()
+        val match = QR_TOKEN_PARAM_REGEX.find(query) ?: return ""
+        val encoded = match.groupValues.getOrNull(1)?.trim().orEmpty()
+        if (encoded.isEmpty()) return ""
+        val decoded = runCatching {
+            java.net.URLDecoder.decode(encoded, "UTF-8").trim()
+        }.getOrDefault(encoded)
+        return decoded.takeIf { SAFE_OPAQUE_TOKEN_REGEX.matches(it) }.orEmpty()
+    }
+    // Only accept a bare opaque token when the user explicitly typed/pasted it in manual entry.
+    if (!allowRawManualCode) return ""
+    return cleaned.takeIf { SAFE_OPAQUE_TOKEN_REGEX.matches(it) }.orEmpty()
 }

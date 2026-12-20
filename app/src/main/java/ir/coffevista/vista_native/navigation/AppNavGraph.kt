@@ -139,6 +139,7 @@ fun VistaApp(
     chatRepository: ChatRepository,
     servicesRepository: ServicesRepository,
     biometricAuthenticator: ir.coffevista.vista_native.core.security.BiometricAuthenticator? = null,
+    isBiometricLocked: Boolean = false,
     routedSharedContent: ir.coffevista.vista_native.share.RoutedSharedContent? = null,
     onSharedContentConsumed: (String) -> Unit = {},
     onCheckForUpdate: (() -> Unit)? = null,
@@ -176,6 +177,46 @@ fun VistaApp(
                 .localDatabaseWiper()
         }.getOrNull()
     }
+    val storyRepository = remember(appContext) {
+        runCatching {
+            EntryPointAccessors.fromApplication(appContext, ActiveSessionEntryPoint::class.java)
+                .storyRepository()
+        }.getOrNull()
+    }
+    val storyUploadManager = remember(appContext) {
+        runCatching {
+            EntryPointAccessors.fromApplication(appContext, ActiveSessionEntryPoint::class.java)
+                .storyUploadManager()
+        }.getOrNull()
+    }
+
+    suspend fun performFullAccountWipe(userId: String?, runBeforeClear: Boolean) {
+        if (runBeforeClear) {
+            runCatching { onBeforeClearSession() }
+        }
+        runCatching { storyUploadManager?.cancelAllPendingUploads() }
+        runCatching { storyRepository?.clearSessionCache() }
+        runCatching { sessionLifecycleManager?.clearLocalSession() }
+        runCatching(sessionStore::clear)
+        if (!userId.isNullOrBlank()) {
+            runCatching { feedRepository.clearAccount(userId) }
+            runCatching { userProfileRepository.clearAccount(userId) }
+            runCatching { searchRepository.clearHistory(userId) }
+            runCatching { chatRepository.clearAccount(userId) }
+        }
+        runCatching {
+            withContext(Dispatchers.IO) {
+                localDatabaseWiper?.clearAllTables()
+            }
+        }
+        withContext(Dispatchers.Main.immediate) {
+            runCatching {
+                VistaAiWebViewRegistry.clearForUser(userId)
+            }
+            authenticationStateOwner.signOut()
+            shellDeepLinkRequest = null
+        }
+    }
 
     LaunchedEffect(authState, locationPrewarmService) {
         val service = locationPrewarmService ?: return@LaunchedEffect
@@ -208,9 +249,9 @@ fun VistaApp(
     LaunchedEffect(sessionTerminated) {
         if (sessionTerminated) {
             SystemGateMonitor.reportSessionTerminated(false)
-            sessionLifecycleManager?.clearLocalSession()
-            runCatching(sessionStore::clear)
-            authenticationStateOwner.signOut()
+            val currentUserId = (authState as? AuthenticationState.SignedIn)?.context?.userId
+                ?: sessionStore.read()?.userId
+            performFullAccountWipe(userId = currentUserId, runBeforeClear = false)
             navController.navigate(AppRoute.Authentication) {
                 popUpTo(0) { inclusive = true }
                 launchSingleTop = true
@@ -220,8 +261,9 @@ fun VistaApp(
 
     LaunchedEffect(isBanned, bannedReasonFa) {
         if (isBanned) {
-            runCatching(sessionStore::clear)
-            authenticationStateOwner.signOut()
+            val currentUserId = (authState as? AuthenticationState.SignedIn)?.context?.userId
+                ?: sessionStore.read()?.userId
+            performFullAccountWipe(userId = currentUserId, runBeforeClear = false)
             navController.navigate(AppRoute.Banned(bannedReasonFa)) {
                 popUpTo(0) { inclusive = true }
                 launchSingleTop = true
@@ -273,7 +315,8 @@ fun VistaApp(
         ),
     )
 
-    LaunchedEffect(deepLinkState) {
+    LaunchedEffect(deepLinkState, isBiometricLocked) {
+        if (isBiometricLocked) return@LaunchedEffect
         when (val delivery = deepLinkState) {
             is DeepLinkDeliveryState.Ready -> {
                 if (delivery.destination.kind.name == "PROFILE" &&
@@ -573,38 +616,8 @@ fun VistaApp(
                     onLogout = {
                         applicationScope.launch {
                             // Unregister FCM token while the authenticated JWT is still valid,
-                            // then revoke the shared session before feature cleanup.
-                            runCatching { onBeforeClearSession() }
-                            sessionStore.clear()
-                            runCatching {
-                                feedRepository.clearAccount(signedIn.context.userId)
-                            }
-                            runCatching {
-                                userProfileRepository.clearAccount(signedIn.context.userId)
-                            }
-                            runCatching {
-                                searchRepository.clearHistory(signedIn.context.userId)
-                            }
-                            runCatching {
-                                chatRepository.clearAccount(signedIn.context.userId)
-                            }
-                            runCatching {
-                                sessionLifecycleManager?.clearLocalSession()
-                            }
-                            runCatching {
-                                withContext(Dispatchers.IO) {
-                                    localDatabaseWiper?.clearAllTables()
-                                }
-                            }
-                            withContext(Dispatchers.Main.immediate) {
-                                runCatching {
-                                    VistaAiWebViewRegistry.clearForUser(signedIn.context.userId)
-                                }
-                            }
-                            withContext(Dispatchers.Main.immediate) {
-                                authenticationStateOwner.signOut()
-                                shellDeepLinkRequest = null
-                            }
+                            // then revoke the shared session and wipe all feature stores/DBs.
+                            performFullAccountWipe(userId = signedIn.context.userId, runBeforeClear = true)
                         }
                     },
                     onExitRequested = onExitRequested,
@@ -1594,4 +1607,6 @@ interface ActiveSessionEntryPoint {
     fun activeSessionLifecycleManager(): ActiveSessionLifecycleManager
     fun storyDynamicContextService(): ir.coffevista.vista_native.features.stories.data.StoryDynamicContextService
     fun localDatabaseWiper(): ir.coffevista.vista_native.core.database.LocalDatabaseWiper
+    fun storyRepository(): ir.coffevista.vista_native.features.stories.data.StoryRepository
+    fun storyUploadManager(): ir.coffevista.vista_native.features.stories.data.StoryUploadManager
 }

@@ -535,22 +535,74 @@ object MicroContractCodec {
         }.getOrNull()
     }
 
+    private val TERMINAL_STATUSES = setOf(
+        MicroContractPayload.STATUS_COMPLETED,
+        MicroContractPayload.STATUS_TERMINATED,
+        MicroContractPayload.STATUS_WITHDRAWN,
+        MicroContractPayload.STATUS_REJECTED,
+        MicroContractPayload.STATUS_EXPIRED,
+    )
+
+    private val SEALED_OR_LATER_STATUSES = setOf(
+        MicroContractPayload.STATUS_SEALED,
+        MicroContractPayload.STATUS_COMPLETED,
+        MicroContractPayload.STATUS_TERMINATION_REQUESTED,
+        MicroContractPayload.STATUS_TERMINATED,
+        MicroContractPayload.STATUS_DISPUTED,
+    )
+
+    private fun isAllowedTransition(prevStatus: String, nextStatus: String): Boolean {
+        if (prevStatus == nextStatus) return true
+        // Never allow reverting a sealed/terminated/completed contract back to pending/rejected/withdrawn
+        if (prevStatus in SEALED_OR_LATER_STATUSES && nextStatus !in SEALED_OR_LATER_STATUSES) {
+            return false
+        }
+        if (prevStatus == MicroContractPayload.STATUS_TERMINATED || prevStatus == MicroContractPayload.STATUS_COMPLETED) {
+            return false
+        }
+        return true
+    }
+
     /**
      * Resolves the latest cryptographically valid state for each contract ID across
      * all messages in a conversation, preserving tracking code and real party names.
      */
     fun resolveLatestStates(messages: List<Message>): Map<String, MicroContractPayload> {
-        val latest = HashMap<String, MicroContractPayload>()
-        for (msg in messages) {
+        val latest = HashMap<String, Pair<Long, MicroContractPayload>>()
+        for (msg in messages.sortedBy { it.createdAtEpochMillis }) {
             val raw = when (val c = msg.content) {
                 is MessageContent.Structured -> c.payload
                 is MessageContent.Text -> c.value
                 else -> null
             } ?: continue
             val parsed = tryParse(raw, msg.transportType) ?: continue
-            if (!parsed.verifyPartyA()) continue
-            val prev = latest[parsed.id]
-            if (prev == null || parsed.updatedAtEpochMillis >= prev.updatedAtEpochMillis) {
+            // Enforce full cryptographic validity for the claimed state (Party A + Party B + termination signatures).
+            if (!parsed.isCryptographicallyValid()) continue
+            // Reject cross-conversation contract replay.
+            if (parsed.conversationId.isNotBlank() && !parsed.conversationId.equals(msg.conversationId, ignoreCase = true)) {
+                continue
+            }
+            // Reject third-party spoofed frames from users who are neither Party A nor Party B.
+            if (msg.senderId.isNotBlank() &&
+                msg.senderId != "system" &&
+                msg.senderId != parsed.partyAId &&
+                (parsed.partyBId.isBlank() || msg.senderId != parsed.partyBId)
+            ) {
+                continue
+            }
+            val existingEntry = latest[parsed.id]
+            val prev = existingEntry?.second
+            if (prev != null) {
+                if (!isAllowedTransition(prev.status, parsed.status)) continue
+                // Never allow Party A's or Party B's identity keys to be swapped after signing.
+                if (prev.partyAPubKey != parsed.partyAPubKey) continue
+                if (!prev.partyBPubKey.isNullOrBlank() && parsed.partyBPubKey != prev.partyBPubKey) continue
+            }
+            val orderTs = msg.createdAtEpochMillis
+            if (existingEntry == null ||
+                orderTs > existingEntry.first ||
+                (orderTs == existingEntry.first && parsed.updatedAtEpochMillis >= prev!!.updatedAtEpochMillis)
+            ) {
                 val merged = parsed.copy(
                     trackingCode = parsed.trackingCode.ifBlank { prev?.trackingCode.orEmpty() },
                     partyAName = parsed.partyAName.takeUnless { it.isBlank() || it == "شما" }
@@ -560,10 +612,10 @@ object MicroContractCodec {
                         ?: prev?.partyBName.takeUnless { it.isNullOrBlank() || it == "شما" }
                         ?: "طرف دوم",
                 )
-                latest[parsed.id] = merged
+                latest[parsed.id] = orderTs to merged
             }
         }
-        return latest
+        return latest.mapValues { it.value.second }
     }
 
     /**

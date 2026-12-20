@@ -246,6 +246,11 @@ object FeedApiModule {
                 return remote.getComments(postId, limit, offset)
             }
 
+            override suspend fun getCommentCount(
+                postId: String,
+                count: Boolean,
+            ): CommentCountResponseDto = remote.getCommentCount(postId, count)
+
             override suspend fun createComment(request: CreateCommentRequestDto): CommentResponseDto =
                 remote.createComment(request)
 

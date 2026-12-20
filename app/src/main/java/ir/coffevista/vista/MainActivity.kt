@@ -351,6 +351,7 @@ class MainActivity : FragmentActivity() {
                                 chatRepository = chatRepository,
                                 servicesRepository = servicesRepository,
                                 biometricAuthenticator = biometricAuthenticator,
+                                isBiometricLocked = biometricUnlockRequired && sessionStore.isBiometricEnabled(),
                                 routedSharedContent = routedSharedContent,
                                 onSharedContentConsumed = { requestId ->
                                     if (routedSharedContent?.content?.requestId == requestId) {

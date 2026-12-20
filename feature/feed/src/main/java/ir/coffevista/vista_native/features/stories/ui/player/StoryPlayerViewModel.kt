@@ -24,7 +24,7 @@ class StoryPlayerViewModel @Inject constructor(
         get() = (authStateProvider.state.value as? AuthenticationState.SignedIn)?.context?.userId.orEmpty()
 
     fun markViewed(storyId: String) {
-        repository.markStoryAsViewed(storyId)
+        repository.markStoryAsViewed(storyId, currentUserId)
     }
 
     fun deleteStory(storyId: String) {

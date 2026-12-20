@@ -51,10 +51,30 @@ class DefaultServicesRepository(
     }
 
     override suspend fun findContacts(phoneNumbers: List<String>): List<ContactVistaUser> {
-        if (phoneNumbers.isEmpty()) return emptyList()
-        val response = api.findContacts(FindContactsRequestDto(phoneNumbers))
-            .bodyOrThrow("contacts_empty")
-        return response.users.map { it.toDomain() }
+        val cleaned = phoneNumbers
+            .asSequence()
+            .map(String::trim)
+            .filter(String::isNotEmpty)
+            .distinct()
+            .toList()
+        if (cleaned.isEmpty()) return emptyList()
+        val found = LinkedHashMap<String, ContactVistaUser>()
+        for (chunk in cleaned.chunked(CONTACTS_BATCH_SIZE)) {
+            val response = api.findContacts(FindContactsRequestDto(chunk))
+                .bodyOrThrow("contacts_empty")
+            response.users.forEach { dto ->
+                val domain = dto.toDomain()
+                if (domain.id.isNotBlank()) {
+                    found[domain.id] = domain
+                }
+            }
+        }
+        return found.values.toList()
+    }
+
+    private companion object {
+        // Matches vista-backend serviceshub handler max 100 phone numbers per batch
+        const val CONTACTS_BATCH_SIZE = 100
     }
 
     override suspend fun getTopGroups(): List<TopGroup> {

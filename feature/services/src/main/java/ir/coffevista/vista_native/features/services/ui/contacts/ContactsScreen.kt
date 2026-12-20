@@ -95,11 +95,19 @@ fun ContactsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
+    val consentPrefs = remember(context) {
+        context.getSharedPreferences("vista_contacts_sync_prefs", Context.MODE_PRIVATE)
+    }
+    var hasUploadConsent by remember(consentPrefs) {
+        mutableStateOf(consentPrefs.getBoolean("contacts_upload_consented", false))
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { isGranted ->
         if (isGranted) {
+            consentPrefs.edit().putBoolean("contacts_upload_consented", true).apply()
+            hasUploadConsent = true
             val contacts = queryDeviceContacts(context)
             viewModel.syncContacts(contacts)
         } else {
@@ -107,8 +115,8 @@ fun ContactsScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        if (ContextCompat.checkSelfPermission(
+    LaunchedEffect(hasUploadConsent) {
+        if (hasUploadConsent && ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.READ_CONTACTS,
             ) == PackageManager.PERMISSION_GRANTED
@@ -150,6 +158,8 @@ fun ContactsScreen(
                                         Manifest.permission.READ_CONTACTS,
                                     ) == PackageManager.PERMISSION_GRANTED
                                 ) {
+                                    consentPrefs.edit().putBoolean("contacts_upload_consented", true).apply()
+                                    hasUploadConsent = true
                                     val contacts = queryDeviceContacts(context)
                                     viewModel.syncContacts(contacts)
                                 } else {

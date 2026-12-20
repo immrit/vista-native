@@ -70,6 +70,12 @@ class PostLocationRegistry private constructor(
     @Synchronized
     fun snapshot(): Map<String, String> = HashMap(entries)
 
+    @Synchronized
+    fun clear() {
+        entries.clear()
+        runCatching { prefs?.edit()?.clear()?.apply() }
+    }
+
     private fun loadFromPrefs() {
         val raw = prefs?.getString(KEY_MAP, null)?.takeIf(String::isNotBlank) ?: return
         runCatching {

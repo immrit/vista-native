@@ -247,6 +247,20 @@ class MessagesViewModel @Inject constructor(
                 if (conversation?.type == ConversationType.SECRET) {
                     runCatching { repository.ensureSecretChatHandshake(conversationId) }
                     val autoDelete = runCatching { repository.getSecretAutoDeleteSeconds(conversationId) }.getOrDefault(0)
+                    if (autoDelete > 0) {
+                        val persistedEnabledAt = runCatching {
+                            repository.getSecretAutoDeleteEnabledAtMillis(conversationId)
+                        }.getOrDefault(0L)
+                        // Never allow 0L when timer is active: fallback to now so older
+                        // historical messages before timer activation are never retroactively wiped.
+                        autoDeleteEnabledAtEpochMillis = if (persistedEnabledAt > 0L) {
+                            persistedEnabledAt
+                        } else {
+                            System.currentTimeMillis()
+                        }
+                    } else {
+                        autoDeleteEnabledAtEpochMillis = 0L
+                    }
                     mutableState.update { it.copy(secretAutoDeleteSeconds = autoDelete) }
                     if (autoDelete > 0) {
                         scheduleSecretAutoDelete(mutableState.value.messages, autoDelete)
@@ -1461,46 +1475,33 @@ class MessagesViewModel @Inject constructor(
             autoDeleteJobs.clear()
             return
         }
+        val conversationId = mutableState.value.conversationId ?: return
+        val enabledAt = autoDeleteEnabledAtEpochMillis
+        if (enabledAt <= 0L) return
         val now = System.currentTimeMillis()
-        val currentIds = messages.mapTo(mutableSetOf()) { it.serverId ?: it.clientId }
-        val iterator = autoDeleteJobs.entries.iterator()
-        while (iterator.hasNext()) {
-            val entry = iterator.next()
-            if (!currentIds.contains(entry.key)) {
-                entry.value.cancel()
-                iterator.remove()
-            }
-        }
 
         for (message in messages) {
             val targetId = message.serverId ?: message.clientId
-            // Only apply auto-delete to messages created after the timer was enabled
-            if (autoDeleteEnabledAtEpochMillis > 0L && message.createdAtEpochMillis < autoDeleteEnabledAtEpochMillis) continue
-            if (message.status == MessageStatus.PENDING || message.status == MessageStatus.FAILED || autoDeleteJobs.containsKey(targetId)) continue
+            // Strictly apply auto-delete ONLY to messages created after the timer was enabled
+            if (message.createdAtEpochMillis < enabledAt) continue
+            if (message.status == MessageStatus.PENDING || message.status == MessageStatus.FAILED) continue
 
             // Auto-delete countdown starts when the message is read (MessageStatus.READ) or displayed
             val isReadOrSeen = message.status == MessageStatus.READ || !message.isMine
             if (!isReadOrSeen) continue
 
-            val baseTime = messageReadOrShownTimestamps.getOrPut(targetId) { now }
-            val expiresAt = baseTime + seconds * 1000L
-            val delayMs = expiresAt - now
-            if (delayMs <= 0L) {
-                viewModelScope.launch {
-                    runCatching { repository.deleteMessage(message, forEveryone = true) }
-                }
-            } else {
-                autoDeleteJobs[targetId] = viewModelScope.launch {
-                    try {
-                        delay(delayMs)
-                        autoDeleteJobs.remove(targetId)
-                        runCatching { repository.deleteMessage(message, forEveryone = true) }
-                    } catch (_: kotlinx.coroutines.CancellationException) {
-                        // ignore cancellation
-                    } catch (_: Exception) {
-                        // ignore failures
-                    }
-                }
+            viewModelScope.launch {
+                val expiresAt = repository.getOrSetSecretMessageExpiresAtMillis(
+                    conversationId = conversationId,
+                    messageId = targetId,
+                    seconds = seconds,
+                    nowMillis = now,
+                )
+                if (expiresAt <= 0L) return@launch
+                val delayMs = (expiresAt - System.currentTimeMillis()).coerceAtLeast(0L)
+                // Delegate deletion timer to repository scope so navigating away from
+                // the chat screen does NOT cancel self-destruct countdowns.
+                repository.scheduleSecretMessageDeletion(message, delayMs)
             }
         }
     }

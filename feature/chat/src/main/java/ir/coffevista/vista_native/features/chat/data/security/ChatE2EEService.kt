@@ -138,43 +138,45 @@ class ChatE2EEService(
     }
 
     /**
-     * Gets the stored peer public key for [conversationId].
+     * Gets the stored peer public key for [conversationId] or [peerId].
+     * Never reads own local key slot (`e2e_pub_*`) to avoid cross-account key collisions.
      */
     fun getPeerPublicKey(id: String): ByteArray? {
-        val b64 = prefs.getString("e2e_peer_pub_$id", null)
-            ?: prefs.getString("e2e_pub_$id", null)
-            ?: return null
+        val b64 = prefs.getString("e2e_peer_pub_$id", null) ?: return null
         return try {
-            Base64.decode(b64.trim(), Base64.DEFAULT)
+            Base64.decode(b64.trim(), Base64.DEFAULT).takeIf { it.size == X25519_KEY_LENGTH }
         } catch (_: Exception) {
             null
         }
     }
 
     /**
-     * Saves the peer public key for [conversationId] and optional [peerId].
+     * Saves the validated 32-byte peer X25519 public key for [conversationId] and optional [peerId].
+     * Rejects malformed or non-32-byte key material so invalid frames cannot break decryption.
      */
     fun savePeerPublicKey(
         conversationId: String,
         peerPublicKeyB64: String,
         peerId: String? = null,
         frameTimestampMillis: Long = 0L,
-    ) {
+    ): Boolean {
         val trimmed = peerPublicKeyB64.trim()
-        if (trimmed.isNotBlank()) {
-            val editor = prefs.edit().putString("e2e_peer_pub_$conversationId", trimmed)
-            if (frameTimestampMillis > 0L) {
-                val existingTs = prefs.getLong("e2e_peer_pub_ts_$conversationId", 0L)
-                if (frameTimestampMillis >= existingTs) {
-                    editor.putLong("e2e_peer_pub_ts_$conversationId", frameTimestampMillis)
-                }
+        if (trimmed.isBlank()) return false
+        val decoded = runCatching { Base64.decode(trimmed, Base64.DEFAULT) }.getOrNull()
+            ?.takeIf { it.size == X25519_KEY_LENGTH } ?: return false
+        val canonicalB64 = Base64.encodeToString(decoded, Base64.NO_WRAP)
+        val editor = prefs.edit().putString("e2e_peer_pub_$conversationId", canonicalB64)
+        if (frameTimestampMillis > 0L) {
+            val existingTs = prefs.getLong("e2e_peer_pub_ts_$conversationId", 0L)
+            if (frameTimestampMillis >= existingTs) {
+                editor.putLong("e2e_peer_pub_ts_$conversationId", frameTimestampMillis)
             }
-            if (!peerId.isNullOrBlank()) {
-                editor.putString("e2e_peer_pub_$peerId", trimmed)
-                editor.putString("e2e_pub_$peerId", trimmed)
-            }
-            editor.apply()
         }
+        if (!peerId.isNullOrBlank()) {
+            editor.putString("e2e_peer_pub_$peerId", canonicalB64)
+        }
+        editor.apply()
+        return true
     }
 
     fun savePeerPublicKey(
@@ -182,27 +184,66 @@ class ChatE2EEService(
         peerPublicKeyBytes: ByteArray,
         peerId: String? = null,
         frameTimestampMillis: Long = 0L,
-    ) {
+    ): Boolean {
+        if (peerPublicKeyBytes.size != X25519_KEY_LENGTH) return false
         val b64 = Base64.encodeToString(peerPublicKeyBytes, Base64.NO_WRAP)
-        savePeerPublicKey(conversationId, b64, peerId, frameTimestampMillis)
+        return savePeerPublicKey(conversationId, b64, peerId, frameTimestampMillis)
     }
 
     fun getSecretAutoDeleteSeconds(conversationId: String): Int {
         return prefs.getInt("secret_auto_delete_seconds_$conversationId", 0)
     }
 
-    fun setSecretAutoDeleteSeconds(conversationId: String, seconds: Int) {
+    fun getSecretAutoDeleteEnabledAtMillis(conversationId: String): Long {
+        return prefs.getLong("secret_auto_delete_enabled_at_ms_$conversationId", 0L)
+    }
+
+    fun setSecretAutoDeleteSeconds(conversationId: String, seconds: Int, enabledAtEpochMillis: Long = System.currentTimeMillis()) {
         if (seconds > 0) {
             prefs.edit()
                 .putInt("secret_auto_delete_seconds_$conversationId", seconds)
-                .putLong("secret_auto_delete_enabled_at_ms_$conversationId", System.currentTimeMillis())
+                .putLong("secret_auto_delete_enabled_at_ms_$conversationId", enabledAtEpochMillis)
                 .apply()
         } else {
-            prefs.edit()
+            val editor = prefs.edit()
                 .remove("secret_auto_delete_seconds_$conversationId")
                 .remove("secret_auto_delete_enabled_at_ms_$conversationId")
-                .apply()
+            val expPrefix = "secret_auto_delete_exp_${conversationId}_"
+            prefs.all.keys.forEach { key ->
+                if (key.startsWith(expPrefix)) editor.remove(key)
+            }
+            editor.apply()
         }
+    }
+
+    fun getOrSetSecretMessageExpiresAtMillis(
+        conversationId: String,
+        messageId: String,
+        seconds: Int,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): Long {
+        if (seconds <= 0 || conversationId.isBlank() || messageId.isBlank()) return 0L
+        val prefKey = "secret_auto_delete_exp_${conversationId}_$messageId"
+        val existing = prefs.getLong(prefKey, 0L)
+        if (existing > 0L) return existing
+        val expiresAt = nowMillis + seconds * 1000L
+        prefs.edit().putLong(prefKey, expiresAt).apply()
+        return expiresAt
+    }
+
+    fun clearSecretMessageExpiresAt(conversationId: String, messageId: String) {
+        if (conversationId.isBlank() || messageId.isBlank()) return
+        prefs.edit().remove("secret_auto_delete_exp_${conversationId}_$messageId").apply()
+    }
+
+    fun markGroupE2EEActive(groupId: String) {
+        if (groupId.isBlank()) return
+        prefs.edit().putBoolean("group_e2ee_active_$groupId", true).apply()
+    }
+
+    fun isGroupE2EEActive(groupId: String): Boolean {
+        if (groupId.isBlank()) return false
+        return prefs.getBoolean("group_e2ee_active_$groupId", false)
     }
 
     /**
@@ -919,7 +960,9 @@ class ChatE2EEService(
         signedPreKeySigB64: String,
     ): Boolean {
         val cleanSigKey = signingKeyB64.trim()
-        if (cleanSigKey.isEmpty()) return true // Legacy peer without Ed25519 signing key yet
+        // Fail-closed: an unsigned PreKey bundle (empty signing key) must never
+        // bypass Ed25519 authenticity verification.
+        if (cleanSigKey.isEmpty()) return false
         val idBytes = runCatching { Base64.decode(identityKeyB64.trim(), Base64.DEFAULT) }.getOrNull()
             ?.takeIf { it.size == X25519_KEY_LENGTH } ?: return false
         val spkBytes = runCatching { Base64.decode(signedPreKeyB64.trim(), Base64.DEFAULT) }.getOrNull()
@@ -939,15 +982,32 @@ class ChatE2EEService(
         }
         val tofuKey = "e2e_peer_sig_tofu_${accountId}_$peerUserId"
         val canonicalPin = Base64.encodeToString(pubBytes, Base64.NO_WRAP)
-        prefs.edit().putString(tofuKey, canonicalPin).apply()
+        val existingPin = prefs.getString(tofuKey, null)?.trim()
+        if (!existingPin.isNullOrEmpty() && existingPin != canonicalPin) {
+            android.util.Log.w(
+                "VistaChatE2EE",
+                "TOFU PIN MISMATCH for peer $peerUserId: rejecting silent signing key swap",
+            )
+            return false
+        }
+        if (existingPin == null) {
+            prefs.edit().putString(tofuKey, canonicalPin).apply()
+        }
         return true
     }
 
     fun clearAccountKeys(accountId: String) {
         if (accountId.isBlank()) return
+        val sessionPrefixes = listOf(
+            "e2e_peer_pub_",
+            "e2e_notice_",
+            "secret_auto_delete_",
+            "group_sender_key_",
+            "group_e2ee_active_",
+        )
         val editor = prefs.edit()
         prefs.all.keys.forEach { key ->
-            if (key.contains(accountId)) {
+            if (key.contains(accountId) || sessionPrefixes.any { key.startsWith(it) }) {
                 editor.remove(key)
             }
         }

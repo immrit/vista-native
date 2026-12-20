@@ -126,8 +126,16 @@ interface ChatRepository {
         ChatResult.Success(Unit)
     suspend fun computeSecretSafetyNumber(conversationId: String): String? = null
     suspend fun getSecretAutoDeleteSeconds(conversationId: String): Int = 0
+    suspend fun getSecretAutoDeleteEnabledAtMillis(conversationId: String): Long = 0L
     suspend fun setSecretAutoDeleteSeconds(conversationId: String, seconds: Int): ChatResult<Unit> =
         ChatResult.Success(Unit)
+    suspend fun getOrSetSecretMessageExpiresAtMillis(
+        conversationId: String,
+        messageId: String,
+        seconds: Int,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): Long = if (seconds > 0) nowMillis + seconds * 1000L else 0L
+    fun scheduleSecretMessageDeletion(message: Message, delayMillis: Long) = Unit
 
     suspend fun sendText(conversationId: String, text: String, clientId: String? = null): ChatResult<Message>
     suspend fun sendSharedPost(conversationId: String, post: SharedPostDraft): ChatResult<Message> =

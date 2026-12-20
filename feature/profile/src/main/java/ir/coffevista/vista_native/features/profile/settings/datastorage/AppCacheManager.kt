@@ -3,6 +3,7 @@ package ir.coffevista.vista_native.features.profile.settings.datastorage
 import android.content.Context
 import coil.Coil
 import dagger.hilt.android.qualifiers.ApplicationContext
+import ir.coffevista.vista_native.core.common.AppCacheClearNotifier
 import ir.coffevista.vista_native.core.datastore.MediaDataPolicy
 import ir.coffevista.vista_native.core.datastore.SettingsPreferenceStore
 import kotlinx.coroutines.Dispatchers
@@ -74,18 +75,28 @@ class AppCacheManager @Inject constructor(
 
     suspend fun clear(categories: Set<CacheCategory> = CacheCategory.entries.toSet()): Long = withContext(Dispatchers.IO) {
         var freed = 0L
+        var clearedChatDownloads = false
+        val chatDownloadsPath = File(context.filesDir, "chat_downloads").absolutePath
 
-        // پاکسازی فایل‌های دسته‌بندی‌شده
+        // پاکسازی فایل‌های دسته‌بندی‌شده با حفظ فایل‌های آپلود فعال
         cacheRoots().forEach { root ->
             traverseFiles(root) { file ->
+                if (!isSafeToDeleteCacheFile(file)) return@traverseFiles
                 val cat = classifyFile(file)
                 if (cat in categories) {
                     val len = file.length()
                     if (file.delete()) {
                         freed += len
+                        if (file.absolutePath.startsWith(chatDownloadsPath)) {
+                            clearedChatDownloads = true
+                        }
                     }
                 }
             }
+        }
+
+        if (clearedChatDownloads) {
+            AppCacheClearNotifier.notifyChatDownloadsCleared()
         }
 
         // در صورت انتخاب تصاویر، کش Coil را نیز پاک می‌کنیم
@@ -117,6 +128,8 @@ class AppCacheManager @Inject constructor(
         val cutoff = nowMillis - maxAgeMillis
         var deletedCount = 0
         var freedBytes = 0L
+        var prunedChatDownloads = false
+        val chatDownloadsPath = File(context.filesDir, "chat_downloads").absolutePath
         cacheRoots().forEach { root ->
             traverseFiles(root) { file ->
                 if (file.lastModified() < cutoff && shouldPruneFile(file)) {
@@ -124,20 +137,42 @@ class AppCacheManager @Inject constructor(
                     if (file.delete()) {
                         deletedCount += 1
                         freedBytes += len
+                        if (file.absolutePath.startsWith(chatDownloadsPath)) {
+                            prunedChatDownloads = true
+                        }
                     }
                 }
             }
             cleanEmptyDirectories(root)
         }
+        if (prunedChatDownloads) {
+            AppCacheClearNotifier.notifyChatDownloadsCleared()
+        }
         MediaPruneResult(deletedFiles = deletedCount, freedBytes = freedBytes)
     }
 
-    private fun shouldPruneFile(file: File): Boolean {
+    private fun isSafeToDeleteCacheFile(file: File, nowMillis: Long = System.currentTimeMillis()): Boolean {
         val name = file.name.lowercase()
-        // Keep SimpleCache structural index files so active video cache metadata stays consistent.
+        val path = file.absolutePath.lowercase()
+        // Never delete ExoPlayer SimpleCache index metadata
         if (name == "cached_content_index.exi" || name == ".uid") return false
+        // Protect in-flight upload staging directories and active transfer temp files
+        val isActiveUploadStaging = path.contains("/story_uploads/") ||
+            path.contains("\\story_uploads\\") ||
+            path.contains("/secret_pending_uploads/") ||
+            path.contains("\\secret_pending_uploads\\") ||
+            name.startsWith("story_elements_") ||
+            name.startsWith("work_upload_video_") ||
+            name.startsWith("story_video_work_") ||
+            name.startsWith("raw_chat_") ||
+            name.endsWith(".part")
+        if (isActiveUploadStaging && (nowMillis - file.lastModified()) < ACTIVE_UPLOAD_GRACE_MILLIS) {
+            return false
+        }
         return true
     }
+
+    private fun shouldPruneFile(file: File): Boolean = isSafeToDeleteCacheFile(file)
 
     private fun classifyFile(file: File): CacheCategory {
         val name = file.name.lowercase()
@@ -195,5 +230,9 @@ class AppCacheManager @Inject constructor(
         !file.exists() -> 0L
         file.isFile -> file.length()
         else -> file.listFiles()?.sumOf(::sizeOf) ?: 0L
+    }
+
+    private companion object {
+        const val ACTIVE_UPLOAD_GRACE_MILLIS = 2L * 60L * 60L * 1_000L
     }
 }

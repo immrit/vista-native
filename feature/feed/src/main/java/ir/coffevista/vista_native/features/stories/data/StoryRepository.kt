@@ -42,11 +42,27 @@ class StoryRepository internal constructor(
     private val scope = CoroutineScope(ioDispatcher)
     private val _activeStoryUsers = MutableStateFlow<List<StoryUser>>(emptyList())
     val activeStoryUsers: StateFlow<List<StoryUser>> = _activeStoryUsers.asStateFlow()
+    @Volatile
+    private var activeCacheOwnerUserId: String? = null
+
+    fun clearSessionCache() {
+        activeCacheOwnerUserId = null
+        _activeStoryUsers.value = emptyList()
+    }
 
     suspend fun refreshActiveStories(currentUserId: String = ""): Result<List<StoryUser>> = withContext(ioDispatcher) {
+        if (currentUserId.isNotBlank() &&
+            activeCacheOwnerUserId != null &&
+            activeCacheOwnerUserId != currentUserId
+        ) {
+            _activeStoryUsers.value = emptyList()
+        }
         try {
             val response = api.getActiveStories()
             val normalized = normalizeAndSortStoryUsers(response.users, currentUserId)
+            if (currentUserId.isNotBlank()) {
+                activeCacheOwnerUserId = currentUserId
+            }
             _activeStoryUsers.value = normalized
             Result.success(normalized)
         } catch (e: Exception) {
@@ -198,6 +214,21 @@ class StoryRepository internal constructor(
     }
 
     suspend fun votePoll(storyId: String, elementId: String, optionIndex: Int): Result<Unit> = withContext(ioDispatcher) {
+        val previousSnapshot = _activeStoryUsers.value
+        val alreadyVoted = previousSnapshot.asSequence()
+            .flatMap { it.stories.asSequence() }
+            .firstOrNull { it.id == storyId }
+            ?.let { story ->
+                val topVoted = story.poll?.let { it.userVotedOptionId != null || it.options.any { opt -> opt.isVoted } } == true
+                val elemVoted = story.interactiveElements.any { elem ->
+                    (elem.id == elementId || elem.type == "poll") &&
+                        elem.poll?.let { it.userVotedOptionId != null || it.options.any { opt -> opt.isVoted } } == true
+                }
+                topVoted || elemVoted
+            } == true
+        if (alreadyVoted) {
+            return@withContext Result.success(Unit)
+        }
         // Optimistic in-memory update
         _activeStoryUsers.update { users ->
             users.map { user ->
@@ -205,30 +236,38 @@ class StoryRepository internal constructor(
                     stories = user.stories.map { story ->
                         if (story.id == storyId) {
                             val updatedPoll = story.poll?.let { poll ->
-                                val updatedOptions = poll.options.mapIndexed { idx, opt ->
-                                    if (idx == optionIndex) opt.copy(votesCount = opt.votesCount + 1, isVoted = true)
-                                    else opt
-                                }
-                                poll.copy(
-                                    options = updatedOptions,
-                                    totalVotes = poll.totalVotes + 1,
-                                    userVotedOptionId = poll.options.getOrNull(optionIndex)?.id,
-                                )
-                            }
-                            val updatedElements = story.interactiveElements.map { elem ->
-                                if ((elem.id == elementId || elem.type == "poll") && elem.poll != null) {
-                                    val poll = elem.poll
+                                if (poll.userVotedOptionId != null || poll.options.any { it.isVoted }) {
+                                    poll
+                                } else {
                                     val updatedOptions = poll.options.mapIndexed { idx, opt ->
                                         if (idx == optionIndex) opt.copy(votesCount = opt.votesCount + 1, isVoted = true)
                                         else opt
                                     }
-                                    elem.copy(
-                                        poll = poll.copy(
-                                            options = updatedOptions,
-                                            totalVotes = poll.totalVotes + 1,
-                                            userVotedOptionId = poll.options.getOrNull(optionIndex)?.id,
-                                        ),
+                                    poll.copy(
+                                        options = updatedOptions,
+                                        totalVotes = poll.totalVotes + 1,
+                                        userVotedOptionId = poll.options.getOrNull(optionIndex)?.id,
                                     )
+                                }
+                            }
+                            val updatedElements = story.interactiveElements.map { elem ->
+                                if ((elem.id == elementId || elem.type == "poll") && elem.poll != null) {
+                                    val poll = elem.poll
+                                    if (poll.userVotedOptionId != null || poll.options.any { it.isVoted }) {
+                                        elem
+                                    } else {
+                                        val updatedOptions = poll.options.mapIndexed { idx, opt ->
+                                            if (idx == optionIndex) opt.copy(votesCount = opt.votesCount + 1, isVoted = true)
+                                            else opt
+                                        }
+                                        elem.copy(
+                                            poll = poll.copy(
+                                                options = updatedOptions,
+                                                totalVotes = poll.totalVotes + 1,
+                                                userVotedOptionId = poll.options.getOrNull(optionIndex)?.id,
+                                            ),
+                                        )
+                                    }
                                 } else elem
                             }
                             story.copy(
@@ -244,6 +283,8 @@ class StoryRepository internal constructor(
             api.votePoll(storyId, elementId, StoryVoteRequestDto(optionIndex))
             Result.success(Unit)
         } catch (e: Exception) {
+            // Rollback optimistic vote increment when backend request fails
+            _activeStoryUsers.value = previousSnapshot
             Result.failure(e)
         }
     }

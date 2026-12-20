@@ -524,9 +524,8 @@ fun ActiveSessionsScreen(
             TelegramQrScannerDialog(
                 isApproving = uiState.isApprovingQr,
                 onQrRecognized = { raw ->
-                    viewModel.approveQrToken(raw) {
-                        showLiveQrScanner = false
-                    }
+                    showLiveQrScanner = false
+                    viewModel.requestQrApproval(raw, allowRawManualCode = false)
                 },
                 onPickGallery = { showQrGalleryPicker = true },
                 onManualEntry = {
@@ -543,9 +542,8 @@ fun ActiveSessionsScreen(
                 palette = palette,
                 isApproving = uiState.isApprovingQr,
                 onApproveToken = { raw ->
-                    viewModel.approveQrToken(raw) {
-                        showAddDeviceSheet = false
-                    }
+                    showAddDeviceSheet = false
+                    viewModel.requestQrApproval(raw, allowRawManualCode = true)
                 },
                 onDismiss = { showAddDeviceSheet = false },
             )
@@ -561,13 +559,104 @@ fun ActiveSessionsScreen(
                     scope.launch {
                         val decoded = withContext(Dispatchers.IO) { decodeQrTextFromUri(context, uri) }
                         if (decoded != null) {
-                            viewModel.approveQrToken(decoded) {
-                                showLiveQrScanner = false
-                                showAddDeviceSheet = false
-                            }
+                            showLiveQrScanner = false
+                            showAddDeviceSheet = false
+                            viewModel.requestQrApproval(decoded, allowRawManualCode = false)
                         } else {
                             snackbarHostState.showSnackbar("کد QR معتبری در تصویر پیدا نشد")
                         }
+                    }
+                },
+            )
+        }
+
+        // ── Mandatory QR Login Confirmation + Biometric Gate (Anti-QRLJacking) ──────────────
+        uiState.pendingQrApproval?.let { pending ->
+            AlertDialog(
+                onDismissRequest = {
+                    if (!uiState.isApprovingQr) viewModel.dismissPendingQrApproval()
+                },
+                containerColor = palette.cardBg,
+                titleContentColor = palette.textPrimary,
+                textContentColor = palette.textSecondary,
+                title = {
+                    Text("تایید ورود دستگاه جدید؟", fontWeight = FontWeight.Bold)
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "آیا مطمئن هستید که می‌خواهید به این دستگاه اجازه دسترسی کامل به حساب ویستا را بدهید؟",
+                            fontSize = 13.5.sp,
+                        )
+                        if (pending.isLoadingPreview) {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = palette.ctaBlue,
+                            )
+                        } else {
+                            Surface(
+                                color = palette.screenBg,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(0.75.dp, palette.cardBorder),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = "دستگاه: ${pending.deviceName}",
+                                        color = palette.textPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp,
+                                    )
+                                    Text(
+                                        text = "پلتفرم: ${pending.platform}",
+                                        color = palette.textSecondary,
+                                        fontSize = 12.5.sp,
+                                    )
+                                    Text(
+                                        text = "موقعیت: ${pending.location}",
+                                        color = palette.textSecondary,
+                                        fontSize = 12.5.sp,
+                                    )
+                                    Text(
+                                        text = "آی‌پی: ${pending.ipAddress}",
+                                        color = palette.textSecondary,
+                                        fontSize = 12.5.sp,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = !uiState.isApprovingQr && !pending.isLoadingPreview,
+                        onClick = {
+                            val activity = context.findFragmentActivity()
+                            if (activity != null) {
+                                viewModel.authorizeSensitiveAction(activity) {
+                                    viewModel.confirmPendingQrApproval()
+                                }
+                            } else {
+                                viewModel.confirmPendingQrApproval()
+                            }
+                        },
+                    ) {
+                        Text(
+                            if (uiState.isApprovingQr) "در حال تایید..." else "تایید و اتصال",
+                            color = palette.ctaBlue,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        enabled = !uiState.isApprovingQr,
+                        onClick = { viewModel.dismissPendingQrApproval() },
+                    ) {
+                        Text("انصراف", color = palette.dangerRed)
                     }
                 },
             )

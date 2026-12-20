@@ -4,7 +4,10 @@ import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import ir.coffevista.vista_native.core.network.HttpTlsFailureReporter
 import ir.coffevista.vista_native.core.network.InternalApi
+import ir.coffevista.vista_native.core.network.TlsPolicyEvaluator
+import ir.coffevista.vista_native.core.network.TlsPolicyStore
 import retrofit2.Retrofit
 import javax.inject.Singleton
 
@@ -47,7 +50,15 @@ object ServicesDataModule {
     @Singleton
     fun provideVistaAiRepository(
         servicesRepository: ServicesRepository,
-    ): VistaAiRepository = DefaultVistaAiRepository(servicesRepository).also { repo ->
+        tlsPolicyStore: TlsPolicyStore,
+        tlsPolicyEvaluator: TlsPolicyEvaluator,
+        tlsFailureReporter: HttpTlsFailureReporter,
+    ): VistaAiRepository = DefaultVistaAiRepository(
+        servicesRepository = servicesRepository,
+        tlsPolicyStore = tlsPolicyStore,
+        tlsPolicyEvaluator = tlsPolicyEvaluator,
+        tlsFailureReporter = tlsFailureReporter,
+    ).also { repo ->
         VistaAiWebViewRegistry.registerSessionCleaner { userId ->
             repo.clearSessionForUser(userId)
         }

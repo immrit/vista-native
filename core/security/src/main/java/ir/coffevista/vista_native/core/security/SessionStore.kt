@@ -382,12 +382,8 @@ private fun clearAuxiliarySessionState(context: Context) {
             .clear()
             .commit()
     }
-    runCatching {
-        context.getSharedPreferences("vista_verified_tls_policy_enc", Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
-    }
+    // Intentionally preserve "vista_verified_tls_policy_enc": TLS pinning policy
+    // & anti-downgrade revision protect server authenticity across logout/login cycles.
     runCatching {
         val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
         if (ks.containsAlias("vista_active_session_creds_aes_v1")) {

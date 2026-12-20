@@ -128,6 +128,7 @@ class VistaFirebaseMessagingService : FirebaseMessagingService() {
                     messageId = data["message_id"],
                     isGroup = isGroup,
                     groupName = groupName,
+                    isSecret = isSecret,
                     timestampMillis = timestampMillis,
                     soundEnabled = soundEnabled,
                     vibrationEnabled = vibrationEnabled,

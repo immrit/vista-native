@@ -14,6 +14,8 @@ import ir.coffevista.vista_native.features.stories.domain.StoryDurationType
 import ir.coffevista.vista_native.features.stories.domain.StoryElement
 import ir.coffevista.vista_native.features.stories.domain.StoryPrivacyType
 import ir.coffevista.vista_native.features.stories.ui.canvas.StoryTransform
+import ir.coffevista.vista_native.core.model.session.AuthenticationState
+import ir.coffevista.vista_native.core.model.session.AuthenticationStateProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -61,10 +63,13 @@ data class StoryUploadState(
 class StoryUploadManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val repository: StoryRepository,
+    private val authenticationStateProvider: AuthenticationStateProvider,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val workManager by lazy { WorkManager.getInstance(context) }
     private var observerJob: Job? = null
+    @Volatile
+    private var activeOwnerUserId: String? = null
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -77,6 +82,38 @@ class StoryUploadManager @Inject constructor(
 
     init {
         observeCurrentWork()
+        observeAuthenticationState()
+    }
+
+    private fun observeAuthenticationState() {
+        scope.launch {
+            authenticationStateProvider.state.collect { authState ->
+                when (authState) {
+                    is AuthenticationState.SignedIn -> {
+                        val currentUserId = authState.context.userId
+                        val prevOwner = activeOwnerUserId
+                        if (!prevOwner.isNullOrBlank() && prevOwner != currentUserId) {
+                            cancelAllPendingUploads()
+                        }
+                        activeOwnerUserId = currentUserId
+                    }
+                    AuthenticationState.SignedOut -> {
+                        activeOwnerUserId = null
+                        cancelAllPendingUploads()
+                    }
+                    AuthenticationState.Unknown -> Unit
+                }
+            }
+        }
+    }
+
+    fun cancelAllPendingUploads() {
+        cleanupPendingFiles(_uploadState.value.pendingUpload)
+        runCatching {
+            workManager.cancelUniqueWork(StoryUploadWorker.WORK_NAME)
+            workManager.cancelAllWorkByTag(StoryUploadWorker.WORK_TAG)
+        }
+        _uploadState.update { StoryUploadState() }
     }
 
     private fun observeCurrentWork() {

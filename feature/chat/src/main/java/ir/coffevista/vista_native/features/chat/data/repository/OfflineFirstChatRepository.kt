@@ -190,6 +190,13 @@ class OfflineFirstChatRepository(
             runCatching { api.updatePresence(ir.coffevista.vista_native.features.chat.data.remote.PresenceUpdateRequest(status)) }
         }
         realtime.start()
+        ir.coffevista.vista_native.core.common.AppCacheClearNotifier.registerChatDownloadsListener {
+            sessionProvider.account.value?.accountId?.let { accId ->
+                scope.launch(Dispatchers.IO) {
+                    runCatching { mediaDownloader.reconcileMissingFiles(accId) }
+                }
+            }
+        }
         scope.launch {
             realtime.events.collect { event ->
                 runCatching { applyRealtimeEvent(event) }
@@ -1340,13 +1347,66 @@ class OfflineFirstChatRepository(
         return runCatching { e2eeService.computeSafetyNumber(myKeyPair.publicKey, peerPub) }.getOrNull()
     }
 
+    private val secretAutoDeleteJobs = ConcurrentHashMap<String, kotlinx.coroutines.Job>()
+
+    private suspend fun resolveAuthoritativeConversation(
+        accountId: String,
+        conversationId: String,
+    ): ConversationEntity? {
+        dao.conversation(accountId, conversationId)?.let { return it }
+        return runCatching {
+            val dto = api.conversation(conversationId)
+            val entity = dto.toEntity(accountId, cipher, now())
+            dao.upsertConversations(listOf(entity))
+            entity
+        }.getOrNull()
+    }
+
     override suspend fun getSecretAutoDeleteSeconds(conversationId: String): Int {
         return e2eeService.getSecretAutoDeleteSeconds(conversationId)
     }
 
+    override suspend fun getSecretAutoDeleteEnabledAtMillis(conversationId: String): Long {
+        return e2eeService.getSecretAutoDeleteEnabledAtMillis(conversationId)
+    }
+
     override suspend fun setSecretAutoDeleteSeconds(conversationId: String, seconds: Int): ChatResult<Unit> {
-        e2eeService.setSecretAutoDeleteSeconds(conversationId, seconds)
+        e2eeService.setSecretAutoDeleteSeconds(conversationId, seconds, now())
+        if (seconds <= 0) {
+            val prefix = "$conversationId:"
+            secretAutoDeleteJobs.keys.filter { it.startsWith(prefix) }.forEach { key ->
+                secretAutoDeleteJobs.remove(key)?.cancel()
+            }
+        }
         return ChatResult.Success(Unit)
+    }
+
+    override suspend fun getOrSetSecretMessageExpiresAtMillis(
+        conversationId: String,
+        messageId: String,
+        seconds: Int,
+        nowMillis: Long,
+    ): Long = e2eeService.getOrSetSecretMessageExpiresAtMillis(conversationId, messageId, seconds, nowMillis)
+
+    override fun scheduleSecretMessageDeletion(message: Message, delayMillis: Long) {
+        val targetId = message.serverId ?: message.clientId
+        val jobKey = "${message.conversationId}:$targetId"
+        if (secretAutoDeleteJobs[jobKey]?.isActive == true) return
+        val generation = sessionGeneration.snapshot()
+        secretAutoDeleteJobs[jobKey] = scope.launch {
+            try {
+                if (delayMillis > 0L) {
+                    kotlinx.coroutines.delay(delayMillis)
+                }
+                if (!sessionGeneration.isCurrent(generation)) return@launch
+                runCatching { deleteMessage(message, forEveryone = true) }
+                e2eeService.clearSecretMessageExpiresAt(message.conversationId, targetId)
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                // ignore
+            } finally {
+                secretAutoDeleteJobs.remove(jobKey)
+            }
+        }
     }
 
     private suspend fun redecryptSecretMessages(accountId: String, conversationId: String) {
@@ -1569,10 +1629,11 @@ class OfflineFirstChatRepository(
             (isSecretConversationHint ?: (
                 dao.conversation(accountId, conversationId)?.type == ConversationType.SECRET.name
             ))
-        // 1. Process key exchange messages strictly for verified Secret Chats
+        // 1. Process key exchange messages strictly for verified Secret Chats and expected peer
         if (isSecretConversation && (dto.messageType == "exchange_key" || dto.messageType == "exchange_key_reply")) {
-            if (dto.senderId != accountId && dto.content.isNotBlank()) {
-                val conv = dao.conversation(accountId, conversationId)
+            val conv = dao.conversation(accountId, conversationId)
+            val isExpectedPeer = conv?.peerId.isNullOrBlank() || dto.senderId == conv?.peerId
+            if (dto.senderId != accountId && isExpectedPeer && dto.content.isNotBlank()) {
                 val frameTs = dto.createdAt.epochMillisOrNull() ?: 0L
                 val decodedPeerBytes = runCatching { Base64.decode(dto.content.trim(), Base64.DEFAULT) }
                     .getOrNull()
@@ -1586,23 +1647,21 @@ class OfflineFirstChatRepository(
                         frameTimestampMillis = frameTs,
                         isSecretVerified = true,
                     )
-                } else {
-                    e2eeService.savePeerPublicKey(conversationId, dto.content, conv?.peerId, frameTs)
-                }
-                if (dto.messageType == "exchange_key") {
-                    scope.launch {
-                        val myKeyPair = e2eeService.getOrGenerateKeyPair(accountId)
-                        runCatching {
-                            sendSecretHandshakeFrame(
-                                accountId = accountId,
-                                conversationId = conversationId,
-                                messageType = "exchange_key_reply",
-                                publicKey = myKeyPair.publicKeyB64,
-                            )
+                    if (dto.messageType == "exchange_key") {
+                        scope.launch {
+                            val myKeyPair = e2eeService.getOrGenerateKeyPair(accountId)
+                            runCatching {
+                                sendSecretHandshakeFrame(
+                                    accountId = accountId,
+                                    conversationId = conversationId,
+                                    messageType = "exchange_key_reply",
+                                    publicKey = myKeyPair.publicKeyB64,
+                                )
+                            }
                         }
                     }
+                    redecryptSecretMessages(accountId, conversationId)
                 }
-                redecryptSecretMessages(accountId, conversationId)
             }
         }
 
@@ -1647,6 +1706,7 @@ class OfflineFirstChatRepository(
 
         // 2b. Decrypt group message if ciphertext matches VE2E_GROUP_V1
         if (contentText.startsWith(ir.coffevista.vista_native.features.chat.data.security.ChatE2EEService.PREFIX_GROUP_V1)) {
+            e2eeService.markGroupE2EEActive(conversationId)
             val senderKey = e2eeService.getGroupSenderKey(conversationId, dto.senderId)
             if (!senderKey.isNullOrBlank()) {
                 val attempt = runCatching { e2eeService.decryptGroupMessage(contentText, senderKey) }.getOrNull()
@@ -2383,8 +2443,9 @@ class OfflineFirstChatRepository(
     ): ChatResult<Message> {
         sessionProvider.synchronize()
         val account = sessionProvider.account.value ?: return loggedOut()
-        val conversation = dao.conversation(account.accountId, conversationId)
-        val isSecret = conversation?.type?.equals(ConversationType.SECRET.name, ignoreCase = true) == true
+        val conversation = resolveAuthoritativeConversation(account.accountId, conversationId)
+            ?: return ChatResult.Failure("اطلاعات گفتگو هنوز همگام‌سازی نشده است؛ لطفاً پس از اتصال دوباره تلاش کنید", retryable = true)
+        val isSecret = conversation.type.equals(ConversationType.SECRET.name, ignoreCase = true)
         if (draft.uri.isBlank() || draft.fileName.isBlank() || draft.mimeType.isBlank() || draft.sizeBytes <= 0L) {
             return ChatResult.Failure("فایل انتخاب‌شده معتبر نیست", retryable = false)
         }
@@ -2516,8 +2577,9 @@ class OfflineFirstChatRepository(
     override suspend fun sendRemoteGif(conversationId: String, url: String): ChatResult<Message> {
         sessionProvider.synchronize()
         val account = sessionProvider.account.value ?: return loggedOut()
-        val conversation = dao.conversation(account.accountId, conversationId)
-        if (conversation?.type?.equals(ConversationType.SECRET.name, ignoreCase = true) == true) {
+        val conversation = resolveAuthoritativeConversation(account.accountId, conversationId)
+            ?: return ChatResult.Failure("اطلاعات گفتگو در دسترس نیست؛ لطفاً دوباره تلاش کنید", retryable = true)
+        if (conversation.type.equals(ConversationType.SECRET.name, ignoreCase = true)) {
             return ChatResult.Failure("ارسال گیف در این گفتگوی محافظت‌شده در دسترس نیست", retryable = false)
         }
         val normalizedUrl = url.trim()
@@ -2668,8 +2730,34 @@ class OfflineFirstChatRepository(
 
     private suspend fun sendPending(local: Message, payload: PendingTextPayload): ChatResult<Message> {
         val generation = sessionGeneration.snapshot()
-        val conversation = dao.conversation(local.accountId, local.conversationId)
-        val isSecretTarget = conversation?.type == ConversationType.SECRET.name
+        // Fail-closed: never send without knowing authoritatively whether the target is SECRET/E2EE.
+        val conversation = resolveAuthoritativeConversation(local.accountId, local.conversationId)
+            ?: run {
+                if (sessionGeneration.isCurrent(generation)) {
+                    mergeAndPersist(local.copy(status = MessageStatus.PENDING), MergeSource.OPTIMISTIC)
+                }
+                return ChatResult.Failure(
+                    "اطلاعات امنیتی گفتگو هنوز همگام‌سازی نشده است؛ پیام پس از اتصال ارسال می‌شود",
+                    retryable = true,
+                )
+            }
+        val isSecretTarget = conversation.type.equals(ConversationType.SECRET.name, ignoreCase = true)
+        val isGroupE2EETarget = conversation.type.equals(ConversationType.GROUP.name, ignoreCase = true) &&
+            e2eeService.isGroupE2EEActive(local.conversationId)
+        val myGroupSenderKey = if (isGroupE2EETarget) {
+            e2eeService.getGroupSenderKey(local.conversationId, local.accountId)
+                ?: run {
+                    if (sessionGeneration.isCurrent(generation)) {
+                        mergeAndPersist(local.copy(status = MessageStatus.FAILED), MergeSource.OPTIMISTIC)
+                    }
+                    return ChatResult.Failure(
+                        "کلید رمزنگاری گروهی برای ارسال امن در این دستگاه آماده نیست",
+                        retryable = false,
+                    )
+                }
+        } else {
+            null
+        }
         var peerPub = resolvePeerPublicKey(local.accountId, local.conversationId)
         if (isSecretTarget && peerPub == null) {
             // Opening a secret chat owns the handshake. A first user message must
@@ -2734,6 +2822,17 @@ class OfflineFirstChatRepository(
                         field = "reply",
                     )
                 }
+            } else if (myGroupSenderKey != null) {
+                contentToSend = e2eeService.encryptGroupMessage(payload.text, myGroupSenderKey)
+                if (replyContentToSend != null) {
+                    replyContentToSend = e2eeService.encryptGroupMessage(replyContentToSend, myGroupSenderKey)
+                }
+            }
+
+            val secretTtlSeconds = if (isSecretTarget) {
+                e2eeService.getSecretAutoDeleteSeconds(local.conversationId).takeIf { it > 0 }
+            } else {
+                null
             }
 
             val dto = api.sendMessage(
@@ -2746,6 +2845,7 @@ class OfflineFirstChatRepository(
                     replyToContent = replyContentToSend,
                     replyToSenderName = if (isSecretTarget) null else payload.reply?.senderName,
                     replyToKind = payload.reply?.kind,
+                    ttlSeconds = secretTtlSeconds,
                 ),
             )
             check(sessionGeneration.isCurrent(generation)) { "نشست کاربر تغییر کرده است" }
@@ -2766,24 +2866,11 @@ class OfflineFirstChatRepository(
                 }
             },
         ) {
-            val content = if (dao.conversation(local.accountId, local.conversationId)?.type == ConversationType.SECRET.name) {
-                val peerPub = resolvePeerPublicKey(local.accountId, local.conversationId)
-                    ?: run {
-                        ensureSecretChatHandshake(local.conversationId)
-                        resolvePeerPublicKey(local.accountId, local.conversationId)
-                    }
-                    ?: throw IllegalStateException("کلید مخاطب برای GIF محرمانه آماده نیست")
-                val keyPair = e2eeService.getOrGenerateKeyPair(local.accountId)
-                e2eeService.encryptMessageV5(
-                    plainText = "",
-                    userId = local.accountId,
-                    myPrivateKey = keyPair.privateKey,
-                    peerPublicKey = peerPub,
-                    conversationId = local.conversationId,
-                    senderId = local.accountId,
-                    messageId = local.clientId,
-                    field = "content",
-                )
+            val authoritativeConv = resolveAuthoritativeConversation(local.accountId, local.conversationId)
+                ?: throw java.io.IOException("اطلاعات امنیتی گفتگو در دسترس نیست")
+            val isSecretGifConv = authoritativeConv.type.equals(ConversationType.SECRET.name, ignoreCase = true)
+            val content = if (isSecretGifConv) {
+                throw IllegalStateException("ارسال گیف در گفتگوی محرمانه مجاز نیست")
             } else {
                 ""
             }
@@ -2886,7 +2973,9 @@ class OfflineFirstChatRepository(
             runCatching { mediaUploader.deleteUploadedObject(uploaded.objectKey) }
             throw java.io.IOException("انتقال لغو شد")
         }
-        val isSecretUploadConv = dao.conversation(local.accountId, local.conversationId)?.type == ConversationType.SECRET.name
+        val authoritativeConv = resolveAuthoritativeConversation(local.accountId, local.conversationId)
+            ?: throw java.io.IOException("اطلاعات امنیتی گفتگو در دسترس نیست")
+        val isSecretUploadConv = authoritativeConv.type.equals(ConversationType.SECRET.name, ignoreCase = true)
         val contentToSend = if (isSecretUploadConv) {
             val peerPub = resolvePeerPublicKey(local.accountId, local.conversationId)
                 ?: run {
@@ -2909,6 +2998,11 @@ class OfflineFirstChatRepository(
         } else {
             if (draft.caption.startsWith("wf:")) "" else draft.caption
         }
+        val secretTtlSeconds = if (isSecretUploadConv) {
+            e2eeService.getSecretAutoDeleteSeconds(local.conversationId).takeIf { it > 0 }
+        } else {
+            null
+        }
         val waveformToSend = draft.waveform
             ?: if (draft.kind == AttachmentKind.VOICE && draft.caption.startsWith("wf:")) draft.caption else null
         val dto = api.sendMessage(
@@ -2926,6 +3020,7 @@ class OfflineFirstChatRepository(
                 audioArtist = if (isSecretUploadConv) null else draft.audioArtist,
                 audioAlbum = waveformToSend,
                 mediaGroupId = draft.mediaGroupId,
+                ttlSeconds = secretTtlSeconds,
             ),
         )
         check(sessionGeneration.isCurrent(generation)) { "نشست کاربر تغییر کرده است" }
@@ -3107,8 +3202,11 @@ class OfflineFirstChatRepository(
         val messageId = message.serverId ?: return ChatResult.Failure("پیام هنوز ارسال نشده است", retryable = false)
         sessionProvider.synchronize()
         val account = sessionProvider.account.value ?: return loggedOut()
-        val conversation = dao.conversation(account.accountId, message.conversationId)
-        val isSecret = conversation?.type?.equals(ConversationType.SECRET.name, ignoreCase = true) == true
+        val conversation = resolveAuthoritativeConversation(account.accountId, message.conversationId)
+            ?: return ChatResult.Failure("اطلاعات گفتگو برای ویرایش امن در دسترس نیست", retryable = true)
+        val isSecret = conversation.type.equals(ConversationType.SECRET.name, ignoreCase = true)
+        val isGroupE2EE = conversation.type.equals(ConversationType.GROUP.name, ignoreCase = true) &&
+            e2eeService.isGroupE2EEActive(message.conversationId)
 
         val contentToSend = if (isSecret) {
             val peerPub = resolvePeerPublicKey(account.accountId, message.conversationId)
@@ -3126,6 +3224,10 @@ class OfflineFirstChatRepository(
                 messageId = messageId,
                 field = "content",
             )
+        } else if (isGroupE2EE) {
+            val myGroupKey = e2eeService.getGroupSenderKey(message.conversationId, account.accountId)
+                ?: return ChatResult.Failure("کلید رمزنگاری گروهی برای ویرایش امن آماده نیست", retryable = false)
+            e2eeService.encryptGroupMessage(normalized, myGroupKey)
         } else {
             normalized
         }
@@ -3321,6 +3423,8 @@ class OfflineFirstChatRepository(
         sessionProvider.clear()
         typingExpiry.values.forEach(Job::cancel)
         typingExpiry.clear()
+        secretAutoDeleteJobs.values.forEach(Job::cancel)
+        secretAutoDeleteJobs.clear()
         typing.value = emptyMap()
         cancelledTransfers.clear()
         blockStatusCache.keys.removeIf { it.startsWith("$accountId:") }

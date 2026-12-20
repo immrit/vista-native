@@ -535,6 +535,7 @@ data class SendMessageRequest(
     @SerialName("audio_album") val audioAlbum: String? = null,
     @SerialName("media_group_id") val mediaGroupId: String? = null,
     val duration: Int? = null,
+    @SerialName("ttl_seconds") val ttlSeconds: Int? = null,
 )
 
 @Serializable data class ActiveConversationRequest(val active: Boolean)

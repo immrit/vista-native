@@ -12,6 +12,12 @@ data class CommentListResponseDto(
 )
 
 @Serializable
+data class CommentCountResponseDto(
+    @SerialName("count")
+    val count: Long = 0L,
+)
+
+@Serializable
 data class CreateCommentRequestDto(
     @SerialName("post_id")
     val postId: String,

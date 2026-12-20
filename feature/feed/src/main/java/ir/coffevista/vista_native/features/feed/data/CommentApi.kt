@@ -15,6 +15,12 @@ interface CommentApi {
         @Query("offset") offset: Int,
     ): CommentListResponseDto
 
+    @GET("v1/comments")
+    suspend fun getCommentCount(
+        @Query("post_id") postId: String,
+        @Query("count") count: Boolean = true,
+    ): CommentCountResponseDto
+
     @POST("v1/comments")
     suspend fun createComment(
         @Body request: CreateCommentRequestDto,

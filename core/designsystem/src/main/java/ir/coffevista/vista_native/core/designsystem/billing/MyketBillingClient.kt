@@ -258,22 +258,20 @@ class MyketBillingClient(
             return MyketActivityParseResult.Error("اطلاعات رسید مایکت دریافت نشد.")
         }
 
-        // Fail closed when the build itself has no valid RSA public key configured.
-        // When a valid public key is configured, attempt local RSA verification and still
-        // delegate authoritative token verification to POST /v1/payment/myket-verify so
-        // sandbox/reviewer receipts without a matching local RSA signature are verified
-        // server-to-server against Myket's Developer API.
         if (!isValidRsaPublicKey(publicKeyBase64)) {
             return MyketActivityParseResult.Error("امضای دیجیتال رسید مایکت نامعتبر است.")
         }
         val locallyVerified = verifySignature(publicKeyBase64, purchaseData, signature)
+        if (!locallyVerified) {
+            return MyketActivityParseResult.Error("امضای دیجیتال رسید مایکت تایید نشد.")
+        }
 
         return parsePurchaseJsonResult(
             purchaseData = purchaseData,
             expectedSku = expectedSku,
             expectedDeveloperPayload = expectedDeveloperPayload,
             expectedPackageName = appContext.packageName,
-            signatureVerified = locallyVerified,
+            signatureVerified = true,
         )
     }
 
@@ -490,28 +488,23 @@ class MyketBillingClient(
 
         val dataList = ownedBundle.getStringArrayList(RESPONSE_INAPP_PURCHASE_DATA_LIST) ?: return null
         val sigList = ownedBundle.getStringArrayList(RESPONSE_INAPP_SIGNATURE_LIST).orEmpty()
-        var unverifiedFallback: MyketPurchaseResult? = null
 
         for (index in dataList.indices) {
             val raw = dataList[index]
             val sig = sigList.getOrNull(index).orEmpty()
             val locallyVerified = verifySignature(publicKeyBase64, raw, sig)
+            if (!locallyVerified) continue
             val parsedResult = parsePurchaseJsonResult(
                 purchaseData = raw,
                 expectedSku = sku,
                 expectedDeveloperPayload = expectedDeveloperPayload,
                 expectedPackageName = appContext.packageName,
-                signatureVerified = locallyVerified,
+                signatureVerified = true,
             )
             val purchase = (parsedResult as? MyketActivityParseResult.Success)?.purchase ?: continue
-            if (locallyVerified) {
-                return purchase
-            }
-            if (unverifiedFallback == null) {
-                unverifiedFallback = purchase
-            }
+            return purchase
         }
-        return unverifiedFallback
+        return null
     }
 
     private fun mapResponseError(code: Int, diagnosticHint: String? = null): String = when (code) {
@@ -609,8 +602,11 @@ class MyketBillingClient(
             if (pkg.isBlank() || (expectedPackageName.isNotBlank() && pkg != expectedPackageName)) {
                 return MyketActivityParseResult.Error("نام بسته در رسید مایکت مطابقت ندارد.")
             }
+            if (!signatureVerified) {
+                return MyketActivityParseResult.Error("امضای دیجیتال رسید مایکت تایید نشد.")
+            }
             val cleanExpectedPayload = expectedDeveloperPayload?.trim().orEmpty()
-            if (cleanExpectedPayload.isNotEmpty() && payload.isNotEmpty() && payload != cleanExpectedPayload) {
+            if (cleanExpectedPayload.isNotEmpty() && payload != cleanExpectedPayload) {
                 return MyketActivityParseResult.Error("شناسه پرداخت کاربر با رسید مایکت مطابقت ندارد.")
             }
             if (token.isBlank()) {
@@ -675,7 +671,8 @@ class MyketBillingClient(
             val signatureBytes = decodeBase64(signature) ?: return false
             val payloadBytes = signedData.toByteArray(Charsets.UTF_8)
 
-            return listOf("SHA1withRSA", "SHA256withRSA", "SHA384withRSA", "SHA512withRSA").any { alg ->
+            // Prefer SHA-256+ first; keep SHA1withRSA last solely for legacy Myket IABv3 receipts
+            return listOf("SHA256withRSA", "SHA384withRSA", "SHA512withRSA", "SHA1withRSA").any { alg ->
                 runCatching {
                     val sig = Signature.getInstance(alg)
                     sig.initVerify(publicKey)

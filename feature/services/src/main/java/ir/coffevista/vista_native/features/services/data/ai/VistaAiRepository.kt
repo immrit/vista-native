@@ -1,5 +1,10 @@
 package ir.coffevista.vista_native.features.services.data.ai
 
+import ir.coffevista.vista_native.core.network.PolicyTrustManager
+import ir.coffevista.vista_native.core.network.TlsFailureReporter
+import ir.coffevista.vista_native.core.network.TlsMode
+import ir.coffevista.vista_native.core.network.TlsPolicyEvaluator
+import ir.coffevista.vista_native.core.network.TlsPolicyStore
 import ir.coffevista.vista_native.features.services.data.ServicesRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -17,16 +22,22 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Call
 import okhttp3.Cookie
-import okhttp3.CookieJar
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.net.Proxy
+import java.security.KeyStore
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509TrustManager
 
 interface VistaAiRepository {
     suspend fun bootstrap(userId: String): Result<VistaAiBootstrapData>
@@ -57,16 +68,14 @@ private data class FeedbackRequestBody(
     val rating: String,
 )
 
-private class PerUserInMemoryCookieJar : CookieJar {
+private data class VistaAiUserTag(val userId: String)
+
+private class PerUserInMemoryCookieStore {
     private val cookiesByUser = ConcurrentHashMap<String, ConcurrentHashMap<String, Cookie>>()
 
-    @Volatile
-    var activeUserId: String = ""
-
-    override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-        val uid = activeUserId
-        if (uid.isBlank() || cookies.isEmpty()) return
-        val bucket = cookiesByUser.getOrPut(uid) { ConcurrentHashMap() }
+    fun saveFromResponse(userId: String, url: HttpUrl, cookies: List<Cookie>) {
+        if (userId.isBlank() || cookies.isEmpty()) return
+        val bucket = cookiesByUser.getOrPut(userId) { ConcurrentHashMap() }
         val now = System.currentTimeMillis()
         cookies.forEach { cookie ->
             if (cookie.expiresAt < now) {
@@ -77,12 +86,13 @@ private class PerUserInMemoryCookieJar : CookieJar {
         }
     }
 
-    override fun loadForRequest(url: HttpUrl): List<Cookie> {
-        val uid = activeUserId
-        if (uid.isBlank()) return emptyList()
-        val bucket = cookiesByUser[uid] ?: return emptyList()
+    fun cookieHeaderFor(userId: String, url: HttpUrl): String? {
+        if (userId.isBlank()) return null
+        val bucket = cookiesByUser[userId] ?: return null
         val now = System.currentTimeMillis()
-        return bucket.values.filter { it.expiresAt >= now && it.matches(url) }
+        val matching = bucket.values.filter { it.expiresAt >= now && it.matches(url) }
+        if (matching.isEmpty()) return null
+        return matching.joinToString("; ") { "${it.name}=${it.value}" }
     }
 
     fun hasSessionCookie(userId: String): Boolean {
@@ -102,6 +112,9 @@ private class PerUserInMemoryCookieJar : CookieJar {
 
 class DefaultVistaAiRepository(
     private val servicesRepository: ServicesRepository,
+    private val tlsPolicyStore: TlsPolicyStore? = null,
+    private val tlsPolicyEvaluator: TlsPolicyEvaluator? = null,
+    private val tlsFailureReporter: TlsFailureReporter? = null,
 ) : VistaAiRepository {
 
     private val json = Json {
@@ -112,32 +125,97 @@ class DefaultVistaAiRepository(
     }
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
-    private val cookieJar = PerUserInMemoryCookieJar()
+    private val baseHttpUrl: HttpUrl = VISTA_AI_WEB_URL.toHttpUrl()
+    private val cookieStore = PerUserInMemoryCookieStore()
     private val authMutex = Mutex()
+    private val clientLock = Any()
 
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .cookieJar(cookieJar)
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(180, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private val perUserCookieInterceptor = Interceptor { chain ->
+        val original = chain.request()
+        val uid = original.tag(VistaAiUserTag::class.java)?.userId.orEmpty()
+        val cookieHeader = cookieStore.cookieHeaderFor(uid, original.url)
+        val req = if (!cookieHeader.isNullOrBlank()) {
+            original.newBuilder().header("Cookie", cookieHeader).build()
+        } else {
+            original
+        }
+        val response = chain.proceed(req)
+        if (uid.isNotBlank()) {
+            val responseCookies = Cookie.parseAll(original.url, response.headers)
+            if (responseCookies.isNotEmpty()) {
+                cookieStore.saveFromResponse(uid, original.url, responseCookies)
+            }
+        }
+        response
+    }
+
+    @Volatile
+    private var clientHolder: Pair<Long, OkHttpClient> = buildClientHolder(tlsPolicyStore?.current()?.revision ?: 0L)
+
+    private fun currentHttpClient(): OkHttpClient {
+        val rev = tlsPolicyStore?.current()?.revision ?: 0L
+        val snapshot = clientHolder
+        if (snapshot.first == rev) return snapshot.second
+        return synchronized(clientLock) {
+            val cur = clientHolder
+            if (cur.first == rev) {
+                cur.second
+            } else {
+                val next = buildClientHolder(rev)
+                clientHolder = next
+                next.second
+            }
+        }
+    }
+
+    private fun buildClientHolder(policyRevision: Long): Pair<Long, OkHttpClient> {
+        val builder = OkHttpClient.Builder()
+            .proxy(Proxy.NO_PROXY)
+            .addInterceptor(perUserCookieInterceptor)
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(180, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+
+        if (tlsPolicyStore != null &&
+            tlsPolicyEvaluator != null &&
+            tlsFailureReporter != null &&
+            tlsPolicyStore.current().mode != TlsMode.OFF
+        ) {
+            runCatching {
+                val factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+                factory.init(null as KeyStore?)
+                val platformTm = factory.trustManagers.filterIsInstance<X509TrustManager>().single()
+                val policyTm = PolicyTrustManager(
+                    delegate = platformTm,
+                    host = baseHttpUrl.host,
+                    policyStore = tlsPolicyStore,
+                    evaluator = tlsPolicyEvaluator,
+                    reporter = tlsFailureReporter,
+                )
+                val sslContext = SSLContext.getInstance("TLS")
+                sslContext.init(null, arrayOf(policyTm), null)
+                builder.sslSocketFactory(sslContext.socketFactory, policyTm)
+            }
+        }
+        return policyRevision to builder.build()
+    }
 
     override fun clearSessionForUser(userId: String?) {
-        cookieJar.clearUser(userId)
+        cookieStore.clearUser(userId)
     }
 
     private suspend fun ensureSession(userId: String, forceRefresh: Boolean = false) {
         authMutex.withLock {
-            cookieJar.activeUserId = userId
-            if (!forceRefresh && cookieJar.hasSessionCookie(userId)) return@withLock
+            if (!forceRefresh && cookieStore.hasSessionCookie(userId)) return@withLock
 
             if (forceRefresh) {
-                cookieJar.clearUser(userId)
+                cookieStore.clearUser(userId)
             }
             val ticket = servicesRepository.createVistaSsoTicket(clientId = "vista-ai")
             val payload = json.encodeToString(SsoExchangeRequestBody(ticket = ticket))
             val request = Request.Builder()
-                .url("$VISTA_AI_WEB_URL/api/auth/sso/exchange")
+                .url(baseHttpUrl.newBuilder().addPathSegments("api/auth/sso/exchange").build())
+                .tag(VistaAiUserTag::class.java, VistaAiUserTag(userId))
                 .header("Origin", VISTA_AI_WEB_URL)
                 .header("Referer", "$VISTA_AI_WEB_URL/")
                 .header("Accept", "application/json")
@@ -145,7 +223,7 @@ class DefaultVistaAiRepository(
                 .build()
 
             withContext(Dispatchers.IO) {
-                httpClient.newCall(request).execute().use { resp ->
+                currentHttpClient().newCall(request).execute().use { resp ->
                     if (!resp.isSuccessful) {
                         throw IOException("اتصال یکپارچه با ویستا AI برقرار نشد (${resp.code}).")
                     }
@@ -160,8 +238,10 @@ class DefaultVistaAiRepository(
     ): Pair<Int, String> {
         ensureSession(userId, forceRefresh = false)
         val first = withContext(Dispatchers.IO) {
-            cookieJar.activeUserId = userId
-            httpClient.newCall(requestBuilder()).execute().use { resp ->
+            val req = requestBuilder().newBuilder()
+                .tag(VistaAiUserTag::class.java, VistaAiUserTag(userId))
+                .build()
+            currentHttpClient().newCall(req).execute().use { resp ->
                 resp.code to (resp.body?.string().orEmpty())
             }
         }
@@ -170,8 +250,10 @@ class DefaultVistaAiRepository(
         // Silent 1x SSO refresh on 401
         ensureSession(userId, forceRefresh = true)
         return withContext(Dispatchers.IO) {
-            cookieJar.activeUserId = userId
-            httpClient.newCall(requestBuilder()).execute().use { resp ->
+            val req = requestBuilder().newBuilder()
+                .tag(VistaAiUserTag::class.java, VistaAiUserTag(userId))
+                .build()
+            currentHttpClient().newCall(req).execute().use { resp ->
                 resp.code to (resp.body?.string().orEmpty())
             }
         }
@@ -199,6 +281,13 @@ class DefaultVistaAiRepository(
     private fun baseRequestBuilder(path: String, accept: String = "application/json"): Request.Builder =
         Request.Builder()
             .url("$VISTA_AI_WEB_URL$path")
+            .header("Origin", VISTA_AI_WEB_URL)
+            .header("Referer", "$VISTA_AI_WEB_URL/")
+            .header("Accept", accept)
+
+    private fun baseRequestBuilder(url: HttpUrl, accept: String = "application/json"): Request.Builder =
+        Request.Builder()
+            .url(url)
             .header("Origin", VISTA_AI_WEB_URL)
             .header("Referer", "$VISTA_AI_WEB_URL/")
             .header("Accept", accept)
@@ -278,8 +367,14 @@ class DefaultVistaAiRepository(
         userId: String,
         conversationId: String,
     ): Result<VistaAiConversationDetail> = runCatching {
+        val cleanId = conversationId.trim()
+        require(cleanId.isNotEmpty()) { "شناسه گفتگو نامعتبر است" }
+        val url = baseHttpUrl.newBuilder()
+            .addPathSegments("api/ai/conversations")
+            .addPathSegment(cleanId)
+            .build()
         val (code, body) = executeAuthed(userId) {
-            baseRequestBuilder("/api/ai/conversations/$conversationId").get().build()
+            baseRequestBuilder(url).get().build()
         }
         if (code !in 200..299) {
             throw IOException(friendlyError(code, body, "بارگذاری گفتگو ناموفق بود."))
@@ -292,8 +387,14 @@ class DefaultVistaAiRepository(
     }
 
     override suspend fun deleteConversation(userId: String, conversationId: String): Result<Unit> = runCatching {
+        val cleanId = conversationId.trim()
+        require(cleanId.isNotEmpty()) { "شناسه گفتگو نامعتبر است" }
+        val url = baseHttpUrl.newBuilder()
+            .addPathSegments("api/ai/conversations")
+            .addPathSegment(cleanId)
+            .build()
         val (code, body) = executeAuthed(userId) {
-            baseRequestBuilder("/api/ai/conversations/$conversationId").delete().build()
+            baseRequestBuilder(url).delete().build()
         }
         if (code !in 200..299) {
             throw IOException(friendlyError(code, body, "حذف گفتگو ناموفق بود."))
@@ -301,9 +402,16 @@ class DefaultVistaAiRepository(
     }
 
     override suspend fun sendFeedback(userId: String, messageId: String, rating: String): Result<Unit> = runCatching {
+        val cleanId = messageId.trim()
+        require(cleanId.isNotEmpty()) { "شناسه پیام نامعتبر است" }
+        val url = baseHttpUrl.newBuilder()
+            .addPathSegments("api/ai/messages")
+            .addPathSegment(cleanId)
+            .addPathSegment("feedback")
+            .build()
         val payload = json.encodeToString(FeedbackRequestBody(rating = rating))
         val (code, body) = executeAuthed(userId) {
-            baseRequestBuilder("/api/ai/messages/$messageId/feedback")
+            baseRequestBuilder(url)
                 .post(payload.toRequestBody(jsonMediaType))
                 .build()
         }
@@ -345,11 +453,11 @@ class DefaultVistaAiRepository(
                 val bodyJson = json.encodeToString(request)
 
                 suspend fun openStream(): okhttp3.Response {
-                    cookieJar.activeUserId = userId
                     val req = baseRequestBuilder("/api/ai/chat/stream", accept = "text/event-stream")
+                        .tag(VistaAiUserTag::class.java, VistaAiUserTag(userId))
                         .post(bodyJson.toRequestBody(jsonMediaType))
                         .build()
-                    val call = httpClient.newCall(req)
+                    val call = currentHttpClient().newCall(req)
                     activeCall = call
                     return call.execute()
                 }

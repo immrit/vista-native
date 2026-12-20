@@ -191,6 +191,7 @@ class VistaNotificationManager @Inject constructor(
         messageId: String? = null,
         isGroup: Boolean = false,
         groupName: String? = null,
+        isSecret: Boolean = false,
         timestampMillis: Long = System.currentTimeMillis(),
         soundEnabled: Boolean = true,
         vibrationEnabled: Boolean = true,
@@ -292,11 +293,11 @@ class VistaNotificationManager @Inject constructor(
         if (!soundEnabled && !vibrationEnabled) {
             builder.setSilent(true)
         }
-        if (avatarBitmap != null) {
+        if (!appLocked && avatarBitmap != null) {
             builder.setLargeIcon(avatarBitmap)
         }
 
-        if (conversationId.isNotBlank() && !appLocked) {
+        if (conversationId.isNotBlank() && !appLocked && !isSecret) {
             val replyRemoteInput = RemoteInput.Builder(ChatNotificationActionReceiver.KEY_TEXT_REPLY)
                 .setLabel("پاسخ سریع...")
                 .build()

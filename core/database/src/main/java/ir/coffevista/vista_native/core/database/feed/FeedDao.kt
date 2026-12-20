@@ -54,6 +54,18 @@ interface FeedDao {
     @Query("SELECT * FROM feed_post WHERE account_id = :accountId AND id = :postId LIMIT 1")
     fun observePostById(accountId: String, postId: String): Flow<FeedPostEntity?>
 
+    @Query(
+        "SELECT * FROM feed_post WHERE (account_id = :accountId OR substr(account_id, 1, length(:namespacePrefix)) = :namespacePrefix) " +
+            "AND id = :postId LIMIT 1",
+    )
+    fun observePostByIdInAccount(accountId: String, namespacePrefix: String, postId: String): Flow<FeedPostEntity?>
+
+    @Query(
+        "SELECT * FROM feed_post WHERE (account_id = :accountId OR substr(account_id, 1, length(:namespacePrefix)) = :namespacePrefix) " +
+            "AND id = :postId LIMIT 1",
+    )
+    suspend fun findPostByIdInAccount(accountId: String, namespacePrefix: String, postId: String): FeedPostEntity?
+
     @Query("SELECT * FROM feed_post WHERE id = :postId LIMIT 1")
     fun observeAnyPostById(postId: String): Flow<FeedPostEntity?>
 
@@ -95,11 +107,37 @@ interface FeedDao {
     @Query("UPDATE feed_post SET is_liked = :isLiked, like_count = :likeCount WHERE id = :postId")
     suspend fun updateLikeState(postId: String, isLiked: Boolean, likeCount: Long)
 
+    @Query(
+        "UPDATE feed_post SET is_liked = :isLiked, like_count = :likeCount " +
+            "WHERE id = :postId AND (account_id = :accountId OR substr(account_id, 1, length(:namespacePrefix)) = :namespacePrefix)",
+    )
+    suspend fun updateLikeStateForAccount(
+        accountId: String,
+        namespacePrefix: String,
+        postId: String,
+        isLiked: Boolean,
+        likeCount: Long,
+    )
+
     @Query("UPDATE feed_post SET is_saved = :isSaved WHERE id = :postId")
     suspend fun updateSaveState(postId: String, isSaved: Boolean)
 
+    @Query(
+        "UPDATE feed_post SET is_saved = :isSaved " +
+            "WHERE id = :postId AND (account_id = :accountId OR substr(account_id, 1, length(:namespacePrefix)) = :namespacePrefix)",
+    )
+    suspend fun updateSaveStateForAccount(
+        accountId: String,
+        namespacePrefix: String,
+        postId: String,
+        isSaved: Boolean,
+    )
+
     @Query("UPDATE feed_post SET comment_count = MAX(0, comment_count + :delta) WHERE id = :postId")
     suspend fun updateCommentCount(postId: String, delta: Long)
+
+    @Query("UPDATE feed_post SET comment_count = MAX(0, :exactCount) WHERE id = :postId")
+    suspend fun setCommentCount(postId: String, exactCount: Long)
 
     @Query("UPDATE feed_post SET content = COALESCE(:content, content), hide_like_count = COALESCE(:hideLikeCount, hide_like_count), hide_comment_count = COALESCE(:hideCommentCount, hide_comment_count) WHERE id = :postId")
     suspend fun updatePostFields(postId: String, content: String?, hideLikeCount: Boolean?, hideCommentCount: Boolean?)
@@ -109,6 +147,12 @@ interface FeedDao {
 
     @Query("DELETE FROM feed_post WHERE id = :postId")
     suspend fun deletePostEverywhere(postId: String)
+
+    @Query(
+        "DELETE FROM feed_post WHERE id = :postId " +
+            "AND (account_id = :accountId OR substr(account_id, 1, length(:namespacePrefix)) = :namespacePrefix)",
+    )
+    suspend fun deletePostForAccount(accountId: String, namespacePrefix: String, postId: String)
 
     @Query(
         "SELECT * FROM feed_post WHERE (account_id = :accountId OR substr(account_id, 1, length(:namespacePrefix)) = :namespacePrefix) " +

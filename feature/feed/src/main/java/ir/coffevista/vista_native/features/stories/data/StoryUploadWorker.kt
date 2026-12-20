@@ -17,6 +17,8 @@ import androidx.work.workDataOf
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import ir.coffevista.vista_native.core.designsystem.R as DesignSystemR
+import ir.coffevista.vista_native.core.model.session.AuthenticationState
+import ir.coffevista.vista_native.core.model.session.AuthenticationStateProvider
 import ir.coffevista.vista_native.features.feed.data.PostMediaUploadGateway
 import ir.coffevista.vista_native.features.feed.data.toUserFriendlyUploadError
 import ir.coffevista.vista_native.features.feed.music.MusicRepository
@@ -35,7 +37,13 @@ class StoryUploadWorker @AssistedInject constructor(
     private val repository: StoryRepository,
     private val uploader: PostMediaUploadGateway,
     private val musicRepository: MusicRepository,
+    private val authenticationStateProvider: AuthenticationStateProvider,
 ) : CoroutineWorker(context, params) {
+
+    private fun isOwnerSessionStillActive(ownerUserId: String): Boolean {
+        val signedIn = authenticationStateProvider.state.value as? AuthenticationState.SignedIn
+        return signedIn != null && signedIn.context.userId == ownerUserId
+    }
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -50,6 +58,9 @@ class StoryUploadWorker @AssistedInject constructor(
         return try {
             val userId = inputData.getString(KEY_USER_ID)
                 ?: return Result.failure(workDataOf(KEY_ERROR to "کاربر مشخص نشده است"))
+            if (!isOwnerSessionStillActive(userId)) {
+                return Result.failure(workDataOf(KEY_ERROR to "نشست کاربری تغییر کرده است"))
+            }
             val mediaPath = inputData.getString(KEY_MEDIA_PATH)
             val mediaUriRaw = inputData.getString(KEY_MEDIA_URI)
                 ?: return Result.failure(workDataOf(KEY_ERROR to "فایل رسانه مشخص نشده است"))
@@ -184,6 +195,10 @@ class StoryUploadWorker @AssistedInject constructor(
             }
 
             // 3. Upload Primary Media
+            if (!isOwnerSessionStillActive(userId)) {
+                cleanupOrphanFiles(uploadedObjectKeys)
+                return Result.failure(workDataOf(KEY_ERROR to "نشست کاربری تغییر کرده است"))
+            }
             val baseProgressOffset = if (uploadedMusicRemoteUrl != null) 0.40f else 0.15f
             val baseProgressSpan = if (uploadedMusicRemoteUrl != null) 0.48f else 0.65f
 
@@ -294,6 +309,13 @@ class StoryUploadWorker @AssistedInject constructor(
                 musicUrl = resolvedMusicUrl,
                 musicTitle = resolvedMusicTitle,
             )
+
+            // Final account-ownership gate right before publishing to backend
+            if (!isOwnerSessionStillActive(userId)) {
+                cleanupOrphanFiles(uploadedObjectKeys)
+                temporaryVideoToDelete?.delete()
+                return Result.failure(workDataOf(KEY_ERROR to "نشست کاربری تغییر کرده است"))
+            }
 
             val createRes = repository.createStory(createReq)
             if (createRes.isSuccess) {

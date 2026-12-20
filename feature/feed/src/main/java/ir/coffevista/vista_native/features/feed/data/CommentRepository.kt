@@ -46,12 +46,19 @@ class DefaultCommentRepository @Inject constructor(
             .map { it.asExternalModel() }
         val childrenByParent = all.groupBy { it.parentCommentId }
 
-        fun descendants(parentId: String): List<Comment> = childrenByParent[parentId]
-            .orEmpty()
-            .map { item -> item.copy(replies = descendants(item.id)) }
-            .sortedByDescending(Comment::createdAt)
+        fun descendants(parentId: String, visited: MutableSet<String>, depth: Int): List<Comment> {
+            if (depth >= MAX_REPLY_DEPTH) return emptyList()
+            return childrenByParent[parentId]
+                .orEmpty()
+                .mapNotNull { item ->
+                    if (!visited.add(item.id)) return@mapNotNull null
+                    item.copy(replies = descendants(item.id, visited, depth + 1))
+                }
+                .sortedByDescending(Comment::createdAt)
+        }
 
-        return descendants(parentCommentId)
+        val visited = HashSet<String>().apply { add(parentCommentId) }
+        return descendants(parentCommentId, visited, depth = 0)
     }
 
     override suspend fun createComment(postId: String, content: String, parentCommentId: String?): Comment {
@@ -65,7 +72,12 @@ class DefaultCommentRepository @Inject constructor(
 
     override suspend fun deleteComment(postId: String, commentId: String) {
         remote { commentApi.deleteComment(commentId) }
-        feedDao.updateCommentCount(postId, -1L)
+        val authoritativeCount = runCatching { commentApi.getCommentCount(postId).count }.getOrNull()
+        if (authoritativeCount != null) {
+            feedDao.setCommentCount(postId, authoritativeCount)
+        } else {
+            feedDao.updateCommentCount(postId, -1L)
+        }
     }
 
     override suspend fun updateComment(commentId: String, content: String): Comment {
@@ -126,5 +138,6 @@ class DefaultCommentRepository @Inject constructor(
 
     private companion object {
         const val MAX_COMMENT_LENGTH = 2_200
+        const val MAX_REPLY_DEPTH = 32
     }
 }

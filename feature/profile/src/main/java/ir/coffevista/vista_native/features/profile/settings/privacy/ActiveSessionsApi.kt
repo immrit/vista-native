@@ -52,6 +52,11 @@ interface ActiveSessionsApi {
         @Body request: SessionAlertActionRequestDto,
     ): Response<SessionAlertActionResponseDto>
 
+    @GET("v1/sessions/qr/preview")
+    suspend fun previewQr(
+        @Query("token") token: String,
+    ): Response<QrLoginPreviewDto>
+
     @POST("v1/sessions/qr/approve")
     suspend fun approveQr(
         @Body request: ApproveQrLoginRequestDto,
@@ -174,6 +179,17 @@ data class SessionAlertActionResponseDto(
 @Serializable
 data class ApproveQrLoginRequestDto(
     val token: String,
+)
+
+@Serializable
+data class QrLoginPreviewDto(
+    @SerialName("device_name") val deviceName: String? = null,
+    val platform: String? = null,
+    @SerialName("app_version") val appVersion: String? = null,
+    @SerialName("ip_address") val ipAddress: String? = null,
+    @SerialName("location_city") val locationCity: String? = null,
+    @SerialName("location_country") val locationCountry: String? = null,
+    @SerialName("expires_at") val expiresAt: String? = null,
 )
 
 @Serializable

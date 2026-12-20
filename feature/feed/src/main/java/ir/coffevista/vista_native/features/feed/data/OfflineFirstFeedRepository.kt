@@ -33,9 +33,11 @@ class OfflineFirstFeedRepository @Inject constructor(
     private val profileLimit = 15
     private val hashtagLimit = 24
     private val appendMutexes = mutableMapOf<String, Mutex>()
+    private val likeMutexes = ConcurrentHashMap<String, Mutex>()
     private val pendingEvents = ConcurrentHashMap<String, FeedEventRequestDto>()
     private val pendingBehaviorEvents = ConcurrentLinkedQueue<BehaviorEventDto>()
     private val sentViewEvents = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+    private val telemetryEpoch = java.util.concurrent.atomic.AtomicLong(0L)
     private val repositoryScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     init {
@@ -48,10 +50,12 @@ class OfflineFirstFeedRepository @Inject constructor(
     }
 
     internal suspend fun flushPendingEvents() {
+        val epoch = telemetryEpoch.get()
         if (pendingEvents.isNotEmpty()) {
             val snapshot = ArrayList(pendingEvents.values)
             pendingEvents.clear()
             for (event in snapshot) {
+                if (telemetryEpoch.get() != epoch) return
                 runCatching { feedApi.trackFeedEvent(event) }
             }
         }
@@ -61,7 +65,7 @@ class OfflineFirstFeedRepository @Inject constructor(
                 val item = pendingBehaviorEvents.poll() ?: break
                 batch += item
             }
-            if (batch.isNotEmpty()) {
+            if (batch.isNotEmpty() && telemetryEpoch.get() == epoch) {
                 runCatching { feedApi.trackBehaviorEvents(BehaviorEventsBatchRequestDto(batch)) }
             }
         }
@@ -91,9 +95,9 @@ class OfflineFirstFeedRepository @Inject constructor(
         feedDao.observePostById(accountId, postId),
         feedDao.observePostById(storageKey(accountId, FeedKind.Following), postId),
         feedDao.observePostById(detailStorageKey(accountId), postId),
-        feedDao.observeAnyPostById(postId),
-    ) { explore, following, detail, anyPost ->
-        (detail ?: explore ?: following ?: anyPost)?.asExternalModel()
+        feedDao.observePostByIdInAccount(accountId, "$accountId$NAMESPACE_SEPARATOR", postId),
+    ) { explore, following, detail, anyInAccount ->
+        (detail ?: explore ?: following ?: anyInAccount)?.asExternalModel()
     }
 
     override suspend fun refreshFeed(
@@ -451,6 +455,12 @@ class OfflineFirstFeedRepository @Inject constructor(
     }
 
     override suspend fun clearAccount(accountId: String) {
+        telemetryEpoch.incrementAndGet()
+        pendingEvents.clear()
+        pendingBehaviorEvents.clear()
+        sentViewEvents.clear()
+        postLocationRegistry?.clear()
+        likeMutexes.clear()
         feedDao.clearAccountNamespaces(accountId, "$accountId$NAMESPACE_SEPARATOR")
         synchronized(appendMutexes) {
             appendMutexes.keys.removeAll { key ->
@@ -460,24 +470,34 @@ class OfflineFirstFeedRepository @Inject constructor(
     }
 
     override suspend fun toggleLike(accountId: String, postId: String, ownerId: String, isLiked: Boolean, newLikeCount: Long) {
-        feedDao.updateLikeState(postId, isLiked, newLikeCount)
+        val namespacePrefix = "$accountId$NAMESPACE_SEPARATOR"
+        val mutex = likeMutexes.computeIfAbsent("$accountId:$postId") { Mutex() }
+        mutex.lock()
         try {
-            val response = feedApi.toggleLike(postId, LikeRequestDto(ownerId = ownerId))
-            feedDao.updateLikeState(postId, response.isLiked, response.likeCount)
-        } catch (e: Exception) {
-            val rollbackCount = if (isLiked) newLikeCount - 1 else newLikeCount + 1
-            feedDao.updateLikeState(postId, !isLiked, maxOf(0L, rollbackCount))
-            throw e
+            val previousEntity = feedDao.findPostByIdInAccount(accountId, namespacePrefix, postId)
+            val prevLiked = previousEntity?.isLiked ?: !isLiked
+            val prevCount = previousEntity?.likeCount ?: maxOf(0L, if (isLiked) newLikeCount - 1 else newLikeCount + 1)
+            feedDao.updateLikeStateForAccount(accountId, namespacePrefix, postId, isLiked, maxOf(0L, newLikeCount))
+            try {
+                val response = feedApi.toggleLike(postId, LikeRequestDto(ownerId = ownerId))
+                feedDao.updateLikeStateForAccount(accountId, namespacePrefix, postId, response.isLiked, response.likeCount)
+            } catch (e: Exception) {
+                feedDao.updateLikeStateForAccount(accountId, namespacePrefix, postId, prevLiked, prevCount)
+                throw e
+            }
+        } finally {
+            mutex.unlock()
         }
     }
 
     override suspend fun toggleSave(accountId: String, postId: String, isSaved: Boolean) {
-        feedDao.updateSaveState(postId, isSaved)
+        val namespacePrefix = "$accountId$NAMESPACE_SEPARATOR"
+        feedDao.updateSaveStateForAccount(accountId, namespacePrefix, postId, isSaved)
         try {
             val response = feedApi.toggleSave(postId)
-            feedDao.updateSaveState(postId, response.isSaved)
+            feedDao.updateSaveStateForAccount(accountId, namespacePrefix, postId, response.isSaved)
         } catch (e: Exception) {
-            feedDao.updateSaveState(postId, !isSaved)
+            feedDao.updateSaveStateForAccount(accountId, namespacePrefix, postId, !isSaved)
             throw e
         }
     }
@@ -520,7 +540,7 @@ class OfflineFirstFeedRepository @Inject constructor(
 
     override suspend fun deletePost(accountId: String, postId: String) {
         feedApi.deletePost(postId)
-        feedDao.deletePostEverywhere(postId)
+        feedDao.deletePostForAccount(accountId, "$accountId$NAMESPACE_SEPARATOR", postId)
     }
 
     override suspend fun reportPost(

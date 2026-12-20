@@ -76,16 +76,34 @@ class ServicesViewModel @Inject constructor(
         }
     }
 
-    fun syncContacts(phoneNumbers: List<String>) {
-        if (phoneNumbers.isEmpty()) {
+    private var lastSyncedContactsFingerprint: String? = null
+    private var lastSyncedContactUsers: List<ContactVistaUser>? = null
+
+    fun syncContacts(phoneNumbers: List<String>, forceRefresh: Boolean = false) {
+        val distinct = phoneNumbers.asSequence().map(String::trim).filter(String::isNotEmpty).distinct().sorted().toList()
+        if (distinct.isEmpty()) {
             _uiState.update { it.copy(contactsState = ContactsRailUiState.Empty) }
+            return
+        }
+        val fingerprint = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(distinct.joinToString("\n").toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        val cached = lastSyncedContactUsers
+        if (!forceRefresh && fingerprint == lastSyncedContactsFingerprint && cached != null) {
+            _uiState.update {
+                it.copy(
+                    contactsState = if (cached.isEmpty()) ContactsRailUiState.Empty else ContactsRailUiState.Success(cached),
+                )
+            }
             return
         }
         viewModelScope.launch {
             _uiState.update { it.copy(contactsState = ContactsRailUiState.Loading) }
             runCatching {
-                repository.findContacts(phoneNumbers)
+                repository.findContacts(distinct)
             }.onSuccess { users ->
+                lastSyncedContactsFingerprint = fingerprint
+                lastSyncedContactUsers = users
                 _uiState.update {
                     it.copy(
                         contactsState = if (users.isEmpty()) {

@@ -47,15 +47,24 @@ object FileSecurityScanner {
     private val JPEG_MAGIC = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())
     private val PNG_MAGIC = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
     private val GIF_MAGIC = byteArrayOf(0x47, 0x49, 0x46) // GIF
+    private val BMP_MAGIC = byteArrayOf(0x42, 0x4D) // BM
+    private val RIFF_MAGIC = byteArrayOf(0x52, 0x49, 0x46, 0x46) // RIFF (WEBP / WAV)
     private val ID3_MAGIC = byteArrayOf(0x49, 0x44, 0x33) // ID3
     private val OGG_MAGIC = byteArrayOf(0x4F, 0x67, 0x67, 0x53) // OggS
     private val FLAC_MAGIC = byteArrayOf(0x66, 0x4C, 0x61, 0x43) // fLaC
     private val EBML_MAGIC = byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())
+    private val FTYP_MAGIC = byteArrayOf(0x66, 0x74, 0x79, 0x70) // ftyp at offset 4
 
-    // Known Executable / Malware Headers
+    // Known Executable / Archive / Malware Headers
     private val PE_MZ_MAGIC = byteArrayOf(0x4D, 0x5A) // MZ (Windows Portable Executable / DOS)
     private val ELF_MAGIC = byteArrayOf(0x7F, 0x45, 0x4C, 0x46) // \x7fELF (Linux/Android binary)
     private val DEX_MAGIC = byteArrayOf(0x64, 0x65, 0x78, 0x0A) // dex\n (Android Dalvik bytecode)
+    private val ZIP_LOCAL_MAGIC = byteArrayOf(0x50, 0x4B, 0x03, 0x04) // PK\x03\x04 (ZIP / APK / JAR / Office macro)
+    private val ZIP_EMPTY_MAGIC = byteArrayOf(0x50, 0x4B, 0x05, 0x06)
+    private val ZIP_SPANNED_MAGIC = byteArrayOf(0x50, 0x4B, 0x07, 0x08)
+    private val RAR_MAGIC = byteArrayOf(0x52, 0x61, 0x72, 0x21) // Rar!
+    private val SEVENZ_MAGIC = byteArrayOf(0x37, 0x7A, 0xBC.toByte(), 0xAF.toByte(), 0x27, 0x1C)
+    private val GZIP_MAGIC = byteArrayOf(0x1F, 0x8B.toByte())
     private val MACHO_32 = byteArrayOf(0xFE.toByte(), 0xED.toByte(), 0xFA.toByte(), 0xCE.toByte())
     private val MACHO_64 = byteArrayOf(0xFE.toByte(), 0xED.toByte(), 0xFA.toByte(), 0xCF.toByte())
     private val MACHO_FAT = byteArrayOf(0xCA.toByte(), 0xFE.toByte(), 0xBA.toByte(), 0xBE.toByte())
@@ -90,23 +99,51 @@ object FileSecurityScanner {
             throw SecurityException("فرمت فایل ($extension) پشتیبانی نمی‌شود. تنها اسناد PDF، صوت و موسیقی، تصاویر و ویدیوها مجاز هستند.")
         }
 
-        // ۴. صحت‌سنجی بایت‌های جادویی برای اسناد PDF (جلوگیری از تغییر پسوند)
-        if (extension == "pdf" && header.isNotEmpty()) {
-            if (!header.startsWithBytes(PDF_MAGIC)) {
-                throw SecurityException("محتوای فایل PDF معتبر نیست یا فایل جعلی است.")
-            }
+        // ۴. صحت‌سنجی بایت‌های جادویی برای تمام فرمت‌های مجاز (جلوگیری از تغییر پسوند / Spoofing)
+        if (header.isNotEmpty() && !matchesExpectedMagic(extension, header)) {
+            throw SecurityException("محتوای فایل با پسوند ($extension) مطابقت ندارد یا فایل جعلی است.")
         }
     }
 
+    private fun matchesExpectedMagic(extension: String, header: ByteArray): Boolean = when (extension) {
+        "pdf" -> header.startsWithBytes(PDF_MAGIC)
+        "jpg", "jpeg" -> header.startsWithBytes(JPEG_MAGIC)
+        "png" -> header.startsWithBytes(PNG_MAGIC)
+        "gif" -> header.startsWithBytes(GIF_MAGIC)
+        "bmp" -> header.startsWithBytes(BMP_MAGIC)
+        "webp" -> header.startsWithBytes(RIFF_MAGIC) && header.size >= 12 &&
+            header[8] == 0x57.toByte() && header[9] == 0x45.toByte() &&
+            header[10] == 0x42.toByte() && header[11] == 0x50.toByte()
+        "wav" -> header.startsWithBytes(RIFF_MAGIC) && header.size >= 12 &&
+            header[8] == 0x57.toByte() && header[9] == 0x41.toByte() &&
+            header[10] == 0x56.toByte() && header[11] == 0x45.toByte()
+        "ogg" -> header.startsWithBytes(OGG_MAGIC)
+        "flac" -> header.startsWithBytes(FLAC_MAGIC)
+        "webm", "mkv" -> header.startsWithBytes(EBML_MAGIC)
+        "mp3" -> header.startsWithBytes(ID3_MAGIC) ||
+            (header.size >= 2 && header[0] == 0xFF.toByte() && (header[1].toInt() and 0xE0) == 0xE0)
+        "aac" -> (header.size >= 2 && header[0] == 0xFF.toByte() && (header[1].toInt() and 0xF6) == 0xF0) ||
+            header.startsWithBytes(ID3_MAGIC) || header.hasFtypBox()
+        "mp4", "mov", "m4v", "m4a", "3gp", "heic", "heif" -> header.hasFtypBox()
+        else -> false
+    }
+
+    private fun ByteArray.hasFtypBox(): Boolean {
+        if (size < 8) return false
+        return this[4] == FTYP_MAGIC[0] &&
+            this[5] == FTYP_MAGIC[1] &&
+            this[6] == FTYP_MAGIC[2] &&
+            this[7] == FTYP_MAGIC[3]
+    }
+
     /**
-     * کشف امضاهای اجرایی و بدافزار در بافر ابتدایی
+     * کشف امضاهای اجرایی، کانتینرهای ZIP/APK و بدافزار در بافر ابتدایی
      */
     fun containsExecutableSignature(header: ByteArray): Boolean {
         if (header.size < 2) return false
 
         // Windows PE (MZ)
         if (header.startsWithBytes(PE_MZ_MAGIC)) {
-            // Check for DOS stub message in first bytes or PE signature
             val asString = runCatching { header.decodeToString() }.getOrDefault("")
             if (asString.contains("This program cannot be run in DOS mode", ignoreCase = true) ||
                 asString.contains("PE\u0000\u0000") ||
@@ -121,6 +158,17 @@ object FileSecurityScanner {
 
         // Android Dalvik DEX
         if (header.startsWithBytes(DEX_MAGIC)) return true
+
+        // Archive / APK / JAR / Macro container magic bytes
+        if (header.startsWithBytes(ZIP_LOCAL_MAGIC) ||
+            header.startsWithBytes(ZIP_EMPTY_MAGIC) ||
+            header.startsWithBytes(ZIP_SPANNED_MAGIC) ||
+            header.startsWithBytes(RAR_MAGIC) ||
+            header.startsWithBytes(SEVENZ_MAGIC) ||
+            header.startsWithBytes(GZIP_MAGIC)
+        ) {
+            return true
+        }
 
         // Mach-O binaries
         if (header.startsWithBytes(MACHO_32) ||

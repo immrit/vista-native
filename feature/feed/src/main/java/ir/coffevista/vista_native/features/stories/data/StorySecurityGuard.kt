@@ -74,14 +74,18 @@ object StorySecurityGuard {
             File(context.applicationInfo.dataDir).canonicalPath
         }.getOrDefault(context.applicationInfo.dataDir.orEmpty())
 
+        // Restrict readable private-storage paths strictly to dedicated share/camera
+        // subdirectories — NEVER whitelist context.cacheDir root (which contains
+        // decrypted secret-chat media and authenticated HTTP cache).
         val allowedDirs = listOfNotNull(
-            runCatching { context.cacheDir.canonicalPath }.getOrNull(),
-            runCatching { context.externalCacheDir?.canonicalPath }.getOrNull(),
             runCatching { File(context.cacheDir, "story_shares").canonicalPath }.getOrNull(),
             runCatching { File(context.cacheDir, "story_uploads").canonicalPath }.getOrNull(),
             runCatching { File(context.cacheDir, "camera").canonicalPath }.getOrNull(),
             runCatching { File(context.cacheDir, "incoming_share").canonicalPath }.getOrNull(),
             runCatching { File(context.cacheDir, "shared_incoming").canonicalPath }.getOrNull(),
+            runCatching { context.externalCacheDir?.let { File(it, "story_shares").canonicalPath } }.getOrNull(),
+            runCatching { context.externalCacheDir?.let { File(it, "story_uploads").canonicalPath } }.getOrNull(),
+            runCatching { context.externalCacheDir?.let { File(it, "camera").canonicalPath } }.getOrNull(),
         )
 
         if (scheme == "file") {
