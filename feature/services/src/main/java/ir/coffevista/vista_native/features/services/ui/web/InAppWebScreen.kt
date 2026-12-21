@@ -850,7 +850,12 @@ internal fun parseDuelShareBridgeRequest(payloadJson: String?): DuelShareBridgeR
     val matchId = obj.optString("matchId").trim()
     if (!VistaGameUrlHelper.isValidUuid(matchId)) return null
     val requestId = obj.optString("requestId").trim()
-    val duelUrl = obj.optString("duelUrl").trim().ifBlank { VistaGameUrlHelper.buildDuelWebUrl(matchId) }
+    val rawDuelUrl = obj.optString("duelUrl").trim()
+    val duelUrl = if (rawDuelUrl.isNotEmpty() && VistaGameUrlHelper.parseGameTargetPath(rawDuelUrl) != null) {
+        rawDuelUrl
+    } else {
+        VistaGameUrlHelper.buildDuelWebUrl(matchId)
+    }
     val inviterName = obj.optString("inviterName").trim().takeIf { it.isNotEmpty() }
     val inviterAvatar = obj.optString("inviterAvatar").trim().takeIf { it.isNotEmpty() }
     val entryFee = if (obj.has("entryFee") && !obj.isNull("entryFee")) {

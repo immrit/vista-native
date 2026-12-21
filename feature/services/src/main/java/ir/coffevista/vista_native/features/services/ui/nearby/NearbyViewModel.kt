@@ -161,26 +161,40 @@ class NearbyViewModel @Inject constructor(
             return
         }
         viewModelScope.launch {
-            val saved = repository.setMyIntent(intentType, note, venueHint, ttlMinutes)
-            _uiState.update {
-                it.copy(
-                    myIntent = saved,
-                    isIntentSheetVisible = false,
-                    infoMessage = "حالت «${intentType.titleFa}» ثبت شد",
-                )
+            runCatching {
+                repository.setMyIntent(intentType, note, venueHint, ttlMinutes)
+            }.onSuccess { saved ->
+                _uiState.update {
+                    it.copy(
+                        myIntent = saved,
+                        isIntentSheetVisible = false,
+                        infoMessage = "حالت «${intentType.titleFa}» ثبت شد",
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(errorMessage = mapNearbyError(err, "ثبت حالت هدف رادار ناموفق بود"))
+                }
             }
         }
     }
 
     fun clearMyIntent() {
         viewModelScope.launch {
-            repository.clearMyIntent()
-            _uiState.update {
-                it.copy(
-                    myIntent = null,
-                    isIntentSheetVisible = false,
-                    infoMessage = "حالت هدف رادار خاموش شد",
-                )
+            runCatching {
+                repository.clearMyIntent()
+            }.onSuccess {
+                _uiState.update {
+                    it.copy(
+                        myIntent = null,
+                        isIntentSheetVisible = false,
+                        infoMessage = "حالت هدف رادار خاموش شد",
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(errorMessage = mapNearbyError(err, "خاموش کردن حالت هدف رادار ناموفق بود"))
+                }
             }
         }
     }

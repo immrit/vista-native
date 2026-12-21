@@ -127,6 +127,7 @@ class VistaAiViewModelTest {
         assertEquals(VistaAiLimitReason.LockedModel, notice!!.reasonType)
         assertEquals(VISTA_AI_UPGRADE_URL, notice.websiteUrl)
         assertTrue(notice.message.contains("پرو"))
+        assertNoStoreSensitiveTerms(notice)
 
         vm.dismissLimitNotice()
         assertNull(vm.uiState.value.limitNotice)
@@ -152,8 +153,50 @@ class VistaAiViewModelTest {
         assertNotNull(notice)
         assertEquals(VistaAiLimitReason.QuotaExceeded, notice!!.reasonType)
         assertEquals(VISTA_AI_UPGRADE_URL, notice.websiteUrl)
+        assertNoStoreSensitiveTerms(notice)
         assertTrue(vm.uiState.value.messages.last().isError)
         assertEquals("quota_exceeded", vm.uiState.value.messages.last().errorCode)
+    }
+
+    @Test
+    fun openPlanInfoSheetUsesNeutralCopyWithoutSiteTerms() = runTest {
+        val activeVm = VistaAiViewModel(FakeVistaAiRepository())
+        activeVm.ensureInitialized("u1")
+        advanceUntilIdle()
+
+        activeVm.openPlanInfoSheet()
+        val infoNotice = activeVm.uiState.value.limitNotice
+        assertNotNull(infoNotice)
+        assertEquals(VistaAiLimitReason.PlanInfo, infoNotice!!.reasonType)
+        assertEquals(VISTA_AI_UPGRADE_URL, infoNotice.websiteUrl)
+        assertNoStoreSensitiveTerms(infoNotice)
+
+        val exceededVm = VistaAiViewModel(
+            FakeVistaAiRepository(
+                bootstrapData = VistaAiBootstrapData(
+                    models = listOf(VistaAiModelOption(id = "auto", label = "خودکار", locked = false)),
+                    planStatus = VistaAiPlanStatus(userId = "u1", roleDisplayName = "رایگان"),
+                    usage = VistaAiUsage(requestsUsed = 10, requestsLimit = 10, exceeded = true, fiveHUsedPct = 100),
+                ),
+            ),
+        )
+        exceededVm.ensureInitialized("u1")
+        advanceUntilIdle()
+
+        exceededVm.openPlanInfoSheet()
+        val exceededNotice = exceededVm.uiState.value.limitNotice
+        assertNotNull(exceededNotice)
+        assertEquals(VistaAiLimitReason.QuotaExceeded, exceededNotice!!.reasonType)
+        assertEquals(VISTA_AI_UPGRADE_URL, exceededNotice.websiteUrl)
+        assertNoStoreSensitiveTerms(exceededNotice)
+    }
+
+    private fun assertNoStoreSensitiveTerms(notice: VistaAiLimitNotice) {
+        val combined = "${notice.title} ${notice.message}".lowercase()
+        assertFalse("Unexpected term سایت in: $combined", combined.contains("سایت"))
+        assertFalse("Unexpected term کارمزد in: $combined", combined.contains("کارمزد"))
+        assertFalse("Unexpected term فروشگاه in: $combined", combined.contains("فروشگاه"))
+        assertFalse("Unexpected term cafevista in: $combined", combined.contains("cafevista"))
     }
 
     @Test

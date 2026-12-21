@@ -176,10 +176,13 @@ class DefaultVistaAiRepository(
             .readTimeout(180, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
 
-        if (tlsPolicyStore != null &&
-            tlsPolicyEvaluator != null &&
-            tlsFailureReporter != null &&
-            tlsPolicyStore.current().mode != TlsMode.OFF
+        val policyStore = tlsPolicyStore
+        val policyEvaluator = tlsPolicyEvaluator
+        val failureReporter = tlsFailureReporter
+        if (policyStore != null &&
+            policyEvaluator != null &&
+            failureReporter != null &&
+            policyStore.current().mode != TlsMode.OFF
         ) {
             runCatching {
                 val factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
@@ -188,9 +191,9 @@ class DefaultVistaAiRepository(
                 val policyTm = PolicyTrustManager(
                     delegate = platformTm,
                     host = baseHttpUrl.host,
-                    policyStore = tlsPolicyStore,
-                    evaluator = tlsPolicyEvaluator,
-                    reporter = tlsFailureReporter,
+                    policyStore = policyStore,
+                    evaluator = policyEvaluator,
+                    reporter = failureReporter,
                 )
                 val sslContext = SSLContext.getInstance("TLS")
                 sslContext.init(null, arrayOf(policyTm), null)
@@ -271,7 +274,7 @@ class DefaultVistaAiRepository(
             parsedMsg.equals("internal server error", ignoreCase = true) ||
             parsedMsg.equals("unauthorized", ignoreCase = true)
         return when {
-            statusCode == 429 -> parsedMsg.ifBlank { "تعداد درخواست‌ها زیاد است. کمی صبر کنید یا پلن خود را در ai.cafevista.ir ارتقا دهید." }
+            statusCode == 429 -> parsedMsg.ifBlank { "تعداد درخواست‌ها بیش از حد مجاز است. کمی صبر کنید یا سهمیه حساب خود را افزایش دهید." }
             isGenericServer -> "سرویس ویستا AI موقتاً در دسترس نیست. لطفاً دوباره تلاش کنید."
             parsedMsg.isNotBlank() -> parsedMsg
             else -> fallback

@@ -46,6 +46,22 @@ class FileSecurityScannerTest {
     }
 
     @Test
+    fun `disguised apk or zip container renamed as image or pdf is blocked`() {
+        val zipHeader = byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00)
+        assertRejected("avatar.jpg", zipHeader)
+        assertRejected("invoice.pdf", zipHeader)
+        assertRejected("clip.mp4", zipHeader)
+    }
+
+    @Test
+    fun `mismatched image magic bytes are rejected`() {
+        val pngBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        assertRejected("photo.jpg", pngBytes)
+        val jpegBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())
+        assertRejected("photo.png", jpegBytes)
+    }
+
+    @Test
     fun `valid image formats pass verification`() {
         val pngBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
         FileSecurityScanner.verifySafety("photo.png", pngBytes)

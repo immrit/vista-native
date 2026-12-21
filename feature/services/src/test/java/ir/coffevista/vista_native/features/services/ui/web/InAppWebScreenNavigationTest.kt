@@ -56,6 +56,25 @@ class InAppWebScreenNavigationTest {
     }
 
     @Test
+    fun `bridge request parser sanitizes spoofed duelUrl to canonical game url`() {
+        val matchId = "11111111-1111-4111-8111-111111111111"
+        val canonicalUrl = ir.coffevista.vista_native.core.model.navigation.VistaGameUrlHelper.buildDuelWebUrl(matchId)
+
+        val spoofed = parseDuelShareBridgeRequest(
+            """{"requestId":"req-3","matchId":"$matchId","duelUrl":"https://evil.example/phish?m=1"}""",
+        )
+        assertNotNull(spoofed)
+        assertEquals(canonicalUrl, spoofed?.duelUrl)
+
+        val trusted = "https://www.cafevista.ir/game/duel/create?code=$matchId"
+        val valid = parseDuelShareBridgeRequest(
+            """{"requestId":"req-4","matchId":"$matchId","duelUrl":"$trusted"}""",
+        )
+        assertNotNull(valid)
+        assertEquals(trusted, valid?.duelUrl)
+    }
+
+    @Test
     fun `mini app mode is enabled for game urls and disabled for non-game urls`() {
         assertTrue(shouldUseMiniAppMode("https://cafevista.ir/game"))
         assertTrue(shouldUseMiniAppMode("https://cafevista.ir/game/sso?ticket=abc"))

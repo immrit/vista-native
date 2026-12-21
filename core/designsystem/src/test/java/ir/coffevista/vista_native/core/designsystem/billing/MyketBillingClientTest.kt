@@ -101,4 +101,37 @@ class MyketBillingClientTest {
             "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDQ0vD07uNffK8SmEM7XFsPyNEJoqVlvCkLEXjpFCaZ3RFaFFxSthwaB8uocp5VEcAxiZPYAO39D0Nq+GvBbqF4lLuYUyL+cjc3snnFbJkv+WxEz8HFrdnz3I2smcXgQE0a3WrTRO9oNvEYMQKXY4GGIfX2z2fSF+tyCbFSrARjLQIDAQAB"
         assertTrue(MyketBillingClient.isValidRsaPublicKey(panelPublicKey))
     }
+
+    @Test
+    fun parsePurchaseJsonResult_rejectsInvalidSignatureAndEmptyDeveloperPayload() {
+        val receiptWithPayload = """{"productId":"coins_100","packageName":"ir.coffevista.vista","purchaseState":0,"purchaseToken":"tok-ok","developerPayload":"user_abc"}"""
+        val receiptEmptyPayload = """{"productId":"coins_100","packageName":"ir.coffevista.vista","purchaseState":0,"purchaseToken":"tok-ok","developerPayload":""}"""
+
+        val unverified = MyketBillingClient.parsePurchaseJsonResult(
+            purchaseData = receiptWithPayload,
+            expectedSku = "coins_100",
+            expectedDeveloperPayload = "user_abc",
+            expectedPackageName = "ir.coffevista.vista",
+            signatureVerified = false,
+        )
+        assertTrue(unverified is MyketActivityParseResult.Error)
+
+        val missingPayload = MyketBillingClient.parsePurchaseJsonResult(
+            purchaseData = receiptEmptyPayload,
+            expectedSku = "coins_100",
+            expectedDeveloperPayload = "user_abc",
+            expectedPackageName = "ir.coffevista.vista",
+            signatureVerified = true,
+        )
+        assertTrue(missingPayload is MyketActivityParseResult.Error)
+
+        val valid = MyketBillingClient.parsePurchaseJsonResult(
+            purchaseData = receiptWithPayload,
+            expectedSku = "coins_100",
+            expectedDeveloperPayload = "user_abc",
+            expectedPackageName = "ir.coffevista.vista",
+            signatureVerified = true,
+        )
+        assertTrue(valid is MyketActivityParseResult.Success)
+    }
 }

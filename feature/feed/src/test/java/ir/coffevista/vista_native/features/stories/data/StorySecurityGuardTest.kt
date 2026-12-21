@@ -121,5 +121,21 @@ class StorySecurityGuardTest {
                 cacheAllowed,
             ),
         )
+
+        // Sensitive cache subdirectories (decrypted secret chat media & HTTP cache) MUST be denied
+        assertFalse(
+            StorySecurityGuard.isSafeCanonicalPath(
+                "/data/user/0/ir.coffevista.vista_native/cache/chat_downloads/dec_secret.jpg",
+                appData,
+                cacheAllowed,
+            ),
+        )
+        assertFalse(
+            StorySecurityGuard.isSafeCanonicalPath(
+                "/data/user/0/ir.coffevista.vista_native/cache/vista_internal_http_cache/journal",
+                appData,
+                cacheAllowed,
+            ),
+        )
     }
 }

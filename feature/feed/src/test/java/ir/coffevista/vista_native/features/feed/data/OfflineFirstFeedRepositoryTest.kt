@@ -669,6 +669,27 @@ private class FakeFeedDao : FeedDao {
         postId: String,
     ): Flow<FeedPostEntity?> = flowOf(postsByAccount[accountId]?.get(postId))
 
+    override fun observePostByIdInAccount(
+        accountId: String,
+        namespacePrefix: String,
+        postId: String,
+    ): Flow<FeedPostEntity?> = flowOf(lookupPostInAccount(accountId, namespacePrefix, postId))
+
+    override suspend fun findPostByIdInAccount(
+        accountId: String,
+        namespacePrefix: String,
+        postId: String,
+    ): FeedPostEntity? = lookupPostInAccount(accountId, namespacePrefix, postId)
+
+    private fun lookupPostInAccount(
+        accountId: String,
+        namespacePrefix: String,
+        postId: String,
+    ): FeedPostEntity? = postsByAccount
+        .filterKeys { it == accountId || it.startsWith(namespacePrefix) }
+        .values
+        .firstNotNullOfOrNull { it[postId] }
+
     override fun observeAnyPostById(postId: String): Flow<FeedPostEntity?> =
         flowOf(postsByAccount.values.firstNotNullOfOrNull { it[postId] })
 
@@ -684,6 +705,23 @@ private class FakeFeedDao : FeedDao {
         postsByAccount.keys.forEach(::emitPosts)
     }
 
+    override suspend fun updateLikeStateForAccount(
+        accountId: String,
+        namespacePrefix: String,
+        postId: String,
+        isLiked: Boolean,
+        likeCount: Long,
+    ) {
+        postsByAccount
+            .filterKeys { it == accountId || it.startsWith(namespacePrefix) }
+            .forEach { (key, map) ->
+                map[postId]?.let { post ->
+                    map[postId] = post.copy(isLiked = isLiked, likeCount = likeCount)
+                    emitPosts(key)
+                }
+            }
+    }
+
     override suspend fun updateSaveState(postId: String, isSaved: Boolean) {
         postsByAccount.values.forEach { map ->
             map[postId]?.let { post ->
@@ -693,10 +731,36 @@ private class FakeFeedDao : FeedDao {
         postsByAccount.keys.forEach(::emitPosts)
     }
 
-    override suspend fun updateCommentCount(postId: String, commentCount: Long) {
+    override suspend fun updateSaveStateForAccount(
+        accountId: String,
+        namespacePrefix: String,
+        postId: String,
+        isSaved: Boolean,
+    ) {
+        postsByAccount
+            .filterKeys { it == accountId || it.startsWith(namespacePrefix) }
+            .forEach { (key, map) ->
+                map[postId]?.let { post ->
+                    map[postId] = post.copy(isSaved = isSaved)
+                    emitPosts(key)
+                }
+            }
+    }
+
+    override suspend fun updateCommentCount(postId: String, delta: Long) {
         postsByAccount.values.forEach { map ->
             map[postId]?.let { post ->
-                map[postId] = post.copy(commentCount = commentCount)
+                map[postId] = post.copy(commentCount = (post.commentCount + delta).coerceAtLeast(0L))
+            }
+        }
+        postsByAccount.keys.forEach(::emitPosts)
+    }
+
+    override suspend fun setCommentCount(postId: String, exactCount: Long) {
+        val clamped = exactCount.coerceAtLeast(0L)
+        postsByAccount.values.forEach { map ->
+            map[postId]?.let { post ->
+                map[postId] = post.copy(commentCount = clamped)
             }
         }
         postsByAccount.keys.forEach(::emitPosts)
@@ -707,6 +771,20 @@ private class FakeFeedDao : FeedDao {
     override suspend fun deletePostEverywhere(postId: String) {
         postsByAccount.values.forEach { it.remove(postId) }
         postsByAccount.keys.forEach(::emitPosts)
+    }
+
+    override suspend fun deletePostForAccount(
+        accountId: String,
+        namespacePrefix: String,
+        postId: String,
+    ) {
+        postsByAccount
+            .filterKeys { it == accountId || it.startsWith(namespacePrefix) }
+            .forEach { (key, map) ->
+                if (map.remove(postId) != null) {
+                    emitPosts(key)
+                }
+            }
     }
 
     override suspend fun getPostsWithLocation(

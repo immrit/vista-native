@@ -158,6 +158,8 @@ class ChatUploadPolicyTest {
             fail("Expected upload validation to reject the file")
         } catch (_: IllegalArgumentException) {
             Unit
+        } catch (_: SecurityException) {
+            Unit
         }
     }
 

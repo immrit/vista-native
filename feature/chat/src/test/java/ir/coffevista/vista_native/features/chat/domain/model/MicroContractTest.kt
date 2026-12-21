@@ -263,4 +263,74 @@ class MicroContractTest {
         assertTrue(resolved["contract-4"]?.verifyPartyB() == true)
         assertEquals(messages[1].stableKey, origins["contract-4"])
     }
+
+    @Test
+    fun `resolveLatestStates rejects forged sealed downgrade cross-conversation and third-party sender`() {
+        val partyAKeys = Ed25519Crypto.generateKeyPair()
+        val partyBKeys = Ed25519Crypto.generateKeyPair()
+        val attackerKeys = Ed25519Crypto.generateKeyPair()
+
+        val draft = MicroContractCodec.createSignedDraft(
+            conversationId = "conv-sec",
+            partyAId = "user-a",
+            partyBId = "user-b",
+            partyAName = "احمد",
+            partyBName = "سارا",
+            title = "تحویل سایت",
+            terms = "تحویل کامل",
+            amountLabel = "۵ میلیون",
+            dueAtEpochMillis = null,
+            dueAtJalali = "",
+            keyPair = partyAKeys,
+            contractId = "contract-sec-1",
+            nowEpochMillis = 1_000L,
+        )
+        // Forged "sealed" state without Party B's Ed25519 signature
+        val forgedSealed = draft.copy(
+            status = MicroContractPayload.STATUS_SEALED,
+            updatedAtEpochMillis = Long.MAX_VALUE,
+        )
+        val legitimateSealed = MicroContractCodec.counterSign(draft, partyBKeys, nowEpochMillis = 2_000L)
+        // Attempted downgrade from sealed back to rejected
+        val downgradedRejected = legitimateSealed.copy(
+            status = MicroContractPayload.STATUS_REJECTED,
+            updatedAtEpochMillis = 9_999L,
+        )
+        // Third-party spoofed counter-sign in same conversation
+        val thirdPartySigned = MicroContractCodec.counterSign(draft, attackerKeys, nowEpochMillis = 3_000L)
+
+        fun msg(id: String, convId: String, senderId: String, ts: Long, payload: MicroContractPayload) = Message(
+            accountId = "acc-1",
+            conversationId = convId,
+            clientId = id,
+            serverId = id,
+            senderId = senderId,
+            content = MessageContent.Structured(MicroContractPayload.TYPE_MICRO_CONTRACT, MicroContractCodec.serialize(payload)),
+            transportType = MicroContractPayload.TYPE_MICRO_CONTRACT,
+            createdAtEpochMillis = ts,
+            status = MessageStatus.SENT,
+            isMine = false,
+        )
+
+        // 1. Forged sealed without Party B sig must be ignored
+        val onlyForged = MicroContractCodec.resolveLatestStates(
+            listOf(msg("m1", "conv-sec", "user-a", 1_000L, forgedSealed)),
+        )
+        assertTrue(onlyForged.isEmpty())
+
+        // 2. Downgrade after legitimate seal must be blocked
+        val resolved = MicroContractCodec.resolveLatestStates(
+            listOf(
+                msg("m1", "conv-sec", "user-a", 1_000L, draft),
+                msg("m2", "conv-sec", "user-b", 2_000L, legitimateSealed),
+                msg("m3", "conv-sec", "user-a", 3_000L, downgradedRejected),
+                msg("m4", "conv-sec", "attacker", 4_000L, thirdPartySigned),
+                msg("m5", "conv-other", "user-b", 5_000L, legitimateSealed),
+            ),
+        )
+        val finalState = resolved["contract-sec-1"]
+        assertNotNull(finalState)
+        assertEquals(MicroContractPayload.STATUS_SEALED, finalState?.status)
+        assertEquals(legitimateSealed.partyBPubKey, finalState?.partyBPubKey)
+    }
 }

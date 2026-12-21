@@ -43,6 +43,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Check
@@ -51,7 +52,6 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
@@ -498,14 +498,14 @@ fun VistaAiScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = "سهمیه فعلی به پایان رسید • ارتقا در $VISTA_AI_HOST",
+                            text = "سهمیه فعلی به پایان رسید • خرید سهمیه",
                             fontFamily = VistaFontFamily,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             color = inkPrimary,
                         )
                         Icon(
-                            imageVector = Icons.Rounded.OpenInBrowser,
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                             contentDescription = null,
                             tint = inkSecondary,
                             modifier = Modifier.size(16.dp),
@@ -813,10 +813,8 @@ private fun AssistantMessageRow(
                         ),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     ) {
-                        Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "ارتقا در سایت $VISTA_AI_HOST",
+                            text = "خرید سهمیه",
                             fontFamily = VistaFontFamily,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,

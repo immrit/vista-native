@@ -136,27 +136,24 @@ class DefaultNearbyRepository @Inject constructor(
         venueHint: String,
         ttlMinutes: Int,
     ): ActiveNearbyIntent {
-        val fallback = ActiveNearbyIntent(
-            intentType = intentType,
-            note = note.trim(),
-            venueHint = venueHint.trim(),
-            remainingMinutes = ttlMinutes.coerceIn(30, 240),
-        )
-        return runCatching {
-            val res = api.setMyIntent(
-                SetNearbyIntentRequestDto(
-                    intentType = intentType.wireName,
-                    note = note.trim(),
-                    venueHint = venueHint.trim(),
-                    ttlMinutes = ttlMinutes.coerceIn(30, 240),
-                ),
+        val res = api.setMyIntent(
+            SetNearbyIntentRequestDto(
+                intentType = intentType.wireName,
+                note = note.trim(),
+                venueHint = venueHint.trim(),
+                ttlMinutes = ttlMinutes.coerceIn(30, 240),
+            ),
+        ).bodyOrThrow("set_intent_failed")
+        return res.intent?.toDomain()
+            ?: throw RemoteFailure(
+                statusCode = 200,
+                code = "set_intent_empty",
+                message = "پاسخ سرور برای ثبت هدف رادار خالی بود",
             )
-            res.body()?.intent?.toDomain() ?: fallback
-        }.getOrDefault(fallback)
     }
 
     override suspend fun clearMyIntent() {
-        runCatching { api.clearMyIntent() }
+        api.clearMyIntent().bodyOrThrow("clear_intent_failed")
     }
 
     override suspend fun discoverRandomOnline(limit: Int): List<NearbyCandidate> {

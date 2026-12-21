@@ -150,7 +150,7 @@ class VistaAiViewModel @Inject constructor(
                 it.copy(
                     limitNotice = VistaAiLimitNotice(
                         title = "نیاز به ارتقای اشتراک",
-                        message = "مدل «${model.label}» ویژه سطح «$roleLabel» است. برای فعال‌سازی بدون کارمزد فروشگاه، اشتراک خود را مستقیماً از سایت رسمی ویستا AI تهیه کنید.",
+                        message = "مدل «${model.label}» ویژه سطح «$roleLabel» است. برای دسترسی به این مدل، اشتراک حساب خود را ارتقا دهید.",
                         reasonType = VistaAiLimitReason.LockedModel,
                         websiteUrl = VISTA_AI_UPGRADE_URL,
                     ),
@@ -165,7 +165,7 @@ class VistaAiViewModel @Inject constructor(
         val current = _uiState.value
         val allowed = current.planStatus?.webSearchAllowed ?: true
         if (!allowed) {
-            showUpgradeNotice("جستجوی وب در پلن فعلی شما فعال نیست. برای دسترسی کامل، از سایت رسمی ویستا AI اقدام کنید.")
+            showUpgradeNotice("جستجوی وب در سطح فعلی حساب شما فعال نیست.")
             return
         }
         _uiState.update { it.copy(useWebSearch = !it.useWebSearch) }
@@ -175,7 +175,7 @@ class VistaAiViewModel @Inject constructor(
         val current = _uiState.value
         val allowed = current.planStatus?.temporaryChatAllowed ?: true
         if (!allowed) {
-            showUpgradeNotice("گفتگوی موقت در پلن فعلی شما فعال نیست. برای دسترسی به این قابلیت، از سایت رسمی ویستا AI اقدام کنید.")
+            showUpgradeNotice("گفتگوی موقت در سطح فعلی حساب شما فعال نیست.")
             return
         }
         _uiState.update { it.copy(isTemporaryChat = !it.isTemporaryChat) }
@@ -235,7 +235,7 @@ class VistaAiViewModel @Inject constructor(
         val uid = _uiState.value.activeUserId
         if (uid.isBlank()) return
         if (mimeType.startsWith("image/") && _uiState.value.planStatus?.visionAllowed == false) {
-            showUpgradeNotice("تحلیل تصویر در پلن فعلی شما فعال نیست. برای فعال‌سازی این قابلیت به سایت رسمی ویستا AI سر بزنید.")
+            showUpgradeNotice("تحلیل تصویر در سطح فعلی حساب شما فعال نیست.")
             return
         }
         viewModelScope.launch {
@@ -418,9 +418,9 @@ class VistaAiViewModel @Inject constructor(
         val exceeded = state.usage?.exceeded == true
         val title = if (exceeded) "سهمیه استفاده به پایان رسید" else "پلن فعلی: $role"
         val body = if (exceeded) {
-            "سقف استفاده فعلی حساب شما تکمیل شده است. برای خرید اشتراک یا افزایش اعتبار بدون کارمزد اضافی، از سایت رسمی ویستا AI اقدام کنید."
+            "سقف استفاده فعلی حساب شما تکمیل شده است. برای ادامه گفتگو، سهمیه جدید تهیه کنید."
         } else {
-            "مصرف پنجره فعلی: $pct٪. برای ارتقای پلن، دسترسی به مدل‌های پیشرفته‌تر و شارژ اعتبار بیشتر، از سایت رسمی ویستا AI اقدام کنید."
+            "مصرف پنجره فعلی: $pct٪. برای افزایش سقف استفاده و دسترسی به مدل‌های پیشرفته‌تر، اشتراک حساب خود را ارتقا دهید."
         }
         _uiState.update {
             it.copy(
@@ -443,7 +443,7 @@ class VistaAiViewModel @Inject constructor(
         _uiState.update {
             it.copy(
                 limitNotice = VistaAiLimitNotice(
-                    title = "ارتقای اشتراک ویستا AI",
+                    title = "نیاز به ارتقای اشتراک",
                     message = message,
                     reasonType = VistaAiLimitReason.UpgradeRequired,
                     websiteUrl = VISTA_AI_UPGRADE_URL,
@@ -455,7 +455,7 @@ class VistaAiViewModel @Inject constructor(
     private fun buildQuotaNotice(customMessage: String? = null): VistaAiLimitNotice {
         val state = _uiState.value
         val msg = customMessage?.takeIf { it.isNotBlank() }
-            ?: "سهمیه استفاده حساب شما به پایان رسیده است. برای افزایش سقف و خرید اشتراک با قیمت اصلی، مستقیماً به سایت رسمی ویستا AI مراجعه کنید."
+            ?: "سهمیه استفاده حساب شما به پایان رسیده است. برای ادامه گفتگو، سهمیه جدید تهیه کنید."
         return VistaAiLimitNotice(
             title = "محدودیت سهمیه ویستا AI",
             message = msg,
@@ -589,7 +589,7 @@ class VistaAiViewModel @Inject constructor(
                                 VistaAiLimitNotice(
                                     title = if (isUpgrade) "نیاز به ارتقای اشتراک" else "محدودیت سهمیه ویستا AI",
                                     message = event.message.ifBlank {
-                                        "سهمیه استفاده شما به پایان رسیده است. برای افزایش سقف و خرید اشتراک، از سایت رسمی ویستا AI اقدام کنید."
+                                        "سهمیه استفاده حساب شما به پایان رسیده است. برای ادامه گفتگو، سهمیه جدید تهیه کنید."
                                     },
                                     reasonType = if (isUpgrade) VistaAiLimitReason.UpgradeRequired else VistaAiLimitReason.QuotaExceeded,
                                     websiteUrl = VISTA_AI_UPGRADE_URL,

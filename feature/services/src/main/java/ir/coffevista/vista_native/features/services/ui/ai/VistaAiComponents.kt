@@ -28,7 +28,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -67,7 +66,6 @@ import androidx.compose.ui.unit.sp
 import ir.coffevista.vista_native.core.common.toPersianDigits
 import ir.coffevista.vista_native.core.designsystem.component.rememberVistaHaptics
 import ir.coffevista.vista_native.core.designsystem.theme.VistaFontFamily
-import ir.coffevista.vista_native.features.services.data.ai.VISTA_AI_HOST
 import ir.coffevista.vista_native.features.services.data.ai.VistaAiConversationSummary
 import ir.coffevista.vista_native.features.services.data.ai.VistaAiModelOption
 import ir.coffevista.vista_native.features.services.data.ai.VistaAiPlanStatus
@@ -386,7 +384,7 @@ internal fun VistaAiModelPickerSheet(
                                     color = if (model.locked) inkSecondary else inkPrimary,
                                 )
                                 val subtitle = if (model.locked) {
-                                    "نیاز به اشتراک ${model.minRoleLabel.ifBlank { "بالاتر" }} (خرید در سایت)"
+                                    "نیاز به اشتراک ${model.minRoleLabel.ifBlank { "بالاتر" }}"
                                 } else {
                                     model.description
                                 }
@@ -625,7 +623,7 @@ internal fun VistaAiHistorySheet(
                                 color = inkPrimary,
                             )
                             Text(
-                                text = if (isExceeded) "سهمیه تکمیل • ارتقا در سایت" else "مدیریت در سایت",
+                                text = if (isExceeded) "سهمیه تکمیل • خرید سهمیه" else "وضعیت سهمیه",
                                 fontFamily = VistaFontFamily,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
@@ -649,8 +647,8 @@ internal fun VistaAiHistorySheet(
 }
 
 /**
- * Clean monochrome bottom sheet explaining quota/subscription limits and directing
- * users to purchase/upgrade on https://ai.cafevista.ir (zero CafeBazaar IAP).
+ * Clean monochrome bottom sheet explaining quota/subscription limits and
+ * routing users to upgrade/buy quota externally (zero in-app store IAP).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -665,16 +663,7 @@ internal fun VistaAiLimitBottomSheet(
     val inkPrimary = MaterialTheme.colorScheme.onSurface
     val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
     val tonalSurface = MaterialTheme.colorScheme.surfaceVariant
-    val clipboard = LocalClipboardManager.current
     val haptics = rememberVistaHaptics()
-    var copiedUrl by remember { mutableStateOf(false) }
-
-    LaunchedEffect(copiedUrl) {
-        if (copiedUrl) {
-            delay(1800)
-            copiedUrl = false
-        }
-    }
 
     val usedPct = (usage?.fiveHUsedPct ?: planStatus?.fiveHourUsedPct ?: 0).coerceIn(0, 100)
     val roleLabel = planStatus?.roleDisplayName?.ifBlank { "رایگان" } ?: "رایگان"
@@ -779,59 +768,6 @@ internal fun VistaAiLimitBottomSheet(
                     }
                 }
 
-                // Clear website purchase note (zero CafeBazaar IAP)
-                Text(
-                    text = "برای افزایش سقف استفاده و تهیه اشتراک یا اعتبار بدون کارمزد فروشگاه، خرید را از سایت رسمی ویستا AI انجام دهید.",
-                    fontFamily = VistaFontFamily,
-                    fontSize = 12.5.sp,
-                    lineHeight = 20.sp,
-                    color = inkSecondary,
-                )
-
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = tonalSurface,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            haptics.confirm()
-                            clipboard.setText(AnnotatedString(notice.websiteUrl))
-                            copiedUrl = true
-                        },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = VISTA_AI_HOST,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = inkPrimary,
-                            style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr),
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (copiedUrl) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                                contentDescription = null,
-                                tint = inkSecondary,
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Text(
-                                text = if (copiedUrl) "کپی شد" else "کپی آدرس",
-                                fontFamily = VistaFontFamily,
-                                fontSize = 12.sp,
-                                color = inkSecondary,
-                            )
-                        }
-                    }
-                }
-
                 Button(
                     onClick = {
                         haptics.confirm()
@@ -846,10 +782,8 @@ internal fun VistaAiLimitBottomSheet(
                         .fillMaxWidth()
                         .height(48.dp),
                 ) {
-                    Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(19.dp))
-                    Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "ورود به سایت $VISTA_AI_HOST",
+                        text = if (notice.reasonType == VistaAiLimitReason.QuotaExceeded) "خرید سهمیه" else "ارتقای اشتراک",
                         fontFamily = VistaFontFamily,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,

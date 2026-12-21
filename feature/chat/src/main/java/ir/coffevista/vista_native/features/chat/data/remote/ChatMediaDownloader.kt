@@ -331,7 +331,7 @@ class ChatMediaDownloader(
             val finalFile = row.localPath?.let(::File)
             val expired = cutoff != null && finalFile?.isFile == true && finalFile.lastModified() < cutoff
             val missing = row.state == DownloadState.COMPLETE.name && finalFile?.isFile != true
-            if (expired && finalFile != null) finalFile.delete()
+            if (expired) finalFile?.delete()
             if (expired || missing) {
                 deleteTaskFiles(row)
                 dao.upsertDownload(
