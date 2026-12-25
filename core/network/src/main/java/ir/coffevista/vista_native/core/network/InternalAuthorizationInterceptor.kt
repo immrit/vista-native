@@ -1,6 +1,7 @@
 package ir.coffevista.vista_native.core.network
 
 import android.os.Build
+import android.util.Log
 import ir.coffevista.vista_native.core.common.AccessTokenProvider
 import ir.coffevista.vista_native.core.common.DeviceIdProvider
 import ir.coffevista.vista_native.core.common.DeviceMetadataProvider
@@ -9,6 +10,7 @@ import okhttp3.Interceptor
 import okhttp3.Response
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 
 class InternalAuthorizationInterceptor @Inject constructor(
@@ -36,7 +38,7 @@ class InternalAuthorizationInterceptor @Inject constructor(
         val builder = request.newBuilder()
 
         if (request.header(HEADER_DEVICE_ID) == null) {
-            val deviceId = deviceIdProvider?.deviceId()
+            val deviceId = deviceIdProvider.deviceId()
                 ?: DeviceIdProvider.current?.deviceId()
                 ?: fallbackDeviceId
             if (!deviceId.isNullOrBlank()) {
@@ -53,28 +55,28 @@ class InternalAuthorizationInterceptor @Inject constructor(
         }
 
         val meta = DeviceMetadataProvider.current?.metadata()
-        val deviceName = sanitizeHeaderValue(
-            meta?.deviceName ?: runCatching {
-                DeviceMetadataProvider.formatAndroidDeviceName(Build.MANUFACTURER, Build.MODEL, Build.BRAND)
-            }.getOrNull().orEmpty(),
-        )
-        val deviceModel = sanitizeHeaderValue(
-            meta?.deviceModel ?: runCatching { Build.MODEL?.trim() }.getOrNull().orEmpty(),
-        )
-        val osVersion = sanitizeHeaderValue(
-            meta?.osVersion ?: runCatching {
-                Build.VERSION.RELEASE?.trim()?.takeIf(String::isNotBlank)?.let { "Android $it" }
-            }.getOrNull().orEmpty(),
-        )
-        val appVersion = sanitizeHeaderValue(meta?.appVersion.orEmpty())
-        val appVersionCode = meta?.appVersionCode?.takeIf { it > 0L }?.toString().orEmpty()
-        val userAgent = sanitizeHeaderValue(
-            meta?.userAgent ?: if (deviceName.isNotBlank()) {
-                "VistaAndroid (${osVersion.ifBlank { "Android" }}; $deviceName)"
-            } else {
-                ""
-            },
-        )
+        val deviceName: String
+        val deviceModel: String
+        val osVersion: String
+        val appVersion: String
+        val appVersionCode: String
+        val userAgent: String
+        if (meta != null) {
+            deviceName = meta.deviceName
+            deviceModel = meta.deviceModel
+            osVersion = meta.osVersion
+            appVersion = meta.appVersion
+            appVersionCode = meta.appVersionCode.takeIf { it > 0L }?.toString().orEmpty()
+            userAgent = meta.userAgent
+        } else {
+            val fallback = fallbackDeviceHeaders
+            deviceName = fallback.deviceName
+            deviceModel = fallback.deviceModel
+            osVersion = fallback.osVersion
+            appVersion = ""
+            appVersionCode = ""
+            userAgent = fallback.userAgent
+        }
 
         if (request.header(HEADER_VISTA_CLIENT) == null) {
             builder.header(HEADER_VISTA_CLIENT, "vista-android")
@@ -102,7 +104,13 @@ class InternalAuthorizationInterceptor @Inject constructor(
         }
 
         if (request.header(AUTHORIZATION) == null) {
-            val token = runCatching(accessTokenProvider::accessToken).getOrNull()
+            val token = runCatching(accessTokenProvider::accessToken)
+                .onFailure { err ->
+                    if (tokenErrorLogged.compareAndSet(false, true)) {
+                        Log.w("VistaAuthInterceptor", "Failed to read access token", err)
+                    }
+                }
+                .getOrNull()
                 ?.takeIf(String::isNotBlank)
             if (token != null) {
                 builder.header(AUTHORIZATION, "Bearer $token")
@@ -111,15 +119,6 @@ class InternalAuthorizationInterceptor @Inject constructor(
 
         return chain.proceed(builder.build())
     }
-
-    private fun sanitizeHeaderValue(value: String): String =
-        buildString(value.length) {
-            for (ch in value) {
-                if (ch in '\u0020'..'\u007E') {
-                    append(ch)
-                }
-            }
-        }.trim()
 
     companion object {
         const val AUTHORIZATION = "Authorization"
@@ -136,6 +135,47 @@ class InternalAuthorizationInterceptor @Inject constructor(
 
         @Volatile
         private var cachedFallbackDeviceId: String? = null
+
+        private val tokenErrorLogged = AtomicBoolean(false)
+
+        private data class FallbackHeaders(
+            val deviceName: String,
+            val deviceModel: String,
+            val osVersion: String,
+            val userAgent: String,
+        )
+
+        private val fallbackDeviceHeaders: FallbackHeaders by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            val rawName = runCatching {
+                DeviceMetadataProvider.formatAndroidDeviceName(Build.MANUFACTURER, Build.MODEL, Build.BRAND)
+            }.getOrNull().orEmpty()
+            val rawModel = runCatching { Build.MODEL?.trim() }.getOrNull().orEmpty()
+            val rawOs = runCatching {
+                Build.VERSION.RELEASE?.trim()?.takeIf(String::isNotBlank)?.let { "Android $it" }
+            }.getOrNull().orEmpty()
+            val cleanName = sanitizeStaticHeaderValue(rawName)
+            val cleanOs = sanitizeStaticHeaderValue(rawOs)
+            val rawUa = if (cleanName.isNotBlank()) {
+                "VistaAndroid (${cleanOs.ifBlank { "Android" }}; $cleanName)"
+            } else {
+                ""
+            }
+            FallbackHeaders(
+                deviceName = cleanName,
+                deviceModel = sanitizeStaticHeaderValue(rawModel),
+                osVersion = cleanOs,
+                userAgent = sanitizeStaticHeaderValue(rawUa),
+            )
+        }
+
+        private fun sanitizeStaticHeaderValue(value: String): String =
+            buildString(value.length) {
+                for (ch in value) {
+                    if (ch in '\u0020'..'\u007E') {
+                        append(ch)
+                    }
+                }
+            }.trim()
 
         private val fallbackDeviceId: String
             get() = cachedFallbackDeviceId ?: synchronized(this) {

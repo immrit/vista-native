@@ -42,6 +42,8 @@ import ir.coffevista.vista_native.core.designsystem.glass.vistaGlass
 import ir.coffevista.vista_native.core.designsystem.glass.vistaGlassHalo
 import ir.coffevista.vista_native.core.designsystem.glass.rememberVistaGlassState
 import ir.coffevista.vista_native.core.designsystem.glass.LocalVistaGlassState
+import ir.coffevista.vista_native.core.designsystem.glass.LocalVistaGlassSourceRegistrar
+import ir.coffevista.vista_native.core.designsystem.glass.VISTA_GLASS_ROUTE_CHAT_ROOT
 import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassScrollSync
 import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassTokens
 import ir.coffevista.vista_native.core.designsystem.theme.vistaColors
@@ -375,8 +377,13 @@ import ir.coffevista.vista_native.core.designsystem.tokens.VistaSpacing
 import ir.coffevista.vista_native.features.chat.domain.model.Conversation
 import ir.coffevista.vista_native.features.chat.data.remote.IranMediaProxy
 import ir.coffevista.vista_native.features.chat.domain.model.ConversationType
+import ir.coffevista.vista_native.features.chat.data.local.TransferProgressRow
 import ir.coffevista.vista_native.features.chat.domain.model.DownloadState
 import ir.coffevista.vista_native.features.chat.domain.model.DownloadTask
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import ir.coffevista.vista_native.features.chat.domain.model.GifItem
 import ir.coffevista.vista_native.features.chat.domain.model.GroupMember
 import ir.coffevista.vista_native.features.chat.domain.model.ChatUser
@@ -512,6 +519,13 @@ fun ConversationListScreen(
         nonRequestConversations.filterNot { it.isPinned })
         .distinctBy { it.peerIdentityKey() }
     val conversationsGlassState = rememberVistaGlassState()
+    val shellGlassRegistrar = LocalVistaGlassSourceRegistrar.current
+    DisposableEffect(shellGlassRegistrar, conversationsGlassState) {
+        shellGlassRegistrar?.register(VISTA_GLASS_ROUTE_CHAT_ROOT, conversationsGlassState)
+        onDispose {
+            shellGlassRegistrar?.unregister(VISTA_GLASS_ROUTE_CHAT_ROOT, conversationsGlassState)
+        }
+    }
     val conversationsListState = rememberLazyListState()
     VistaGlassScrollSync(conversationsGlassState, conversationsListState)
     val isDarkConversations = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -1636,6 +1650,13 @@ private fun EmptyChatGlyph(color: Color) {
     }
 }
 
+private val EmptyDownloadsFlow: StateFlow<Map<String, DownloadTask>> =
+    MutableStateFlow(emptyMap())
+private val EmptyCompletedDownloadUrisFlow: StateFlow<Map<String, String>> =
+    MutableStateFlow(emptyMap())
+private val EmptyTransferProgressFlow: StateFlow<Map<String, TransferProgressRow>> =
+    MutableStateFlow(emptyMap())
+
 @Composable
 fun MessageDetailRoute(
     conversationId: String,
@@ -1786,6 +1807,11 @@ fun MessageDetailRoute(
         onRejectMessageRequest = { viewModel.rejectMessageRequest(onRejected = onBack) },
         onRejectAndBlockMessageRequest = { viewModel.rejectAndBlockMessageRequest(onDone = onBack) },
         onCancelMessageRequest = viewModel::cancelMessageRequest,
+        downloadsFlow = viewModel.downloadsFlow,
+        completedDownloadUrisFlow = viewModel.completedDownloadUrisFlow,
+        transferProgressFlow = viewModel.transferProgressFlow,
+        onStartObservingForwardTargets = viewModel::startObservingForwardTargets,
+        onStopObservingForwardTargets = viewModel::stopObservingForwardTargets,
     )
 }
 
@@ -1863,6 +1889,11 @@ fun MessageDetailScreen(
     onRejectMessageRequest: () -> Unit = {},
     onRejectAndBlockMessageRequest: () -> Unit = {},
     onCancelMessageRequest: () -> Unit = {},
+    downloadsFlow: StateFlow<Map<String, DownloadTask>> = EmptyDownloadsFlow,
+    completedDownloadUrisFlow: StateFlow<Map<String, String>> = EmptyCompletedDownloadUrisFlow,
+    transferProgressFlow: StateFlow<Map<String, TransferProgressRow>> = EmptyTransferProgressFlow,
+    onStartObservingForwardTargets: () -> Unit = {},
+    onStopObservingForwardTargets: () -> Unit = {},
 ) = CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
     val context = LocalContext.current
     val localView = LocalView.current
@@ -2161,14 +2192,15 @@ fun MessageDetailScreen(
     val groupMemberById = remember(state.groupMembers) {
         state.groupMembers.associateBy(GroupMember::userId)
     }
-    val (voiceQueue, musicQueue) = remember(state.messages, state.downloads, groupMemberById, conversationTitleFallback) {
+    val completedDownloadUris by completedDownloadUrisFlow.collectAsStateWithLifecycle()
+    val (voiceQueue, musicQueue) = remember(state.messages, completedDownloadUris, groupMemberById, conversationTitleFallback) {
         val voices = mutableListOf<ChatAudioTrack>()
         val musics = mutableListOf<ChatAudioTrack>()
         state.messages.asReversed().forEach { msg ->
             if (msg.content == MessageContent.Deleted) return@forEach
             val att = msg.attachment ?: return@forEach
-            val dl = state.downloads[msg.serverId ?: msg.clientId]
-            val local = dl?.localUri?.takeIf(String::isNotBlank) ?: att.localUri?.takeIf(String::isNotBlank)
+            val completedLocal = completedDownloadUris[msg.serverId ?: msg.clientId]
+            val local = completedLocal?.takeIf(String::isNotBlank) ?: att.localUri?.takeIf(String::isNotBlank)
             val url = local ?: att.remoteUrl?.takeIf(String::isNotBlank) ?: return@forEach
             val senderLabel = when {
                 msg.isMine -> "شما"
@@ -2777,7 +2809,8 @@ fun MessageDetailScreen(
                                             ) {
                                                 MediaAlbumBubble(
                                                     messages = renderItem.messages,
-                                                    downloads = state.downloads,
+                                                    downloadsFlow = downloadsFlow,
+                                                    transferProgressFlow = transferProgressFlow,
                                                     settingsPreferences = state.settingsPreferences,
                                                     connectionTransport = state.connectionTransport,
                                                     isFirstInGroup = groupPosition.isFirstInGroup,
@@ -2834,7 +2867,8 @@ fun MessageDetailScreen(
                                                 },
                                                 onRetry = onRetry,
                                                 onCancelTransfer = onCancelTransfer,
-                                                downloadTask = state.downloads[message.serverId ?: message.clientId],
+                                                downloadsFlow = downloadsFlow,
+                                                transferProgressFlow = transferProgressFlow,
                                                 settingsPreferences = state.settingsPreferences,
                                                 connectionTransport = state.connectionTransport,
                                                 onStartDownload = onStartDownload,
@@ -4308,6 +4342,20 @@ fun MessageDetailScreen(
         )
     }
 
+    val needsForwardTargets = forwardingMessage != null ||
+        forwardingMessages.isNotEmpty() ||
+        (groupSheetVisible && state.conversation?.type == ConversationType.GROUP)
+    DisposableEffect(needsForwardTargets) {
+        if (needsForwardTargets) {
+            onStartObservingForwardTargets()
+        }
+        onDispose {
+            if (needsForwardTargets) {
+                onStopObservingForwardTargets()
+            }
+        }
+    }
+
     forwardingMessage?.let { message ->
         ForwardMessageSheet(
             conversations = state.forwardTargets,
@@ -4434,14 +4482,14 @@ fun MessageDetailScreen(
         )
     }
     viewedAttachment?.let { attachment ->
-        val activeMediaList = remember(state.messages, state.downloads, groupMemberById, conversationTitleFallback) {
+        val activeMediaList = remember(state.messages, completedDownloadUris, groupMemberById, conversationTitleFallback) {
             state.messages.asReversed().mapNotNull { msg ->
                 if (msg.content == MessageContent.Deleted) return@mapNotNull null
                 msg.attachment?.takeIf {
                     it.kind == AttachmentKind.IMAGE || it.kind == AttachmentKind.GIF || it.kind == AttachmentKind.VIDEO
                 }?.let { att ->
-                    val dl = state.downloads[msg.serverId ?: msg.clientId]
-                    val rawLocalUrl = dl?.localUri?.takeIf(String::isNotBlank)
+                    val completedLocal = completedDownloadUris[msg.serverId ?: msg.clientId]
+                    val rawLocalUrl = completedLocal?.takeIf(String::isNotBlank)
                         ?: att.localUri?.takeIf(String::isNotBlank)
                     val safeLocalUrl = rawLocalUrl?.takeUnless {
                         it.contains("sec_up_") ||
@@ -4708,7 +4756,8 @@ private fun GroupSenderFrame(
 @Composable
 private fun MediaAlbumBubble(
     messages: List<Message>,
-    downloads: Map<String, DownloadTask>,
+    downloadsFlow: StateFlow<Map<String, DownloadTask>>,
+    transferProgressFlow: StateFlow<Map<String, TransferProgressRow>>,
     settingsPreferences: ir.coffevista.vista_native.core.datastore.SettingsPreferences =
         ir.coffevista.vista_native.core.datastore.SettingsPreferences(),
     connectionTransport: ir.coffevista.vista_native.core.common.ConnectionTransport =
@@ -4873,7 +4922,8 @@ private fun MediaAlbumBubble(
                 Box(modifier = Modifier.fillMaxWidth().clip(innerGridShape)) {
                     MediaAlbumGrid(
                         messages = visibleMessages,
-                        downloads = downloads,
+                        downloadsFlow = downloadsFlow,
+                        transferProgressFlow = transferProgressFlow,
                         settingsPreferences = settingsPreferences,
                         connectionTransport = connectionTransport,
                         selectionMode = selectionMode,
@@ -4931,7 +4981,8 @@ private fun MediaAlbumBubble(
 @Composable
 private fun MediaAlbumGrid(
     messages: List<Message>,
-    downloads: Map<String, DownloadTask>,
+    downloadsFlow: StateFlow<Map<String, DownloadTask>>,
+    transferProgressFlow: StateFlow<Map<String, TransferProgressRow>>,
     settingsPreferences: ir.coffevista.vista_native.core.datastore.SettingsPreferences =
         ir.coffevista.vista_native.core.datastore.SettingsPreferences(),
     connectionTransport: ir.coffevista.vista_native.core.common.ConnectionTransport =
@@ -4949,9 +5000,17 @@ private fun MediaAlbumGrid(
 ) {
     val tile: @Composable (Message, Modifier) -> Unit =
         { message, modifier ->
+            val downloadKey = message.serverId ?: message.clientId
+            val tileDownloadTask by remember(downloadsFlow, downloadKey) {
+                downloadsFlow.map { it[downloadKey] }.distinctUntilChanged()
+            }.collectAsStateWithLifecycle(initialValue = downloadsFlow.value[downloadKey])
+            val tileTransfer by remember(transferProgressFlow, message.clientId) {
+                transferProgressFlow.map { it[message.clientId] }.distinctUntilChanged()
+            }.collectAsStateWithLifecycle(initialValue = transferProgressFlow.value[message.clientId])
             MediaAlbumTile(
                 message = message,
-                downloadTask = downloads[message.serverId ?: message.clientId],
+                downloadTask = tileDownloadTask,
+                transferProgress = tileTransfer?.progress,
                 settingsPreferences = settingsPreferences,
                 connectionTransport = connectionTransport,
                 modifier = modifier,
@@ -5018,6 +5077,7 @@ private fun MediaAlbumGrid(
 private fun MediaAlbumTile(
     message: Message,
     downloadTask: DownloadTask?,
+    transferProgress: Float? = null,
     settingsPreferences: ir.coffevista.vista_native.core.datastore.SettingsPreferences =
         ir.coffevista.vista_native.core.datastore.SettingsPreferences(),
     connectionTransport: ir.coffevista.vista_native.core.common.ConnectionTransport =
@@ -5211,7 +5271,8 @@ private fun MessageBubble(
     searchQuery: String? = null,
     onRetry: (Message) -> Unit,
     onCancelTransfer: (Message) -> Unit,
-    downloadTask: DownloadTask? = null,
+    downloadsFlow: StateFlow<Map<String, DownloadTask>> = EmptyDownloadsFlow,
+    transferProgressFlow: StateFlow<Map<String, TransferProgressRow>> = EmptyTransferProgressFlow,
     settingsPreferences: ir.coffevista.vista_native.core.datastore.SettingsPreferences =
         ir.coffevista.vista_native.core.datastore.SettingsPreferences(),
     connectionTransport: ir.coffevista.vista_native.core.common.ConnectionTransport =
@@ -5268,6 +5329,21 @@ private fun MessageBubble(
     onBubbleBoundsInRootChanged: ((Rect) -> Unit)? = null,
 ) {
     val isDeleted = message.content == MessageContent.Deleted
+    val downloadKey = message.serverId ?: message.clientId
+    val downloadTask: DownloadTask? = if (!isDeleted && message.attachment != null) {
+        remember(downloadsFlow, downloadKey) {
+            downloadsFlow.map { it[downloadKey] }.distinctUntilChanged()
+        }.collectAsStateWithLifecycle(initialValue = downloadsFlow.value[downloadKey]).value
+    } else {
+        null
+    }
+    val transferProgress: Float? = if (!isDeleted && message.attachment != null) {
+        remember(transferProgressFlow, message.clientId) {
+            transferProgressFlow.map { it[message.clientId]?.progress }.distinctUntilChanged()
+        }.collectAsStateWithLifecycle(initialValue = transferProgressFlow.value[message.clientId]?.progress).value
+    } else {
+        null
+    }
     val duelInvite = remember(message.content, message.transportType) {
         if (isDeleted) null
         else when (val content = message.content) {
@@ -5885,6 +5961,7 @@ private fun MessageBubble(
                         message = message,
                         attachment = attachment,
                         downloadTask = downloadTask,
+                        transferProgress = transferProgress,
                         settingsPreferences = settingsPreferences,
                         connectionTransport = connectionTransport,
                         senderDisplayName = senderDisplayName,
@@ -7139,6 +7216,7 @@ private fun AttachmentBubble(
     message: Message,
     attachment: ir.coffevista.vista_native.features.chat.domain.model.Attachment,
     downloadTask: DownloadTask? = null,
+    transferProgress: Float? = null,
     settingsPreferences: ir.coffevista.vista_native.core.datastore.SettingsPreferences =
         ir.coffevista.vista_native.core.datastore.SettingsPreferences(),
     connectionTransport: ir.coffevista.vista_native.core.common.ConnectionTransport =
@@ -7609,7 +7687,7 @@ private fun AttachmentBubble(
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 LinearProgressIndicator(
-                    progress = { attachment.progress.coerceIn(0f, 1f) },
+                    progress = { (transferProgress ?: attachment.progress).coerceIn(0f, 1f) },
                     modifier = Modifier.weight(1f).height(3.dp).clip(RoundedCornerShape(2.dp)),
                     color = foreground,
                     trackColor = foreground.copy(alpha = 0.25f),

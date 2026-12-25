@@ -19,6 +19,7 @@ import ir.coffevista.vista_native.features.chat.data.local.PendingOperationEntit
 import ir.coffevista.vista_native.features.chat.data.local.ProfileNoteEntity
 import ir.coffevista.vista_native.features.chat.data.local.RemoteKeyEntity
 import ir.coffevista.vista_native.features.chat.data.local.TombstoneEntity
+import ir.coffevista.vista_native.features.chat.data.local.TransferProgressRow
 import ir.coffevista.vista_native.features.chat.data.local.TransferTaskEntity
 import ir.coffevista.vista_native.features.chat.data.mapper.toDomain
 import ir.coffevista.vista_native.features.chat.data.mapper.toEntity
@@ -153,6 +154,7 @@ class OfflineFirstChatRepository(
     private val secretRedecryptionInFlight = ConcurrentHashMap.newKeySet<String>()
     private val secretRedecryptionKeyFingerprints = ConcurrentHashMap<String, Int>()
     private val preKeysSyncedAccounts = ConcurrentHashMap.newKeySet<String>()
+    private val recoveredAccounts = ConcurrentHashMap.newKeySet<String>()
     private val cancelledTransfers = ConcurrentHashMap.newKeySet<String>()
     private val blockStatusCache = ConcurrentHashMap<String, CachedBlockStatus>()
     private val duelPreviewCache = ConcurrentHashMap<String, Pair<Long, DuelPreview>>()
@@ -172,7 +174,9 @@ class OfflineFirstChatRepository(
             }
         }
         sessionProvider.account.value?.accountId?.let { accId ->
-            mediaDownloader.recover(accId)
+            if (recoveredAccounts.add(accId)) {
+                mediaDownloader.recover(accId)
+            }
             scope.launch { purgeDuplicateConversations(accId) }
             scope.launch(Dispatchers.IO) {
                 runCatching {
@@ -227,34 +231,44 @@ class OfflineFirstChatRepository(
     override fun observeConversations(includeArchived: Boolean): Flow<List<Conversation>> {
         sessionProvider.synchronize()
         val accountId = requireAccount().accountId
-        scope.launch { purgeDuplicateConversations(accountId) }
-        return combine(dao.observeConversations(accountId, includeArchived), typing) { rows, typingByConversation ->
-            val groups = rows
-                .groupBy { row ->
-                    conversationPeerKey(row.type, row.peerId, row.title, row.id)
+        val mappedConversations = dao.observeConversations(accountId, includeArchived)
+            .distinctUntilChanged { previous, current ->
+                previous.size == current.size && previous.indices.all { index ->
+                    areConversationEntitiesEqual(previous[index], current[index])
                 }
-            val deduplicatedRows = groups
-                .values
-                .map { duplicates ->
-                    duplicates.maxWithOrNull(
-                        compareBy<ConversationEntity> { it.lastMessageAtEpochMillis ?: 0L }
-                            .thenBy { it.id }
-                    ) ?: duplicates.first()
-                }
-                .filter { row ->
-                    row.type.equals(ConversationType.GROUP.name, ignoreCase = true) ||
-                        row.lastMessageCiphertext != null ||
-                        !row.lastMessageType.isNullOrBlank() ||
-                        row.unreadCount > 0
-                }
-                .sortedWith(
-                    compareByDescending<ConversationEntity> { it.isPinned }
-                        .thenByDescending { it.lastMessageAtEpochMillis ?: 0L }
-                        .thenByDescending { it.id }
-                )
+            }
+            .map { rows ->
+                val groups = rows
+                    .groupBy { row ->
+                        conversationPeerKey(row.type, row.peerId, row.title, row.id)
+                    }
+                val deduplicatedRows = groups
+                    .values
+                    .map { duplicates ->
+                        duplicates.maxWithOrNull(
+                            compareBy<ConversationEntity> { it.lastMessageAtEpochMillis ?: 0L }
+                                .thenBy { it.id }
+                        ) ?: duplicates.first()
+                    }
+                    .filter { row ->
+                        row.type.equals(ConversationType.GROUP.name, ignoreCase = true) ||
+                            row.lastMessageCiphertext != null ||
+                            !row.lastMessageType.isNullOrBlank() ||
+                            row.unreadCount > 0
+                    }
+                    .sortedWith(
+                        compareByDescending<ConversationEntity> { it.isPinned }
+                            .thenByDescending { it.lastMessageAtEpochMillis ?: 0L }
+                            .thenByDescending { it.id }
+                    )
 
-            deduplicatedRows.map { row ->
-                row.toDomain(cipher).copy(typingUserIds = typingByConversation[row.id].orEmpty())
+                deduplicatedRows.map { row -> row.toDomain(cipher) }
+            }
+        return combine(mappedConversations, typing) { conversations, typingByConversation ->
+            conversations.map { conversation ->
+                val typingIds = typingByConversation[conversation.id].orEmpty()
+                if (conversation.typingUserIds == typingIds) conversation
+                else conversation.copy(typingUserIds = typingIds)
             }
         }.flowOn(Dispatchers.Default)
     }
@@ -707,7 +721,9 @@ class OfflineFirstChatRepository(
     override fun observeMessages(conversationId: String): Flow<List<Message>> {
         sessionProvider.synchronize()
         val accountId = requireAccount().accountId
-        mediaDownloader.recover(accountId)
+        if (recoveredAccounts.add(accountId)) {
+            mediaDownloader.recover(accountId)
+        }
         return dao.observeMessages(accountId, conversationId)
             // Room invalidates this query for every write to the shared message
             // table, including realtime activity in unrelated conversations.
@@ -715,14 +731,7 @@ class OfflineFirstChatRepository(
             // decrypt/map pass so those invalidations cannot stall the UI thread.
             .distinctUntilChanged { previous, current ->
                 previous.size == current.size && previous.indices.all { index ->
-                    val old = previous[index]
-                    val new = current[index]
-                    // MessageEntity is a data class, but ByteArray equality is
-                    // referential. Room materializes a fresh array per query, so
-                    // compare its bytes and reuse the new reference while data-
-                    // class equality checks every remaining column.
-                    old.contentCiphertext.contentEquals(new.contentCiphertext) &&
-                        old.copy(contentCiphertext = new.contentCiphertext) == new
+                    areMessageEntitiesEqual(previous[index], current[index])
                 }
             }
             .map { rows ->
@@ -736,10 +745,21 @@ class OfflineFirstChatRepository(
             .flowOn(Dispatchers.Default)
     }
 
+    override fun observeTransferProgress(conversationId: String): Flow<Map<String, TransferProgressRow>> {
+        sessionProvider.synchronize()
+        val accountId = requireAccount().accountId
+        return dao.observeTransfers(accountId, conversationId)
+            .map { rows -> rows.associateBy(TransferProgressRow::clientId) }
+            .distinctUntilChanged()
+            .flowOn(Dispatchers.IO)
+    }
+
     override fun observeDownloads(conversationId: String): Flow<List<DownloadTask>> {
         sessionProvider.synchronize()
         val accountId = requireAccount().accountId
-        mediaDownloader.recover(accountId)
+        if (recoveredAccounts.add(accountId)) {
+            mediaDownloader.recover(accountId)
+        }
         return dao.observeDownloads(accountId, conversationId)
             .map { rows -> rows.map { row -> row.toDownloadTask() } }
             .flowOn(Dispatchers.IO)
@@ -2969,7 +2989,6 @@ class OfflineFirstChatRepository(
                     scope.launch {
                         if (sessionGeneration.isCurrent(generation)) {
                             dao.advanceTransferProgress(local.accountId, local.clientId, progress)
-                            dao.advanceMessageTransferProgress(local.accountId, local.clientId, progress)
                         }
                     }
                 }
@@ -3437,6 +3456,7 @@ class OfflineFirstChatRepository(
         cancelledTransfers.clear()
         blockStatusCache.keys.removeIf { it.startsWith("$accountId:") }
         preKeysSyncedAccounts.remove(accountId)
+        recoveredAccounts.remove(accountId)
         realtime.stop()
         mediaUploader.cancelAccount(accountId)
         mediaDownloader.clearAccount(accountId)
@@ -4621,6 +4641,27 @@ internal class SessionGenerationGuard {
     fun invalidate() {
         generation.incrementAndGet()
     }
+}
+
+internal fun areConversationEntitiesEqual(old: ConversationEntity, new: ConversationEntity): Boolean {
+    val oldPreview = old.lastMessageCiphertext
+    val newPreview = new.lastMessageCiphertext
+    val samePreview = oldPreview === newPreview ||
+        (oldPreview != null && newPreview != null && oldPreview.contentEquals(newPreview))
+    return samePreview && old.copy(lastMessageCiphertext = new.lastMessageCiphertext) == new
+}
+
+internal fun areMessageEntitiesEqual(old: MessageEntity, new: MessageEntity): Boolean {
+    val oldReply = old.replyToContentCiphertext
+    val newReply = new.replyToContentCiphertext
+    val sameReply = oldReply === newReply ||
+        (oldReply != null && newReply != null && oldReply.contentEquals(newReply))
+    return old.contentCiphertext.contentEquals(new.contentCiphertext) &&
+        sameReply &&
+        old.copy(
+            contentCiphertext = new.contentCiphertext,
+            replyToContentCiphertext = new.replyToContentCiphertext,
+        ) == new
 }
 
 internal fun String.toLocalVoiceCachePath(): String? {

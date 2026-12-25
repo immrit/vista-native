@@ -1,7 +1,10 @@
 package ir.coffevista.vista_native.core.designsystem.glass
 
 import android.app.ActivityManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.BlurMaskFilter
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
@@ -11,8 +14,12 @@ import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
 import android.os.PowerManager
+import android.os.Trace
+import android.util.Log
+import android.view.Choreographer
 import android.view.WindowManager
 import androidx.annotation.RequiresApi
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -20,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,6 +56,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.nativeCanvas
@@ -66,9 +75,12 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Vista Liquid Glass optical rendering engine.
@@ -90,22 +102,44 @@ import kotlin.math.roundToInt
 class VistaGlassState internal constructor(val layer: GraphicsLayer) {
     var sourceOrigin by mutableStateOf(Offset.Zero)
         internal set
+    var sourceSize by mutableStateOf(IntSize.Zero)
+        internal set
     var invalidationTick by mutableIntStateOf(0)
         internal set
-    private var lastFrameMs: Long = 0L
-
-    /** Triggers a draw-only refresh on all subscribed [vistaGlass] surfaces (coalesced per ~1 frame). */
-    fun invalidate() {
-        val now = android.os.SystemClock.uptimeMillis()
-        if (now - lastFrameMs >= 15L) {
-            lastFrameMs = now
+    private var dirty: Boolean = false
+    private var frameCallbackScheduled: Boolean = false
+    private val frameCallback = Choreographer.FrameCallback {
+        frameCallbackScheduled = false
+        if (dirty) {
+            dirty = false
             invalidationTick++
         }
     }
 
+    /** Schedules a single Vsync-aligned draw refresh on all subscribed glass surfaces (0% idle cost). */
+    fun invalidate() {
+        dirty = true
+        if (!frameCallbackScheduled) {
+            frameCallbackScheduled = true
+            Choreographer.getInstance().postFrameCallback(frameCallback)
+        }
+    }
+
     internal fun forceInvalidate() {
-        lastFrameMs = android.os.SystemClock.uptimeMillis()
+        if (frameCallbackScheduled) {
+            Choreographer.getInstance().removeFrameCallback(frameCallback)
+            frameCallbackScheduled = false
+        }
+        dirty = false
         invalidationTick++
+    }
+
+    internal fun dispose() {
+        if (frameCallbackScheduled) {
+            Choreographer.getInstance().removeFrameCallback(frameCallback)
+            frameCallbackScheduled = false
+        }
+        dirty = false
     }
 
     internal val nestedScrollConnection = object : NestedScrollConnection {
@@ -130,8 +164,40 @@ class VistaGlassState internal constructor(val layer: GraphicsLayer) {
 @Composable
 fun rememberVistaGlassState(): VistaGlassState {
     val layer = rememberGraphicsLayer()
-    return remember(layer) { VistaGlassState(layer) }
+    val state = remember(layer) { VistaGlassState(layer) }
+    DisposableEffect(state) {
+        onDispose { state.dispose() }
+    }
+    return state
 }
+
+/** Shared route key for registering ConversationListScreen's content-only glass source with VistaShell. */
+const val VISTA_GLASS_ROUTE_CHAT_ROOT = "chat_root"
+
+/**
+ * Lets a screen that owns a content-only [vistaGlassSource] (excluding its TopAppBar glass pills)
+ * register that source upward with VistaShell so VistaShell suppresses outer NavHost double-recording
+ * while pointing its bottom navigation island at the child source.
+ */
+@Stable
+class VistaGlassSourceRegistrar {
+    private val sources = mutableStateMapOf<String, VistaGlassState>()
+
+    fun register(routeKey: String, state: VistaGlassState) {
+        sources[routeKey] = state
+    }
+
+    fun unregister(routeKey: String, state: VistaGlassState) {
+        if (sources[routeKey] === state) {
+            sources.remove(routeKey)
+        }
+    }
+
+    fun stateFor(routeKey: String?): VistaGlassState? =
+        if (routeKey != null) sources[routeKey] else null
+}
+
+val LocalVistaGlassSourceRegistrar = staticCompositionLocalOf<VistaGlassSourceRegistrar?> { null }
 
 /**
  * Synchronizes a [VistaGlassState] with programmatic or user scrolls on [scrollableState].
@@ -160,11 +226,31 @@ val LocalVistaGlassState = staticCompositionLocalOf<VistaGlassState?> { null }
 @Composable
 fun rememberVistaGlassBlurSupported(): Boolean {
     val context = LocalContext.current
-    return remember(context) {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            !context.isPowerSaveMode() &&
-            !context.isLowRamDevice()
+    val baseSupported = remember(context) {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !context.isLowRamDevice()
     }
+    var powerSave by remember(context) { mutableStateOf(context.isPowerSaveMode()) }
+    DisposableEffect(context, baseSupported) {
+        if (!baseSupported) {
+            return@DisposableEffect onDispose {}
+        }
+        powerSave = context.isPowerSaveMode()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action == PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) {
+                    powerSave = context.isPowerSaveMode()
+                }
+            }
+        }
+        val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+        runCatching {
+            ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        }
+        onDispose {
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+    }
+    return baseSupported && !powerSave
 }
 
 private fun Context.isPowerSaveMode(): Boolean =
@@ -194,15 +280,27 @@ fun Modifier.vistaGlassSource(state: VistaGlassState): Modifier =
         .nestedScroll(state.nestedScrollConnection)
         .onGloballyPositioned {
             val pos = it.positionInWindow()
-            if (pos != state.sourceOrigin) {
+            val sz = it.size
+            if (pos != state.sourceOrigin || sz != state.sourceSize) {
                 state.sourceOrigin = pos
+                state.sourceSize = sz
+                state.invalidate()
             }
-            state.invalidate()
         }
         .drawWithContent {
             val layer = state.layer
-            layer.record { this@drawWithContent.drawContent() }
-            drawLayer(layer)
+            if (Trace.isEnabled()) {
+                Trace.beginSection("vistaGlassSource")
+                try {
+                    layer.record { this@drawWithContent.drawContent() }
+                    drawLayer(layer)
+                } finally {
+                    Trace.endSection()
+                }
+            } else {
+                layer.record { this@drawWithContent.drawContent() }
+                drawLayer(layer)
+            }
         }
 
 /**
@@ -228,9 +326,11 @@ fun Modifier.vistaGlass(
     rimWidth: Dp = 0.6.dp,
     enableRefraction: Boolean = shape !== RectangleShape,
     shadowElevation: Dp = 0.dp,
+    translationOffsetProvider: () -> Offset = { Offset.Zero },
 ): Modifier {
     val blurSupported = rememberVistaGlassBlurSupported()
     val blurLayer = rememberGraphicsLayer()
+    val shadowLayer = rememberGraphicsLayer()
     var origin by remember { mutableStateOf(Offset.Zero) }
     val density = LocalDensity.current
     val blurPx = with(density) { blurRadius.toPx() }
@@ -299,9 +399,27 @@ fun Modifier.vistaGlass(
             val scaledW = size.width * downsample
             val scaledH = size.height * downsample
             val scaledBlurPx = if (canBlur) downscaleRadius(blurPx, downsampleFactor) else 0f
-            val overscan = if (canBlur) max(scaledBlurPx.roundToInt() + 2, 4).coerceAtMost(14) else 0
-            val recW = (scaledW.roundToInt() + overscan * 2).coerceAtLeast(1)
-            val recH = (scaledH.roundToInt() + overscan * 2).coerceAtLeast(1)
+            val baseOverscan = if (canBlur) computeSigmaOverscan(scaledBlurPx) else 0
+            val srcSize = state.sourceSize
+            val staticRelOrigin = origin - state.sourceOrigin
+            val maxLeftPad = if (canBlur && srcSize.width > 0) {
+                (staticRelOrigin.x * downsample).roundToInt().coerceAtLeast(0)
+            } else baseOverscan
+            val maxTopPad = if (canBlur && srcSize.height > 0) {
+                (staticRelOrigin.y * downsample).roundToInt().coerceAtLeast(0)
+            } else baseOverscan
+            val maxRightPad = if (canBlur && srcSize.width > 0) {
+                ((srcSize.width - (staticRelOrigin.x + size.width)) * downsample).roundToInt().coerceAtLeast(0)
+            } else baseOverscan
+            val maxBottomPad = if (canBlur && srcSize.height > 0) {
+                ((srcSize.height - (staticRelOrigin.y + size.height)) * downsample).roundToInt().coerceAtLeast(0)
+            } else baseOverscan
+            val overscanLeft = min(baseOverscan, maxLeftPad)
+            val overscanTop = min(baseOverscan, maxTopPad)
+            val overscanRight = min(baseOverscan, maxRightPad)
+            val overscanBottom = min(baseOverscan, maxBottomPad)
+            val recW = (scaledW.roundToInt() + overscanLeft + overscanRight).coerceAtLeast(1)
+            val recH = (scaledH.roundToInt() + overscanTop + overscanBottom).coerceAtLeast(1)
 
             val tintColor = tint.copy(alpha = tintAlpha)
             val shaderHandlesTint = canBlur &&
@@ -318,7 +436,8 @@ fun Modifier.vistaGlass(
                     agslShader = if (shaderHandlesTint) agslShader else null,
                     width = scaledW,
                     height = scaledH,
-                    overscan = overscan.toFloat(),
+                    overscanLeft = overscanLeft.toFloat(),
+                    overscanTop = overscanTop.toFloat(),
                     radii = cornerRadii.scale(downsample),
                     lensThicknessPx = lensThicknessPx * downsample,
                     tintColor = tintColor,
@@ -373,35 +492,58 @@ fun Modifier.vistaGlass(
             }
             val outerRingStroke = if (rimPx > 0f) Stroke(width = outerHairlinePx * 2f) else null
 
+            val hasShadowOrRim = (shadowPaint != null && androidPath != null) ||
+                (outerRingBrush != null && outerRingStroke != null)
+            val shadowPad = if (shadowPaint != null) {
+                ceil((shadowPx * 1.6f) + shadowDy).roundToInt().coerceAtLeast(4)
+            } else {
+                ceil(outerHairlinePx * 2f).roundToInt().coerceAtLeast(2)
+            }
+            if (hasShadowOrRim && size.width >= 2f && size.height >= 2f) {
+                val shadowW = (size.width.roundToInt() + shadowPad * 2).coerceAtLeast(1)
+                val shadowH = (size.height.roundToInt() + shadowPad * 2).coerceAtLeast(1)
+                shadowLayer.record(
+                    density = this,
+                    layoutDirection = layoutDirection,
+                    size = IntSize(shadowW, shadowH),
+                ) {
+                    translate(left = shadowPad.toFloat(), top = shadowPad.toFloat()) {
+                        clipPath(path, clipOp = ClipOp.Difference) {
+                            if (shadowPaint != null && androidPath != null) {
+                                drawIntoCanvas { canvas ->
+                                    canvas.nativeCanvas.save()
+                                    canvas.nativeCanvas.translate(0f, shadowDy)
+                                    canvas.nativeCanvas.drawPath(androidPath, shadowPaint)
+                                    canvas.nativeCanvas.restore()
+                                }
+                            }
+                            if (outerRingBrush != null && outerRingStroke != null) {
+                                drawPath(
+                                    path = path,
+                                    brush = outerRingBrush,
+                                    style = outerRingStroke,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             var lastRecordedTick = Int.MIN_VALUE
             var lastRecordedDelta = Offset.Unspecified
 
             onDrawBehind {
                 val tick = state.invalidationTick
 
-                if ((shadowPaint != null && androidPath != null) || (outerRingBrush != null && outerRingStroke != null)) {
-                    clipPath(path, clipOp = ClipOp.Difference) {
-                        if (shadowPaint != null && androidPath != null) {
-                            drawIntoCanvas { canvas ->
-                                canvas.nativeCanvas.save()
-                                canvas.nativeCanvas.translate(0f, shadowDy)
-                                canvas.nativeCanvas.drawPath(androidPath, shadowPaint)
-                                canvas.nativeCanvas.restore()
-                            }
-                        }
-                        if (outerRingBrush != null && outerRingStroke != null) {
-                            drawPath(
-                                path = path,
-                                brush = outerRingBrush,
-                                style = outerRingStroke,
-                            )
-                        }
+                if (hasShadowOrRim && size.width >= 2f && size.height >= 2f) {
+                    translate(left = -shadowPad.toFloat(), top = -shadowPad.toFloat()) {
+                        drawLayer(shadowLayer)
                     }
                 }
 
                 clipPath(path) {
                     if (canBlur) {
-                        val delta = origin - state.sourceOrigin
+                        val delta = (origin + translationOffsetProvider()) - state.sourceOrigin
                         if (lastRecordedTick != tick || lastRecordedDelta != delta) {
                             lastRecordedTick = tick
                             lastRecordedDelta = delta
@@ -411,8 +553,8 @@ fun Modifier.vistaGlass(
                                 size = IntSize(recW, recH),
                             ) {
                                 translate(
-                                    left = overscan.toFloat(),
-                                    top = overscan.toFloat(),
+                                    left = overscanLeft.toFloat(),
+                                    top = overscanTop.toFloat(),
                                 ) {
                                     scale(downsample, downsample, Offset.Zero) {
                                         translate(
@@ -426,7 +568,7 @@ fun Modifier.vistaGlass(
                             }
                         }
                         scale(invDownsample, invDownsample, Offset.Zero) {
-                            translate(left = -overscan.toFloat(), top = -overscan.toFloat()) {
+                            translate(left = -overscanLeft.toFloat(), top = -overscanTop.toFloat()) {
                                 drawLayer(blurLayer)
                             }
                         }
@@ -465,9 +607,13 @@ fun Modifier.vistaGlassHalo(
     startOffsetFraction: Float = 0.16f,
     maxAlpha: Float = if (isDark) 0.44f else 0.46f,
     fromTop: Boolean = false,
+    translationOffsetProvider: () -> Offset = { Offset.Zero },
 ): Modifier {
     val blurSupported = rememberVistaGlassBlurSupported()
     val blurLayer = rememberGraphicsLayer()
+    val maskLayer = rememberGraphicsLayer().apply {
+        compositingStrategy = CompositingStrategy.Offscreen
+    }
     var origin by remember { mutableStateOf(Offset.Zero) }
     val density = LocalDensity.current
     val blurPx = with(density) { blurRadius.toPx() }
@@ -483,9 +629,31 @@ fun Modifier.vistaGlassHalo(
             val scaledW = size.width * downsample
             val scaledH = size.height * downsample
             val scaledBlurPx = if (canBlur) downscaleRadius(blurPx, downsampleFactor) else 0f
-            val overscan = if (canBlur) min(scaledBlurPx.roundToInt() + 2, 12) else 0
-            val recW = (scaledW.roundToInt() + overscan * 2).coerceAtLeast(1)
-            val recH = (scaledH.roundToInt() + overscan * 2).coerceAtLeast(1)
+            val baseOverscan = if (canBlur) computeSigmaOverscan(scaledBlurPx) else 0
+            val srcSize = state.sourceSize
+            val staticRelOrigin = origin - state.sourceOrigin
+            val maxLeftPad = if (canBlur && srcSize.width > 0) {
+                (staticRelOrigin.x * downsample).roundToInt().coerceAtLeast(0)
+            } else baseOverscan
+            val maxTopPad = if (canBlur && srcSize.height > 0 && !fromTop) {
+                (staticRelOrigin.y * downsample).roundToInt().coerceAtLeast(0)
+            } else 0
+            val maxRightPad = if (canBlur && srcSize.width > 0) {
+                ((srcSize.width - (staticRelOrigin.x + size.width)) * downsample).roundToInt().coerceAtLeast(0)
+            } else baseOverscan
+            val maxBottomPad = if (canBlur && srcSize.height > 0 && fromTop) {
+                ((srcSize.height - (staticRelOrigin.y + size.height)) * downsample).roundToInt().coerceAtLeast(0)
+            } else if (canBlur && srcSize.height > 0) {
+                ((srcSize.height - (staticRelOrigin.y + size.height)) * downsample).roundToInt().coerceAtLeast(0)
+            } else 0
+            val overscanLeft = min(baseOverscan, maxLeftPad)
+            val overscanTop = min(baseOverscan, maxTopPad)
+            val overscanRight = min(baseOverscan, maxRightPad)
+            val overscanBottom = min(baseOverscan, maxBottomPad)
+            val recW = (scaledW.roundToInt() + overscanLeft + overscanRight).coerceAtLeast(1)
+            val recH = (scaledH.roundToInt() + overscanTop + overscanBottom).coerceAtLeast(1)
+            val maskW = scaledW.roundToInt().coerceAtLeast(1)
+            val maskH = scaledH.roundToInt().coerceAtLeast(1)
 
             val tintColor = tint.copy(alpha = maxAlpha)
 
@@ -496,7 +664,8 @@ fun Modifier.vistaGlassHalo(
                     agslShader = null,
                     width = scaledW,
                     height = scaledH,
-                    overscan = overscan.toFloat(),
+                    overscanLeft = overscanLeft.toFloat(),
+                    overscanTop = overscanTop.toFloat(),
                     radii = GlassCornerRadii.Zero,
                     lensThicknessPx = 0f,
                     tintColor = tintColor,
@@ -582,47 +751,66 @@ fun Modifier.vistaGlassHalo(
             onDrawBehind {
                 val tick = state.invalidationTick
                 if (canBlur) {
-                    val delta = origin - state.sourceOrigin
+                    val delta = (origin + translationOffsetProvider()) - state.sourceOrigin
                     if (lastRecordedTick != tick || lastRecordedDelta != delta) {
                         lastRecordedTick = tick
                         lastRecordedDelta = delta
-                        blurLayer.record(
-                            density = this,
-                            layoutDirection = layoutDirection,
-                            size = IntSize(recW, recH),
-                        ) {
-                            translate(
-                                left = overscan.toFloat(),
-                                top = overscan.toFloat(),
+                        val recordHalo = {
+                            blurLayer.record(
+                                density = this,
+                                layoutDirection = layoutDirection,
+                                size = IntSize(recW, recH),
                             ) {
-                                scale(downsample, downsample, Offset.Zero) {
-                                    translate(
-                                        left = -delta.x,
-                                        top = -delta.y,
-                                    ) {
-                                        drawLayer(state.layer)
+                                translate(
+                                    left = overscanLeft.toFloat(),
+                                    top = overscanTop.toFloat(),
+                                ) {
+                                    scale(downsample, downsample, Offset.Zero) {
+                                        translate(
+                                            left = -delta.x,
+                                            top = -delta.y,
+                                        ) {
+                                            drawLayer(state.layer)
+                                        }
                                     }
                                 }
                             }
+                            // Apply tint and feathered alpha mask in a separate 1/4x offscreen
+                            // GraphicsLayer (1/16 mask pixels vs full-res saveLayer) so the blur
+                            // RenderEffect never smears across the masked edge.
+                            maskLayer.record(
+                                density = this,
+                                layoutDirection = layoutDirection,
+                                size = IntSize(maskW, maskH),
+                            ) {
+                                translate(
+                                    left = -overscanLeft.toFloat(),
+                                    top = -overscanTop.toFloat(),
+                                ) {
+                                    drawLayer(blurLayer)
+                                }
+                                if (topTintBrush != null) {
+                                    drawRect(brush = topTintBrush)
+                                } else {
+                                    drawRect(tintColor)
+                                }
+                                drawRect(brush = alphaGradient, blendMode = BlendMode.DstIn)
+                            }
+                        }
+                        if (Trace.isEnabled()) {
+                            Trace.beginSection("vistaGlassHalo")
+                            try {
+                                recordHalo()
+                            } finally {
+                                Trace.endSection()
+                            }
+                        } else {
+                            recordHalo()
                         }
                     }
 
-                    drawIntoCanvas { canvas ->
-                        canvas.nativeCanvas.saveLayer(0f, 0f, size.width, size.height, null)
-                    }
                     scale(invDownsample, invDownsample, Offset.Zero) {
-                        translate(left = -overscan.toFloat(), top = -overscan.toFloat()) {
-                            drawLayer(blurLayer)
-                        }
-                    }
-                    if (topTintBrush != null) {
-                        drawRect(brush = topTintBrush)
-                    } else {
-                        drawRect(tintColor)
-                    }
-                    drawRect(brush = alphaGradient, blendMode = BlendMode.DstIn)
-                    drawIntoCanvas { canvas ->
-                        canvas.nativeCanvas.restore()
+                        drawLayer(maskLayer)
                     }
                 } else {
                     drawRect(fallbackBrush)
@@ -718,13 +906,28 @@ private fun convertSigmaToRadius(sigma: Float): Float =
 private fun downscaleRadius(radius: Float, scale: Float): Float =
     max(1f, convertSigmaToRadius(convertRadiusToSigma(radius) / scale))
 
+private fun computeSigmaOverscan(scaledBlurPx: Float): Int =
+    ceil(3f * convertRadiusToSigma(scaledBlurPx)).roundToInt().coerceAtLeast(1)
+
+private val saturationColorFilterCache = ConcurrentHashMap<Float, ColorMatrixColorFilter>()
+
+private fun cachedSaturationColorFilter(saturation: Float): ColorMatrixColorFilter =
+    saturationColorFilterCache.getOrPut(saturation) {
+        val matrix = ColorMatrix().apply { setSaturation(saturation) }
+        ColorMatrixColorFilter(matrix)
+    }
+
+private val agslShaderCompileWarned = AtomicBoolean(false)
+private val agslShaderBindWarned = AtomicBoolean(false)
+
 private fun buildLiquidGlassRenderEffect(
     blurPx: Float,
     saturation: Float,
     agslShader: RuntimeShader?,
     width: Float,
     height: Float,
-    overscan: Float,
+    overscanLeft: Float,
+    overscanTop: Float,
     radii: GlassCornerRadii,
     lensThicknessPx: Float,
     tintColor: Color,
@@ -735,9 +938,8 @@ private fun buildLiquidGlassRenderEffect(
             blurPx,
             Shader.TileMode.CLAMP,
         )
-        val matrix = ColorMatrix().apply { setSaturation(saturation) }
         val vibrancyEffect = AndroidRenderEffect.createColorFilterEffect(
-            ColorMatrixColorFilter(matrix),
+            cachedSaturationColorFilter(saturation),
             blurEffect,
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -769,8 +971,8 @@ private fun buildLiquidGlassRenderEffect(
 
                 agslShader.setFloatUniform(
                     "center",
-                    overscan + width * 0.5f,
-                    overscan + height * 0.5f,
+                    overscanLeft + width * 0.5f,
+                    overscanTop + height * 0.5f,
                 )
                 agslShader.setFloatUniform(
                     "size",
@@ -793,6 +995,10 @@ private fun buildLiquidGlassRenderEffect(
                     AndroidRenderEffect.createRuntimeShaderEffect(agslShader, "img"),
                     vibrancyEffect,
                 ).asComposeRenderEffect()
+            }.onFailure { err ->
+                if (agslShaderBindWarned.compareAndSet(false, true)) {
+                    Log.w("VistaGlass", "Failed to bind LIQUID_GLASS_AGSL render effect (API ${Build.VERSION.SDK_INT})", err)
+                }
             }.getOrElse { vibrancyEffect.asComposeRenderEffect() }
         }
         return vibrancyEffect.asComposeRenderEffect()
@@ -803,6 +1009,10 @@ private fun buildLiquidGlassRenderEffect(
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 private fun createLiquidGlassAgslShaderOrNull(): RuntimeShader? = runCatching {
     RuntimeShader(LIQUID_GLASS_AGSL)
+}.onFailure { err ->
+    if (agslShaderCompileWarned.compareAndSet(false, true)) {
+        Log.w("VistaGlass", "Failed to compile LIQUID_GLASS_AGSL shader (API ${Build.VERSION.SDK_INT})", err)
+    }
 }.getOrNull()
 
 /**
@@ -839,6 +1049,12 @@ half4 srcOver(half4 src, half4 dst) {
 half4 main(in float2 fragCoord) {
     half2 p = fragCoord - center;
     half sdRaw = sdfRect(p, radius);
+    if (sdRaw <= -thickness) {
+        half4 col = srcOver(half4(foreground_color_premultiplied), img.eval(fragCoord));
+        float ign = fract(52.9829189 * fract(dot(fragCoord, float2(0.06711056, 0.00583715)))) - 0.5;
+        col.rgb += half3(ign * (1.0 / 255.0));
+        return col;
+    }
     half2 uv = fragCoord;
     half sd = min(sdRaw, 0.0);
     half sdX = sdfRect(p + half2(1.0, 0.0), radius);

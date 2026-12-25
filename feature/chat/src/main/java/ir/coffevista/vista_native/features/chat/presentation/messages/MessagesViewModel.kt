@@ -31,6 +31,8 @@ import ir.coffevista.vista_native.features.chat.domain.model.GifItem
 import ir.coffevista.vista_native.features.chat.data.local.SavedGifStore
 import android.content.ContentResolver
 import android.net.Uri
+import ir.coffevista.vista_native.features.chat.data.local.TransferProgressRow
+import ir.coffevista.vista_native.features.chat.domain.model.DownloadState
 import ir.coffevista.vista_native.features.chat.domain.model.DownloadTask
 import ir.coffevista.vista_native.features.chat.domain.model.DuelInviteParser
 import ir.coffevista.vista_native.features.chat.domain.model.DuelPreview
@@ -90,7 +92,6 @@ data class MessagesUiState(
     val blockStatus: BlockStatus? = null,
     val isModerationLoading: Boolean = false,
     val moderationError: String? = null,
-    val downloads: Map<String, DownloadTask> = emptyMap(),
     val presence: ir.coffevista.vista_native.features.chat.domain.model.PresenceState? = null,
     val partnerProfile: ChatPartnerProfile? = null,
     val isPartnerProfileLoading: Boolean = false,
@@ -127,6 +128,14 @@ class MessagesViewModel @Inject constructor(
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(MessagesUiState())
     val state: StateFlow<MessagesUiState> = mutableState.asStateFlow()
+    private val mutableDownloads = MutableStateFlow<Map<String, DownloadTask>>(emptyMap())
+    val downloadsFlow: StateFlow<Map<String, DownloadTask>> = mutableDownloads.asStateFlow()
+    private val mutableCompletedDownloadUris = MutableStateFlow<Map<String, String>>(emptyMap())
+    val completedDownloadUrisFlow: StateFlow<Map<String, String>> = mutableCompletedDownloadUris.asStateFlow()
+    private val mutableTransferProgress = MutableStateFlow<Map<String, TransferProgressRow>>(emptyMap())
+    val transferProgressFlow: StateFlow<Map<String, TransferProgressRow>> = mutableTransferProgress.asStateFlow()
+    private var prevDownloadStates: Map<String, DownloadState> = emptyMap()
+    private var forwardTargetsRefCount = 0
     private var observer: Job? = null
     private var conversationObserver: Job? = null
     private var forwardTargetsObserver: Job? = null
@@ -135,6 +144,7 @@ class MessagesViewModel @Inject constructor(
     private var gifSearchJob: Job? = null
     private var sharedMediaObserver: Job? = null
     private var downloadsObserver: Job? = null
+    private var transferProgressObserver: Job? = null
     private var readAcknowledgement: Job? = null
     private var duelPreviewPollingJob: Job? = null
     private var isConversationVisible = false
@@ -197,12 +207,22 @@ class MessagesViewModel @Inject constructor(
 
     fun bind(conversationId: String) {
         if (mutableState.value.conversationId == conversationId && observer?.isActive == true) return
+        val previousConversationId = mutableState.value.conversationId
+        val previousConversation = mutableState.value.conversation
+        val isCanonicalSameChat = previousConversationId != null &&
+            previousConversation?.peerId?.equals(conversationId, ignoreCase = true) == true ||
+            (previousConversationId != null && previousConversationId != conversationId &&
+                optimisticPendingMessages.values.any { it.conversationId == conversationId })
         observer?.cancel()
         conversationObserver?.cancel()
         forwardTargetsObserver?.cancel()
+        forwardTargetsObserver = null
+        searchJob?.cancel()
         groupUserSearchJob?.cancel()
+        gifSearchJob?.cancel()
         sharedMediaObserver?.cancel()
         downloadsObserver?.cancel()
+        transferProgressObserver?.cancel()
         readAcknowledgement?.cancel()
         duelPreviewPollingJob?.cancel()
         lastReadAttemptedMessageId = null
@@ -210,17 +230,52 @@ class MessagesViewModel @Inject constructor(
         autoDeleteJobs.clear()
         autoDeleteEnabledAtEpochMillis = 0L
         messageReadOrShownTimestamps.clear()
+        loadedGroupId = null
         loadedBlockPeerId = null
         loadedPartnerProfilePeerId = null
+        failedContractActions.clear()
+        inFlightDuelPreviews.clear()
+        autoDownloadAttemptedKeys.clear()
+        prevDownloadStates = emptyMap()
+        mutableDownloads.value = emptyMap()
+        mutableCompletedDownloadUris.value = emptyMap()
+        mutableTransferProgress.value = emptyMap()
+        if (!isCanonicalSameChat) {
+            optimisticPendingMessages.clear()
+        } else {
+            // Re-key pending messages belonging to the previous alias ID to the canonical conversation ID.
+            optimisticPendingMessages.entries.forEach { entry ->
+                if (entry.value.conversationId == previousConversationId) {
+                    optimisticPendingMessages[entry.key] = entry.value.copy(conversationId = conversationId)
+                } else if (entry.value.conversationId != conversationId) {
+                    optimisticPendingMessages.remove(entry.key)
+                }
+            }
+        }
+        val activeSession = sessionStore?.read()
+        val prevState = mutableState.value
+        val sameAccount = activeSession == null ||
+            (prevState.currentUserId.isNotBlank() && prevState.currentUserId == activeSession.userId)
+        val nextUserId = activeSession?.userId ?: if (sameAccount) prevState.currentUserId else ""
+        val nextDisplayName = activeSession?.displayName ?: if (sameAccount) prevState.currentUserDisplayName else ""
         mutableState.value = MessagesUiState(
             conversationId = conversationId,
             connectionState = repository.realtimeState.value,
+            currentUserId = nextUserId,
+            currentUserDisplayName = nextDisplayName,
+            settingsPreferences = if (sameAccount) prevState.settingsPreferences else SettingsPreferences(),
+            connectionTransport = if (sameAccount) prevState.connectionTransport else ConnectionTransport.WIFI,
+            savedGifs = if (sameAccount) prevState.savedGifs else emptyList(),
         )
+        if (forwardTargetsRefCount > 0) {
+            ensureForwardTargetsObserver(conversationId)
+        }
         observer = viewModelScope.launch {
             repository.observeMessages(conversationId).collectLatest { messages ->
                 val persistedClientIds = messages.map { it.clientId }.toSet()
                 persistedClientIds.forEach { optimisticPendingMessages.remove(it) }
-                val remainingPending = optimisticPendingMessages.values.toList()
+                val remainingPending = optimisticPendingMessages.values
+                    .filter { it.conversationId == conversationId }
                 val mergedMessages = remainingPending + messages.filterNot { m -> remainingPending.any { it.clientId == m.clientId } }
                 val initialUnreadId = mutableState.value.firstUnreadMessageId ?: run {
                     mergedMessages.filter { !it.isMine && it.status != MessageStatus.READ }
@@ -244,7 +299,6 @@ class MessagesViewModel @Inject constructor(
         }
         conversationObserver = viewModelScope.launch {
             repository.observeConversation(conversationId).collectLatest { conversation ->
-                mutableState.update { it.copy(conversation = conversation) }
                 if (conversation?.type == ConversationType.SECRET) {
                     runCatching { repository.ensureSecretChatHandshake(conversationId) }
                     val autoDelete = runCatching { repository.getSecretAutoDeleteSeconds(conversationId) }.getOrDefault(0)
@@ -262,10 +316,12 @@ class MessagesViewModel @Inject constructor(
                     } else {
                         autoDeleteEnabledAtEpochMillis = 0L
                     }
-                    mutableState.update { it.copy(secretAutoDeleteSeconds = autoDelete) }
+                    mutableState.update { it.copy(conversation = conversation, secretAutoDeleteSeconds = autoDelete) }
                     if (autoDelete > 0) {
                         scheduleSecretAutoDelete(mutableState.value.messages, autoDelete)
                     }
+                } else {
+                    mutableState.update { it.copy(conversation = conversation) }
                 }
                 if (conversation?.type == ConversationType.GROUP && loadedGroupId != conversationId) {
                     loadedGroupId = conversationId
@@ -281,21 +337,30 @@ class MessagesViewModel @Inject constructor(
                 }
             }
         }
-        forwardTargetsObserver = viewModelScope.launch {
-            repository.observeConversations(includeArchived = false).collectLatest { conversations ->
-                mutableState.update {
-                    it.copy(forwardTargets = conversations.filterNot { candidate -> candidate.id == conversationId })
-                }
-            }
-        }
         sharedMediaObserver = repository.observeSharedMedia(conversationId)
             .onEach { media -> mutableState.update { it.copy(sharedMedia = media) } }
             .launchIn(viewModelScope)
         downloadsObserver = repository.observeDownloads(conversationId)
             .onEach { tasks ->
-                mutableState.update { it.copy(downloads = tasks.associateBy(DownloadTask::messageId)) }
-                evaluateAutoDownloads()
+                val map = tasks.associateBy(DownloadTask::messageId)
+                mutableDownloads.value = map
+                val completedUris = map.mapNotNull { (key, task) ->
+                    if (task.state == DownloadState.COMPLETE && !task.localUri.isNullOrBlank()) {
+                        key to task.localUri
+                    } else null
+                }.toMap()
+                if (mutableCompletedDownloadUris.value != completedUris) {
+                    mutableCompletedDownloadUris.value = completedUris
+                }
+                val nextStates = map.mapValues { it.value.state }
+                if (nextStates != prevDownloadStates) {
+                    prevDownloadStates = nextStates
+                    evaluateAutoDownloads()
+                }
             }
+            .launchIn(viewModelScope)
+        transferProgressObserver = repository.observeTransferProgress(conversationId)
+            .onEach { progressMap -> mutableTransferProgress.value = progressMap }
             .launchIn(viewModelScope)
         refresh()
         loadPinnedMessages()
@@ -310,6 +375,31 @@ class MessagesViewModel @Inject constructor(
                 val canonical = repository.findConversationByPeer(conversationId, isSecret = isSecret)
                 if (canonical != null && canonical.id != conversationId) {
                     bind(canonical.id)
+                }
+            }
+        }
+    }
+
+    fun startObservingForwardTargets() {
+        forwardTargetsRefCount += 1
+        val conversationId = mutableState.value.conversationId ?: return
+        ensureForwardTargetsObserver(conversationId)
+    }
+
+    fun stopObservingForwardTargets() {
+        if (forwardTargetsRefCount > 0) forwardTargetsRefCount -= 1
+        if (forwardTargetsRefCount == 0) {
+            forwardTargetsObserver?.cancel()
+            forwardTargetsObserver = null
+        }
+    }
+
+    private fun ensureForwardTargetsObserver(conversationId: String) {
+        if (forwardTargetsObserver?.isActive == true) return
+        forwardTargetsObserver = viewModelScope.launch {
+            repository.observeConversations(includeArchived = false).collectLatest { conversations ->
+                mutableState.update {
+                    it.copy(forwardTargets = conversations.filterNot { candidate -> candidate.id == conversationId })
                 }
             }
         }
@@ -954,7 +1044,7 @@ class MessagesViewModel @Inject constructor(
         if (snapshot.isSecret) return
         val transport = networkMonitor?.currentTransport() ?: snapshot.connectionTransport
         val prefs = snapshot.settingsPreferences
-        val downloads = snapshot.downloads
+        val downloads = mutableDownloads.value
         snapshot.messages.forEach { message ->
             val att = message.attachment ?: return@forEach
             val remoteUrl = att.remoteUrl?.trim()?.takeIf(String::isNotEmpty) ?: return@forEach

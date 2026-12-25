@@ -128,6 +128,9 @@ import ir.coffevista.vista_native.core.designsystem.component.VistaMediaCard
 import ir.coffevista.vista_native.core.designsystem.component.VistaNotificationBadge
 import ir.coffevista.vista_native.core.designsystem.component.VistaSurface
 import ir.coffevista.vista_native.core.designsystem.component.VistaTextField
+import ir.coffevista.vista_native.core.designsystem.glass.LocalVistaGlassSourceRegistrar
+import ir.coffevista.vista_native.core.designsystem.glass.VISTA_GLASS_ROUTE_CHAT_ROOT
+import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassSourceRegistrar
 import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassState
 import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassTokens
 import ir.coffevista.vista_native.core.designsystem.glass.rememberVistaGlassBlurSupported
@@ -422,12 +425,20 @@ fun VistaShell(
 
     val homeTabClickFlow = remember { kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
     val glassState = rememberVistaGlassState()
+    val glassSourceRegistrar = remember { VistaGlassSourceRegistrar() }
+    val activeChildGlassState = if (currentRoute == ShellRoutes.ChatRoot) {
+        glassSourceRegistrar.stateFor(VISTA_GLASS_ROUTE_CHAT_ROOT)
+    } else {
+        null
+    }
+    val bottomIslandGlassState = activeChildGlassState ?: glassState
 
     CompositionLocalProvider(
         LocalBottomBarVisibility provides { isBottomIslandVisible = it },
         LocalHomeTabClick provides homeTabClickFlow,
         LocalVistaInternalLinkNavigator provides internalLinkNavigator,
         LocalNavigateToPremium provides { navController.navigate(ShellRoutes.PricingPage) },
+        LocalVistaGlassSourceRegistrar provides glassSourceRegistrar,
     ) {
         val isMiniPlayerActive = content.isMiniPlayerActive?.invoke() == true
         val miniPlayerExtraHeight by animateDpAsState(
@@ -461,7 +472,10 @@ fun VistaShell(
                 openPostFromMiniPlayer,
             )
         }
-        val useGlassBackdrop = selectedTab != ShellTab.Ai && showBottomIsland && isBottomIslandVisible
+        val useGlassBackdrop = selectedTab != ShellTab.Ai &&
+            showBottomIsland &&
+            isBottomIslandVisible &&
+            activeChildGlassState == null
         val suppressCompletedStoryWave = isInChatScreen || currentRoute == ShellRoutes.StoryPlayerRoute
         @OptIn(ExperimentalSharedTransitionApi::class)
         StoryPublishLiquidWaveHost(
@@ -1372,7 +1386,7 @@ fun VistaShell(
             ) {
                 VistaBottomIsland(
                     selectedTab = selectedTab,
-                    glassState = glassState,
+                    glassState = bottomIslandGlassState,
                     chatBadgeCount = content.chatBadgeCount,
                     navigationSlots = navigationSlots,
                     showNavigationLabels = showNavigationLabels,

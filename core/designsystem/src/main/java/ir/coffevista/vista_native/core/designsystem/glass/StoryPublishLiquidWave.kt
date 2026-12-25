@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -138,9 +139,11 @@ fun StoryPublishLiquidWaveHost(
         }
     }
 
-    LaunchedEffect(suppressCompletedWave) {
+    val latestSuppressCompleted by rememberUpdatedState(suppressCompletedWave)
+
+    LaunchedEffect(Unit) {
         StoryPublishWaveController.events.collect { event ->
-            if (event.phase == StoryWavePhase.COMPLETED && suppressCompletedWave) {
+            if (event.phase == StoryWavePhase.COMPLETED && latestSuppressCompleted) {
                 return@collect
             }
             val animatorScale = runCatching {
@@ -164,16 +167,19 @@ fun StoryPublishLiquidWaveHost(
 
             activeEvent = event
             currentProgress = 0f
-            progress.snapTo(0f)
-            val durationMs = if (event.phase == StoryWavePhase.COMPLETED) 1080 else 860
-            progress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
-            ) {
-                currentProgress = value
+            try {
+                progress.snapTo(0f)
+                val durationMs = if (event.phase == StoryWavePhase.COMPLETED) 1080 else 860
+                progress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
+                ) {
+                    currentProgress = value
+                }
+            } finally {
+                currentProgress = 0f
+                activeEvent = null
             }
-            currentProgress = 0f
-            activeEvent = null
         }
     }
 
@@ -195,8 +201,8 @@ fun StoryPublishLiquidWaveHost(
                     val w = size.width.coerceAtLeast(1f)
                     val h = size.height.coerceAtLeast(1f)
 
-                    // Subtle AirDrop screen-breathe impulse (1.0 -> 1.016 -> 1.0)
-                    val breathe = sin(p * Math.PI.toFloat())
+                    // Subtle AirDrop screen-breathe impulse (1.0 -> 1.018 -> 1.0)
+                    val breathe = sin(p * Math.PI.toFloat()).coerceAtLeast(0f)
                     val peakScale = if (event.phase == StoryWavePhase.COMPLETED) 0.018f else 0.012f
                     val s = 1f + peakScale * breathe.pow(1.4f)
                     scaleX = s
@@ -351,7 +357,8 @@ half4 main(float2 fragCoord) {
     half a = content.eval(uvG).a;
     half3 color = half3(r, g, b);
 
-    float crest = exp(-pow((signedBand - 0.14) * 3.4, 2.0)) * strength;
+    float crestBand = (signedBand - 0.14) * 3.4;
+    float crest = exp(-(crestBand * crestBand)) * strength;
     color = mix(color, half3(tintColor), half(bell * strength * 0.15));
     color += half3(1.0, 1.0, 1.0) * half(crest * 0.36);
     color += half3(rimAccent) * half(crest * 0.18);

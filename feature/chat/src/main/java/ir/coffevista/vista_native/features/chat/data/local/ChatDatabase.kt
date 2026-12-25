@@ -159,6 +159,13 @@ data class TransferTaskEntity(
     val createdAtEpochMillis: Long,
 )
 
+/** ByteArray-free projection for active upload progress so Room avoids materializing captionCiphertext. */
+data class TransferProgressRow(
+    val clientId: String,
+    val progress: Float,
+    val state: String,
+)
+
 @Entity(
     tableName = "chat_download_task",
     primaryKeys = ["accountId", "messageId"],
@@ -630,6 +637,16 @@ interface ChatDao {
 
     @Query("DELETE FROM chat_transfer WHERE accountId = :accountId AND clientId = :clientId")
     suspend fun deleteTransfer(accountId: String, clientId: String)
+
+    @Query(
+        """
+        SELECT clientId, progress, state FROM chat_transfer
+        WHERE accountId = :accountId AND conversationId = :conversationId
+          AND state IN ('QUEUED', 'UPLOADING')
+        ORDER BY createdAtEpochMillis DESC
+        """,
+    )
+    fun observeTransfers(accountId: String, conversationId: String): Flow<List<TransferProgressRow>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertReactions(items: List<ReactionEntity>)

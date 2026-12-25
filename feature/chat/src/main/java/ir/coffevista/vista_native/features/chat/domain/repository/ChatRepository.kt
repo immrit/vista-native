@@ -22,8 +22,10 @@ import ir.coffevista.vista_native.features.chat.domain.model.GroupInfo
 import ir.coffevista.vista_native.features.chat.domain.model.GroupMember
 import ir.coffevista.vista_native.features.chat.domain.model.DownloadTask
 import ir.coffevista.vista_native.features.chat.domain.model.DuelPreview
+import ir.coffevista.vista_native.features.chat.data.local.TransferProgressRow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
 
 data class ChatAccount(
     val accountId: String,
@@ -193,6 +195,7 @@ interface ChatRepository {
     suspend fun sendRemoteGif(conversationId: String, url: String): ChatResult<Message>
     suspend fun retryMessage(conversationId: String, clientId: String): ChatResult<Message>
     suspend fun cancelTransfer(conversationId: String, clientId: String): ChatResult<Unit>
+    fun observeTransferProgress(conversationId: String): Flow<Map<String, TransferProgressRow>> = flowOf(emptyMap())
     fun observeDownloads(conversationId: String): Flow<List<DownloadTask>> = kotlinx.coroutines.flow.flowOf(emptyList())
     suspend fun startDownload(message: Message): ChatResult<DownloadTask> =
         ChatResult.Failure("دانلود فایل در دسترس نیست", false)

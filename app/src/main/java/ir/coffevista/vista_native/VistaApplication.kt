@@ -73,12 +73,12 @@ class VistaApplication : Application(), Configuration.Provider, ImageLoaderFacto
         val osRelease = Build.VERSION.RELEASE?.trim().orEmpty().ifBlank { "14" }
         val vistaUa = "VistaAndroid/$appVerName (Android $osRelease; $deviceDisplayName)"
         val cachedDeviceMetadata = ir.coffevista.vista_native.core.common.DeviceMetadata(
-            deviceName = deviceDisplayName,
-            deviceModel = deviceModelName,
-            osVersion = "Android $osRelease",
-            appVersion = appVerName,
+            deviceName = sanitizeHttpHeaderValue(deviceDisplayName),
+            deviceModel = sanitizeHttpHeaderValue(deviceModelName),
+            osVersion = sanitizeHttpHeaderValue("Android $osRelease"),
+            appVersion = sanitizeHttpHeaderValue(appVerName),
             appVersionCode = appVerCode,
-            userAgent = vistaUa,
+            userAgent = sanitizeHttpHeaderValue(vistaUa),
         )
         ir.coffevista.vista_native.core.common.DeviceMetadataProvider.current =
             ir.coffevista.vista_native.core.common.DeviceMetadataProvider { cachedDeviceMetadata }
@@ -88,26 +88,40 @@ class VistaApplication : Application(), Configuration.Provider, ImageLoaderFacto
         )
         ir.coffevista.vista_native.core.common.SessionCredentialsProvider.current =
             object : ir.coffevista.vista_native.core.common.SessionCredentialsProvider {
+                private val sessionLock = Any()
+
+                @Volatile
+                private var cachedTokenPair: Pair<String, String>? = null
+
                 override fun currentSessionId(): String? = sessionPrefs.getString(
                     ir.coffevista.vista_native.core.common.SessionCredentialsProvider.KEY_SESSION_ID,
                     null,
                 )?.takeIf(String::isNotBlank)
 
-                override fun currentSessionToken(): String? {
+                override fun currentSessionToken(): String? = synchronized(sessionLock) {
                     val raw = sessionPrefs.getString(
                         ir.coffevista.vista_native.core.common.SessionCredentialsProvider.KEY_SESSION_TOKEN,
                         null,
-                    )?.takeIf(String::isNotBlank) ?: return null
+                    )?.takeIf(String::isNotBlank) ?: run {
+                        cachedTokenPair = null
+                        return@synchronized null
+                    }
+                    cachedTokenPair?.takeIf { it.first == raw }?.second?.let { return@synchronized it }
                     if (raw.startsWith(TOKEN_ENC_PREFIX)) {
-                        return decryptSessionToken(raw)
+                        val decrypted = decryptSessionToken(raw)
+                        cachedTokenPair = if (decrypted != null) raw to decrypted else null
+                        return@synchronized decrypted
                     }
                     // Migrate legacy plaintext token into Keystore AES-GCM storage on first read.
                     encryptSessionToken(raw)?.let { encrypted ->
                         sessionPrefs.edit()
                             .putString(ir.coffevista.vista_native.core.common.SessionCredentialsProvider.KEY_SESSION_TOKEN, encrypted)
                             .apply()
+                        cachedTokenPair = encrypted to raw
+                    } ?: run {
+                        cachedTokenPair = null
                     }
-                    return raw
+                    raw
                 }
 
                 override fun currentUserId(): String? = sessionPrefs.getString(
@@ -116,24 +130,42 @@ class VistaApplication : Application(), Configuration.Provider, ImageLoaderFacto
                 )?.takeIf(String::isNotBlank)
 
                 override fun saveSessionCredentials(sessionId: String, sessionToken: String, userId: String?) {
-                    val encryptedToken = encryptSessionToken(sessionToken) ?: return
-                    sessionPrefs.edit()
-                        .putString(ir.coffevista.vista_native.core.common.SessionCredentialsProvider.KEY_SESSION_ID, sessionId)
-                        .putString(ir.coffevista.vista_native.core.common.SessionCredentialsProvider.KEY_SESSION_TOKEN, encryptedToken)
-                        .apply {
-                            if (!userId.isNullOrBlank()) {
-                                putString(ir.coffevista.vista_native.core.common.SessionCredentialsProvider.KEY_SESSION_USER_ID, userId)
-                            }
+                    synchronized(sessionLock) {
+                        val encryptedToken = encryptSessionToken(sessionToken)
+                        if (encryptedToken == null) {
+                            logSessionCredsWarningOnce("Failed to encrypt session token; clearing stored credentials to avoid mismatch")
+                            cachedTokenPair = null
+                            sessionPrefs.edit()
+                                .remove(ir.coffevista.vista_native.core.common.SessionCredentialsProvider.KEY_SESSION_ID)
+                                .remove(ir.coffevista.vista_native.core.common.SessionCredentialsProvider.KEY_SESSION_TOKEN)
+                                .remove(ir.coffevista.vista_native.core.common.SessionCredentialsProvider.KEY_SESSION_USER_ID)
+                                .apply()
+                            return
                         }
-                        .apply()
+                        sessionPrefs.edit()
+                            .putString(ir.coffevista.vista_native.core.common.SessionCredentialsProvider.KEY_SESSION_ID, sessionId)
+                            .putString(ir.coffevista.vista_native.core.common.SessionCredentialsProvider.KEY_SESSION_TOKEN, encryptedToken)
+                            .apply {
+                                if (!userId.isNullOrBlank()) {
+                                    putString(ir.coffevista.vista_native.core.common.SessionCredentialsProvider.KEY_SESSION_USER_ID, userId)
+                                } else {
+                                    remove(ir.coffevista.vista_native.core.common.SessionCredentialsProvider.KEY_SESSION_USER_ID)
+                                }
+                            }
+                            .apply()
+                        cachedTokenPair = encryptedToken to sessionToken
+                    }
                 }
 
                 override fun clear() {
-                    sessionPrefs.edit()
-                        .remove(ir.coffevista.vista_native.core.common.SessionCredentialsProvider.KEY_SESSION_ID)
-                        .remove(ir.coffevista.vista_native.core.common.SessionCredentialsProvider.KEY_SESSION_TOKEN)
-                        .remove(ir.coffevista.vista_native.core.common.SessionCredentialsProvider.KEY_SESSION_USER_ID)
-                        .apply()
+                    synchronized(sessionLock) {
+                        cachedTokenPair = null
+                        sessionPrefs.edit()
+                            .remove(ir.coffevista.vista_native.core.common.SessionCredentialsProvider.KEY_SESSION_ID)
+                            .remove(ir.coffevista.vista_native.core.common.SessionCredentialsProvider.KEY_SESSION_TOKEN)
+                            .remove(ir.coffevista.vista_native.core.common.SessionCredentialsProvider.KEY_SESSION_USER_ID)
+                            .apply()
+                    }
                 }
             }
         ir.coffevista.vista_native.core.designsystem.component.VistaDirectShareRegistry.current =
@@ -154,7 +186,6 @@ class VistaApplication : Application(), Configuration.Provider, ImageLoaderFacto
                 add(GifDecoder.Factory())
             }
         }
-        .crossfade(true)
         .build()
 }
 
@@ -210,26 +241,61 @@ private const val TOKEN_ENC_PREFIX = "v1:"
 private const val KEYSTORE_PROVIDER_NAME = "AndroidKeyStore"
 private const val AES_GCM_MODE = "AES/GCM/NoPadding"
 
-private fun getOrCreateSessionCredsKey(): javax.crypto.SecretKey? = runCatching {
-    val keyStore = java.security.KeyStore.getInstance(KEYSTORE_PROVIDER_NAME).apply { load(null) }
-    val existing = runCatching { keyStore.getKey(SESSION_CREDS_KEY_ALIAS, null) as? javax.crypto.SecretKey }.getOrNull()
-    if (existing != null) return@runCatching existing
-    val generator = javax.crypto.KeyGenerator.getInstance(
-        android.security.keystore.KeyProperties.KEY_ALGORITHM_AES,
-        KEYSTORE_PROVIDER_NAME,
-    )
-    generator.init(
-        android.security.keystore.KeyGenParameterSpec.Builder(
-            SESSION_CREDS_KEY_ALIAS,
-            android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT,
-        )
-            .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setRandomizedEncryptionRequired(true)
-            .build(),
-    )
-    generator.generateKey()
-}.getOrNull()
+private val sessionCredsKeyLock = Any()
+
+@Volatile
+private var cachedSessionCredsKey: javax.crypto.SecretKey? = null
+
+private val sessionCredsWarningLogged = java.util.concurrent.atomic.AtomicBoolean(false)
+
+private fun logSessionCredsWarningOnce(message: String, error: Throwable? = null) {
+    if (sessionCredsWarningLogged.compareAndSet(false, true)) {
+        android.util.Log.w("VistaSessionCreds", message, error)
+    }
+}
+
+private fun sanitizeHttpHeaderValue(value: String): String =
+    buildString(value.length) {
+        for (ch in value) {
+            if (ch in '\u0020'..'\u007E') {
+                append(ch)
+            }
+        }
+    }.trim()
+
+private fun getOrCreateSessionCredsKey(): javax.crypto.SecretKey? {
+    cachedSessionCredsKey?.let { return it }
+    return synchronized(sessionCredsKeyLock) {
+        cachedSessionCredsKey?.let { return@synchronized it }
+        runCatching {
+            val keyStore = java.security.KeyStore.getInstance(KEYSTORE_PROVIDER_NAME).apply { load(null) }
+            val existing = runCatching {
+                keyStore.getKey(SESSION_CREDS_KEY_ALIAS, null) as? javax.crypto.SecretKey
+            }.getOrNull()
+            if (existing != null) {
+                cachedSessionCredsKey = existing
+                return@runCatching existing
+            }
+            val generator = javax.crypto.KeyGenerator.getInstance(
+                android.security.keystore.KeyProperties.KEY_ALGORITHM_AES,
+                KEYSTORE_PROVIDER_NAME,
+            )
+            generator.init(
+                android.security.keystore.KeyGenParameterSpec.Builder(
+                    SESSION_CREDS_KEY_ALIAS,
+                    android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT,
+                )
+                    .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setRandomizedEncryptionRequired(true)
+                    .build(),
+            )
+            generator.generateKey().also { generated -> cachedSessionCredsKey = generated }
+        }.onFailure { err ->
+            logSessionCredsWarningOnce("Failed to access or generate session Keystore key", err)
+        }.getOrNull()
+    }
+}
 
 private fun encryptSessionToken(plainToken: String): String? = runCatching {
     val key = getOrCreateSessionCredsKey() ?: return@runCatching null
@@ -239,6 +305,11 @@ private fun encryptSessionToken(plainToken: String): String? = runCatching {
     val ivB64 = android.util.Base64.encodeToString(cipher.iv, android.util.Base64.NO_WRAP)
     val bodyB64 = android.util.Base64.encodeToString(encrypted, android.util.Base64.NO_WRAP)
     "$TOKEN_ENC_PREFIX$ivB64.$bodyB64"
+}.onFailure { err ->
+    if (err is java.security.InvalidKeyException || err is java.security.UnrecoverableKeyException) {
+        synchronized(sessionCredsKeyLock) { cachedSessionCredsKey = null }
+    }
+    logSessionCredsWarningOnce("Failed to encrypt session token", err)
 }.getOrNull()
 
 private fun decryptSessionToken(encoded: String): String? = runCatching {
@@ -251,4 +322,9 @@ private fun decryptSessionToken(encoded: String): String? = runCatching {
     val cipher = javax.crypto.Cipher.getInstance(AES_GCM_MODE)
     cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(128, iv))
     String(cipher.doFinal(ciphertext), Charsets.UTF_8).takeIf(String::isNotBlank)
+}.onFailure { err ->
+    if (err is java.security.InvalidKeyException || err is java.security.UnrecoverableKeyException) {
+        synchronized(sessionCredsKeyLock) { cachedSessionCredsKey = null }
+    }
+    logSessionCredsWarningOnce("Failed to decrypt session token", err)
 }.getOrNull()
