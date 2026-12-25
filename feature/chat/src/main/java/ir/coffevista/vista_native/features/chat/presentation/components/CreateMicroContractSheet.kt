@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -206,6 +207,7 @@ fun CreateMicroContractSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
@@ -469,6 +471,16 @@ fun CreateMicroContractSheet(
                             fontFamily = VistaFontFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
+                        )
+                    }
+                    if (!canSubmit) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "برای ادامه، موضوع (حداقل ۳ کاراکتر) و شرح تعهدات (حداقل ۵ کاراکتر) را وارد کنید.",
+                            fontFamily = VistaFontFamily,
+                            fontSize = 11.sp,
+                            color = colors.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp),
                         )
                     }
                 } else {

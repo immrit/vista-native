@@ -21,6 +21,13 @@ interface CommentApi {
         @Query("count") count: Boolean = true,
     ): CommentCountResponseDto
 
+    @GET("v1/comments/{parentCommentId}/replies")
+    suspend fun getReplies(
+        @Path("parentCommentId") parentCommentId: String,
+        @Query("post_id") postId: String,
+        @Query("limit") limit: Int = 500,
+    ): CommentListResponseDto
+
     @POST("v1/comments")
     suspend fun createComment(
         @Body request: CreateCommentRequestDto,

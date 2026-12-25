@@ -138,4 +138,55 @@ class StorySecurityGuardTest {
             ),
         )
     }
+
+    @Test
+    fun `normalizeSafeHttpUrl blocks private IPs, localhost, and bidi spoof characters`() {
+        assertNull(StorySecurityGuard.normalizeSafeHttpUrl("http://127.0.0.1/admin"))
+        assertNull(StorySecurityGuard.normalizeSafeHttpUrl("https://10.0.0.5/secret"))
+        assertNull(StorySecurityGuard.normalizeSafeHttpUrl("https://192.168.1.1/router"))
+        assertNull(StorySecurityGuard.normalizeSafeHttpUrl("http://169.254.169.254/latest/meta-data/"))
+        assertNull(StorySecurityGuard.normalizeSafeHttpUrl("https://localhost:8080/api"))
+        assertNull(StorySecurityGuard.normalizeSafeHttpUrl("https://example.com/\u202Egpj.exe"))
+        assertNull(StorySecurityGuard.normalizeSafeHttpUrl("https://ex\u200Bample.com"))
+
+        // normalizeSafeMediaUrl requires HTTPS
+        assertNull(StorySecurityGuard.normalizeSafeMediaUrl("http://example.com/sticker.gif"))
+        assertEquals("https://media.giphy.com/media/1/giphy.gif", StorySecurityGuard.normalizeSafeMediaUrl("https://media.giphy.com/media/1/giphy.gif"))
+    }
+
+    @Test
+    fun `isSafeInternalStoryDeepLink enforces host allowlist`() {
+        assertTrue(StorySecurityGuard.isSafeInternalStoryDeepLink("vista://post/123"))
+        assertTrue(StorySecurityGuard.isSafeInternalStoryDeepLink("vista://profile/abc"))
+        assertTrue(StorySecurityGuard.isSafeInternalStoryDeepLink("vista://hashtag/vista"))
+        assertFalse(StorySecurityGuard.isSafeInternalStoryDeepLink("vista://settings/security"))
+        assertFalse(StorySecurityGuard.isSafeInternalStoryDeepLink("vista://billing/pay"))
+        assertFalse(StorySecurityGuard.isSafeInternalStoryDeepLink("https://evil.com"))
+    }
+
+    @Test
+    fun `isStrictChildOfDir prevents sibling prefix spoofing and traversal`() {
+        val dir = java.io.File(System.getProperty("java.io.tmpdir"), "vista_test_story_uploads")
+        val child = java.io.File(dir, "video.mp4")
+        val siblingSpoof = java.io.File(dir.parentFile, "vista_test_story_uploads_evil/video.mp4")
+        val traversal = java.io.File(dir, "../secret.db")
+
+        assertTrue(StorySecurityGuard.isStrictChildOfDir(child, dir))
+        assertFalse(StorySecurityGuard.isStrictChildOfDir(dir, dir))
+        assertFalse(StorySecurityGuard.isStrictChildOfDir(siblingSpoof, dir))
+        assertFalse(StorySecurityGuard.isStrictChildOfDir(traversal, dir))
+    }
+
+    @Test
+    fun `StoryDrawingCodec enforces global total points budget and clamps widths`() {
+        val points = (0 until 1500).joinToString(";") { idx ->
+            val v = (idx % 100) / 100f
+            "$v,$v"
+        }
+        val maliciousPayload = (0 until 20).joinToString("|") { "p:#FFFFFFFF:9999.0:$points" }
+        val decoded = ir.coffevista.vista_native.features.stories.ui.render.StoryDrawingCodec.decode(maliciousPayload)
+        val totalPoints = decoded.sumOf { it.points.size }
+        assertTrue("Expected totalPoints <= 10_000 but was $totalPoints", totalPoints <= 10_000)
+        assertTrue(decoded.all { it.width <= 64f && it.width >= 0.5f })
+    }
 }

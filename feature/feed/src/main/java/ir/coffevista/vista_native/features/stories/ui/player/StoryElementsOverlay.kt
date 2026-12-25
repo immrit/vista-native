@@ -123,16 +123,15 @@ fun StoryElementsOverlay(
             onViewQuestionAnswers = onViewQuestionAnswers,
             onLinkClick = { rawUrl ->
                 val trimmed = rawUrl.trim()
-                if (trimmed.startsWith("vista://", ignoreCase = true) &&
-                    internalNavigator?.openUrl(trimmed) == true
-                ) {
+                if (trimmed.startsWith("vista://", ignoreCase = true)) {
+                    if (StorySecurityGuard.isSafeInternalStoryDeepLink(trimmed)) {
+                        internalNavigator?.openUrl(trimmed)
+                    }
                     return@StoryWidgetActions
                 }
                 val safeUrl = StorySecurityGuard.normalizeSafeHttpUrl(rawUrl)
                 if (safeUrl != null) {
-                    if (internalNavigator?.openUrl(safeUrl) != true) {
-                        pendingExternalLink = safeUrl
-                    }
+                    pendingExternalLink = safeUrl
                 }
             },
             onMentionClick = onMentionClick,
@@ -320,6 +319,14 @@ private fun ExternalLinkConfirmationDialog(
                     color = Color.White.copy(alpha = 0.78f),
                     fontSize = 13.sp,
                 )
+                if (url.startsWith("http://", ignoreCase = true)) {
+                    Text(
+                        text = "هشدار: این پیوند از اتصال رمزنگاری‌شده (HTTPS) استفاده نمی‌کند.",
+                        color = Color(0xFFFFB74D),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
 
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Box(

@@ -28,6 +28,8 @@ class CommentRepositorySecurityTest {
 
         val replies = repository.getReplies(postId = "post-1", parentCommentId = "root")
 
+        assertEquals(listOf("root" to "post-1"), api.replyQueries)
+        assertTrue(api.commentListQueries.isEmpty())
         assertEquals(1, replies.size)
         assertEquals("c1", replies.first().id)
         assertEquals(listOf("c2"), replies.first().replies.map(Comment::id))
@@ -80,9 +82,22 @@ private class RecordingCommentApi(
 ) : CommentApi {
     val deletedCommentIds = mutableListOf<String>()
     val countQueries = mutableListOf<String>()
+    val replyQueries = mutableListOf<Pair<String, String>>()
+    val commentListQueries = mutableListOf<Pair<String, Int>>()
 
-    override suspend fun getComments(postId: String, limit: Int, offset: Int): CommentListResponseDto =
-        CommentListResponseDto(comments = comments, hasMore = false)
+    override suspend fun getComments(postId: String, limit: Int, offset: Int): CommentListResponseDto {
+        commentListQueries += postId to limit
+        return CommentListResponseDto(comments = comments, hasMore = false)
+    }
+
+    override suspend fun getReplies(
+        parentCommentId: String,
+        postId: String,
+        limit: Int,
+    ): CommentListResponseDto {
+        replyQueries += parentCommentId to postId
+        return CommentListResponseDto(comments = comments, hasMore = false)
+    }
 
     override suspend fun getCommentCount(postId: String, count: Boolean): CommentCountResponseDto {
         countQueries += postId

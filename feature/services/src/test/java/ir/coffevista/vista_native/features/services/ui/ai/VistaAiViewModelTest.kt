@@ -11,6 +11,7 @@ import ir.coffevista.vista_native.features.services.data.ai.VistaAiPlanStatus
 import ir.coffevista.vista_native.features.services.data.ai.VistaAiRepository
 import ir.coffevista.vista_native.features.services.data.ai.VistaAiStreamEvent
 import ir.coffevista.vista_native.features.services.data.ai.VistaAiUsage
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -175,6 +176,7 @@ class VistaAiViewModelTest {
             FakeVistaAiRepository(
                 bootstrapData = VistaAiBootstrapData(
                     models = listOf(VistaAiModelOption(id = "auto", label = "خودکار", locked = false)),
+                    conversations = emptyList(),
                     planStatus = VistaAiPlanStatus(userId = "u1", roleDisplayName = "رایگان"),
                     usage = VistaAiUsage(requestsUsed = 10, requestsLimit = 10, exceeded = true, fiveHUsedPct = 100),
                 ),
@@ -222,5 +224,71 @@ class VistaAiViewModelTest {
 
         assertFalse(vm.uiState.value.isStreaming)
         assertEquals("بخشی از پاسخ", vm.uiState.value.messages.last().content)
+    }
+
+    @Test
+    fun accountSwitchIgnoresStaleBootstrapAndConversationResponses() = runTest {
+        val u1BootstrapGate = CompletableDeferred<VistaAiBootstrapData>()
+        val u1ConversationGate = CompletableDeferred<VistaAiConversationDetail>()
+        val u1Data = VistaAiBootstrapData(
+            models = listOf(VistaAiModelOption(id = "u1-model", label = "مدل کاربر ۱", locked = false)),
+            conversations = listOf(VistaAiConversationSummary(id = "u1-conv", title = "گفتگوی محرمانه ۱")),
+            planStatus = VistaAiPlanStatus(userId = "u1", roleDisplayName = "پرو"),
+            usage = VistaAiUsage(requestsUsed = 1, requestsLimit = 100, exceeded = false, fiveHUsedPct = 1),
+        )
+        val u2Data = VistaAiBootstrapData(
+            models = listOf(VistaAiModelOption(id = "u2-model", label = "مدل کاربر ۲", locked = false)),
+            conversations = listOf(VistaAiConversationSummary(id = "u2-conv", title = "گفتگوی کاربر ۲")),
+            planStatus = VistaAiPlanStatus(userId = "u2", roleDisplayName = "رایگان"),
+            usage = VistaAiUsage(requestsUsed = 0, requestsLimit = 10, exceeded = false, fiveHUsedPct = 0),
+        )
+
+        val repo = object : VistaAiRepository {
+            override suspend fun bootstrap(userId: String) = when (userId) {
+                "u1" -> Result.success(u1BootstrapGate.await())
+                else -> Result.success(u2Data)
+            }
+
+            override suspend fun refreshUsageAndPlan(userId: String) = Result.success(null to null)
+            override suspend fun listConversations(userId: String) = Result.success(emptyList<VistaAiConversationSummary>())
+            override suspend fun getConversation(userId: String, conversationId: String) =
+                Result.success(u1ConversationGate.await())
+
+            override suspend fun deleteConversation(userId: String, conversationId: String) = Result.success(Unit)
+            override suspend fun sendFeedback(userId: String, messageId: String, rating: String) = Result.success(Unit)
+            override suspend fun extractAttachment(userId: String, filename: String, mimeType: String, bytes: ByteArray) =
+                Result.success(VistaAiAttachment(filename = filename, mimeType = mimeType))
+
+            override fun streamChat(userId: String, request: VistaAiChatRequest) = flow<VistaAiStreamEvent> {}
+            override fun clearSessionForUser(userId: String?) = Unit
+        }
+
+        val vm = VistaAiViewModel(repo)
+        vm.ensureInitialized("u1")
+        testScheduler.runCurrent()
+
+        // Start a conversation fetch for u1 before switching to u2
+        vm.openConversation("u1-conv")
+        testScheduler.runCurrent()
+
+        // Switch account to u2 before u1 calls finish
+        vm.ensureInitialized("u2")
+        advanceUntilIdle()
+
+        // Late-arriving u1 responses must NOT overwrite u2 state
+        u1BootstrapGate.complete(u1Data)
+        u1ConversationGate.complete(
+            VistaAiConversationDetail(
+                conversation = VistaAiConversationSummary(id = "u1-conv", title = "گفتگوی محرمانه ۱"),
+                messages = emptyList(),
+            ),
+        )
+        advanceUntilIdle()
+
+        assertEquals("u2", vm.uiState.value.activeUserId)
+        assertEquals(listOf("u2-model"), vm.uiState.value.models.map { it.id })
+        assertEquals(listOf("u2-conv"), vm.uiState.value.conversations.map { it.id })
+        assertNull(vm.uiState.value.activeConversationId)
+        assertEquals("", vm.uiState.value.activeConversationTitle)
     }
 }

@@ -148,6 +148,7 @@ class MessagesViewModel @Inject constructor(
     private var autoDeleteEnabledAtEpochMillis: Long = 0L
     private val messageReadOrShownTimestamps = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val optimisticPendingMessages = java.util.concurrent.ConcurrentHashMap<String, Message>()
+    private val failedContractActions = java.util.concurrent.ConcurrentHashMap<String, Pair<MicroContractPayload, String>>()
     private val inFlightDuelPreviews = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val autoDownloadAttemptedKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
@@ -699,6 +700,15 @@ class MessagesViewModel @Inject constructor(
     }
 
     fun retry(message: Message) {
+        val failedContract = failedContractActions.remove(message.clientId)
+        if (failedContract != null) {
+            optimisticPendingMessages.remove(message.clientId)
+            mutableState.update { current ->
+                current.copy(messages = current.messages.filterNot { it.clientId == message.clientId })
+            }
+            sendMicroContract(failedContract.first, failedContract.second)
+            return
+        }
         viewModelScope.launch {
             when (val result = repository.retryMessage(message.conversationId, message.clientId)) {
                 is ChatResult.Success -> Unit
@@ -745,17 +755,20 @@ class MessagesViewModel @Inject constructor(
         viewModelScope.launch {
             when (val result = repository.sendMicroContract(conversationId, contract, action)) {
                 is ChatResult.Failure -> {
-                    optimisticPendingMessages.remove(clientId)
+                    val failedOptimistic = optimistic.copy(status = MessageStatus.FAILED)
+                    failedContractActions[clientId] = contract to action
+                    optimisticPendingMessages[clientId] = failedOptimistic
                     mutableState.update { current ->
                         current.copy(
                             messages = current.messages.map {
-                                if (it.clientId == clientId) it.copy(status = MessageStatus.FAILED) else it
+                                if (it.clientId == clientId) failedOptimistic else it
                             },
                             error = result.message,
                         )
                     }
                 }
                 is ChatResult.Success -> {
+                    failedContractActions.remove(clientId)
                     optimisticPendingMessages.remove(clientId)
                     mutableState.update { current ->
                         current.copy(
@@ -1068,13 +1081,17 @@ class MessagesViewModel @Inject constructor(
 
     fun delete(message: Message, forEveryone: Boolean) {
         val targetId = message.serverId ?: message.clientId
+        val wasOptimisticFailed = message.status == MessageStatus.FAILED &&
+            optimisticPendingMessages.containsKey(message.clientId)
         optimisticPendingMessages.remove(message.clientId)
+        failedContractActions.remove(message.clientId)
         mutableState.update { current ->
             current.copy(
                 messages = current.messages.filterNot { (it.serverId ?: it.clientId) == targetId },
                 pinnedMessages = current.pinnedMessages.filterNot { (it.serverId ?: it.clientId) == targetId },
             )
         }
+        if (wasOptimisticFailed) return
         viewModelScope.launch {
             val result = repository.deleteMessage(message, forEveryone)
             if (result is ChatResult.Failure) {

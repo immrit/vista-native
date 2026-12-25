@@ -251,6 +251,17 @@ object FeedApiModule {
                 count: Boolean,
             ): CommentCountResponseDto = remote.getCommentCount(postId, count)
 
+            override suspend fun getReplies(
+                parentCommentId: String,
+                postId: String,
+                limit: Int,
+            ): CommentListResponseDto {
+                fixtures.forEach { fixture ->
+                    fixture.responseOrNull(postId, limit, 0)?.let { return it }
+                }
+                return remote.getReplies(parentCommentId, postId, limit)
+            }
+
             override suspend fun createComment(request: CreateCommentRequestDto): CommentResponseDto =
                 remote.createComment(request)
 

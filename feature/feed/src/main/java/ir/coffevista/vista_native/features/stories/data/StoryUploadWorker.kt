@@ -65,14 +65,22 @@ class StoryUploadWorker @AssistedInject constructor(
             val mediaUriRaw = inputData.getString(KEY_MEDIA_URI)
                 ?: return Result.failure(workDataOf(KEY_ERROR to "فایل رسانه مشخص نشده است"))
             val isVideo = inputData.getBoolean(KEY_IS_VIDEO, false)
+            val maxVideoBytes = inputData.getLong(KEY_MAX_VIDEO_BYTES, StoryVideoUploadPolicy.MaxBytes)
+                .coerceIn(1L, StoryVideoUploadPolicy.MaxBytes)
             val durationType = inputData.getString(KEY_DURATION_TYPE) ?: "hours24"
             val privacyType = inputData.getString(KEY_PRIVACY_TYPE) ?: "everyone"
-            val allowedUserIds = inputData.getStringArray(KEY_ALLOWED_USER_IDS)?.toList() ?: emptyList()
+            val rawAllowedUserIds = inputData.getStringArray(KEY_ALLOWED_USER_IDS)?.toList() ?: emptyList()
+            val allowedUserIds = if (privacyType == "close_friends" || privacyType == "custom") {
+                rawAllowedUserIds.distinct()
+            } else {
+                emptyList()
+            }
             val rawElementsJson = inputData.getString(KEY_ELEMENTS_JSON)
             val elementsFilePath = inputData.getString(KEY_ELEMENTS_FILE_PATH)
+            val uploadsDir = File(context.cacheDir, "story_uploads")
             val rawMusicUrl = inputData.getString(KEY_MUSIC_URL)
-            val rawMusicTitle = inputData.getString(KEY_MUSIC_TITLE) ?: "موزیک"
-            val rawMusicArtist = inputData.getString(KEY_MUSIC_ARTIST) ?: "موزیک انتخابی"
+            val rawMusicTitle = inputData.getString(KEY_MUSIC_TITLE)?.trim()?.takeIf { it.isNotBlank() }
+            val rawMusicArtist = inputData.getString(KEY_MUSIC_ARTIST)?.trim()?.takeIf { it.isNotBlank() }
             val rawMusicCover = inputData.getString(KEY_MUSIC_COVER)
             var musicStartMs = inputData.getInt(KEY_MUSIC_START_MS, 0)
             var musicEndMs = inputData.getInt(KEY_MUSIC_END_MS, 0)
@@ -84,11 +92,27 @@ class StoryUploadWorker @AssistedInject constructor(
 
             updateProgressState(0.05f, "آماده‌سازی استوری…")
 
+            val safeMediaFile = mediaPath?.takeIf { it.isNotBlank() }?.let { path ->
+                val candidate = File(path)
+                if (StorySecurityGuard.isStrictChildOfDir(candidate, uploadsDir) && candidate.exists()) {
+                    candidate
+                } else {
+                    null
+                }
+            }
+
             val elements: List<StoryElement> = runCatching {
-                val rawJson = if (!elementsFilePath.isNullOrBlank() && File(elementsFilePath).exists()) {
-                    val content = File(elementsFilePath).readText()
-                    runCatching { File(elementsFilePath).delete() }
-                    content
+                val rawJson = if (!elementsFilePath.isNullOrBlank()) {
+                    val elemFile = File(elementsFilePath)
+                    val isAllowedElementsFile = StorySecurityGuard.isStrictChildOfDir(elemFile, uploadsDir) ||
+                        (StorySecurityGuard.isStrictChildOfDir(elemFile, context.cacheDir) && elemFile.name.startsWith("story_elements_"))
+                    if (isAllowedElementsFile && elemFile.exists()) {
+                        val content = elemFile.readText()
+                        runCatching { elemFile.delete() }
+                        content
+                    } else {
+                        rawElementsJson
+                    }
                 } else {
                     rawElementsJson
                 }
@@ -105,29 +129,37 @@ class StoryUploadWorker @AssistedInject constructor(
 
             val activeMusicElem = elements.firstOrNull { it.type == "music" }?.music
             val effectiveMusicUrl = rawMusicUrl ?: activeMusicElem?.musicUrl
-            val effectiveMusicTitle = rawMusicTitle.ifBlank { activeMusicElem?.title ?: "موزیک" }
-            val effectiveMusicArtist = rawMusicArtist.ifBlank { activeMusicElem?.artist ?: "موزیک انتخابی" }
+            val effectiveMusicTitle = rawMusicTitle ?: activeMusicElem?.title?.trim()?.takeIf { it.isNotBlank() }
+            val effectiveMusicArtist = rawMusicArtist ?: activeMusicElem?.artist?.trim()?.takeIf { it.isNotBlank() }
             val effectiveMusicCover = rawMusicCover ?: activeMusicElem?.coverUrl
 
             if (!effectiveMusicUrl.isNullOrBlank() &&
                 (effectiveMusicUrl.startsWith("content://", ignoreCase = true) ||
                     effectiveMusicUrl.startsWith("file://", ignoreCase = true))
             ) {
+                val musicUri = Uri.parse(effectiveMusicUrl)
+                if (!StorySecurityGuard.isSafeReadableMediaUri(context, musicUri)) {
+                    cleanupOrphanFiles(uploadedObjectKeys)
+                    return Result.failure(workDataOf(KEY_ERROR to "دسترسی به فایل موزیک مجاز نیست"))
+                }
                 updateProgressState(0.12f, "در حال پردازش و آپلود موزیک انتخابی…")
                 if (!effectiveMusicCover.isNullOrBlank() &&
                     (effectiveMusicCover.startsWith("content://", ignoreCase = true) ||
                         effectiveMusicCover.startsWith("file://", ignoreCase = true))
                 ) {
-                    uploadedMusicCoverUrl = runCatching {
-                        val coverRes = uploader.uploadImage(userId, Uri.parse(effectiveMusicCover))
-                        uploadedObjectKeys.add(coverRes.objectKey)
-                        coverRes.url
-                    }.getOrNull()
+                    val coverUri = Uri.parse(effectiveMusicCover)
+                    if (StorySecurityGuard.isSafeReadableMediaUri(context, coverUri)) {
+                        uploadedMusicCoverUrl = runCatching {
+                            val coverRes = uploader.uploadImage(userId, coverUri)
+                            uploadedObjectKeys.add(coverRes.objectKey)
+                            coverRes.url
+                        }.getOrNull()
+                    }
                 }
 
                 val audioUploaded = uploader.uploadAudio(
                     userId = userId,
-                    uri = Uri.parse(effectiveMusicUrl),
+                    uri = musicUri,
                     maxBytes = 30L * 1024 * 1024,
                     startMs = musicStartMs,
                     endMs = musicEndMs,
@@ -143,8 +175,8 @@ class StoryUploadWorker @AssistedInject constructor(
                 if (saveMusicToLibrary) {
                     runCatching {
                         musicRepository.publishMusic(
-                            title = effectiveMusicTitle,
-                            artist = effectiveMusicArtist,
+                            title = effectiveMusicTitle ?: "موزیک",
+                            artist = effectiveMusicArtist ?: "موزیک انتخابی",
                             musicUrl = audioUploaded.url,
                             coverUrl = uploadedMusicCoverUrl,
                         )
@@ -160,11 +192,15 @@ class StoryUploadWorker @AssistedInject constructor(
                         if (rawUriStr.startsWith("content://", ignoreCase = true) ||
                             rawUriStr.startsWith("file://", ignoreCase = true)
                         ) {
+                            val cutoutUri = Uri.parse(rawUriStr)
+                            if (!StorySecurityGuard.isSafeReadableMediaUri(context, cutoutUri)) {
+                                throw SecurityException("دسترسی به فایل برش تصویر مجاز نیست")
+                            }
                             updateProgressState(0.40f, "در حال آپلود برش تصویر…")
                             val cutoutRes = if (element.variant == ir.coffevista.vista_native.features.stories.ui.render.PHOTO_VARIANT_CARD_STICKER) {
-                                uploader.uploadStickerPng(userId, Uri.parse(rawUriStr))
+                                uploader.uploadStickerPng(userId, cutoutUri)
                             } else {
-                                uploader.uploadImage(userId, Uri.parse(rawUriStr))
+                                uploader.uploadImage(userId, cutoutUri)
                             }
                             uploadedObjectKeys.add(cutoutRes.objectKey)
                             element.copy(content = cutoutRes.url)
@@ -204,28 +240,36 @@ class StoryUploadWorker @AssistedInject constructor(
 
             val uploadResult = if (isVideo) {
                 updateProgressState(baseProgressOffset, "در حال آپلود ویدیو…")
-                val videoFile = if (!mediaPath.isNullOrBlank() && File(mediaPath).exists()) {
-                    File(mediaPath)
-                } else {
+                val videoFile = safeMediaFile ?: run {
                     val uri = Uri.parse(mediaUriRaw)
+                    if (!StorySecurityGuard.isSafeReadableMediaUri(context, uri)) {
+                        throw SecurityException("دسترسی به این فایل ویدیو مجاز نیست")
+                    }
                     val temp = File.createTempFile("story_video_work_", ".mp4", context.cacheDir)
                     temporaryVideoToDelete = temp
-                    val inStream = if (uri.scheme.equals("file", ignoreCase = true)) {
-                        val f = File(uri.path ?: uri.toString().removePrefix("file://"))
-                        if (f.exists()) f.inputStream() else context.contentResolver.openInputStream(uri)
-                    } else {
-                        context.contentResolver.openInputStream(uri)
-                    }
-                    inStream?.use { input ->
+                    val inStream = context.contentResolver.openInputStream(uri)
+                        ?: throw java.io.IOException("امکان خواندن فایل ویدیو وجود ندارد")
+                    inStream.use { input ->
                         temp.outputStream().use { output -> input.copyTo(output) }
-                    } ?: throw java.io.IOException("امکان خواندن فایل ویدیو وجود ندارد")
+                    }
                     temp
                 }
-                StoryVideoUploadPolicy.validateByteCount(videoFile.length())
+                StoryVideoUploadPolicy.validateByteCount(videoFile.length(), maxVideoBytes)
+                val retriever = android.media.MediaMetadataRetriever()
+                val durationMs = try {
+                    retriever.setDataSource(videoFile.absolutePath)
+                    require(retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes") {
+                        "فایل انتخاب‌شده ویدیوی معتبری نیست"
+                    }
+                    retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                } finally {
+                    retriever.release()
+                }
+                StoryVideoUploadPolicy.validateDuration(durationMs)
                 val res = uploader.uploadVideo(
                     userId = userId,
                     videoFile = videoFile,
-                    maxBytes = StoryVideoUploadPolicy.MaxBytes,
+                    maxBytes = maxVideoBytes,
                     onProgress = { p ->
                         throttleProgress(baseProgressOffset + p * baseProgressSpan, "در حال آپلود ویدیو…")
                     },
@@ -234,19 +278,18 @@ class StoryUploadWorker @AssistedInject constructor(
                 res
             } else {
                 updateProgressState(baseProgressOffset, "در حال پردازش و آپلود تصویر…")
-                val effectiveUri = if (!mediaPath.isNullOrBlank() && File(mediaPath).exists()) {
-                    val file = File(mediaPath)
-                    runCatching {
-                        FileProvider.getUriForFile(
-                            context,
-                            "${context.packageName}.files",
-                            file,
-                        )
-                    }.getOrElse {
-                        Uri.fromFile(file)
-                    }
+                val effectiveUri = if (safeMediaFile != null) {
+                    FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.files",
+                        safeMediaFile,
+                    )
                 } else {
-                    Uri.parse(mediaUriRaw)
+                    val parsed = Uri.parse(mediaUriRaw)
+                    if (!StorySecurityGuard.isSafeReadableMediaUri(context, parsed)) {
+                        throw SecurityException("دسترسی به این فایل تصویر مجاز نیست")
+                    }
+                    parsed
                 }
 
                 val res = uploader.uploadImage(
@@ -268,8 +311,13 @@ class StoryUploadWorker @AssistedInject constructor(
                 ?: rawMusicUrl?.takeIf {
                     it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
                 }
-            val resolvedMusicTitle = if (!effectiveMusicTitle.isNullOrBlank()) {
-                "$effectiveMusicTitle — $effectiveMusicArtist"
+            val resolvedMusicTitle = if (!resolvedMusicUrl.isNullOrBlank()) {
+                when {
+                    !effectiveMusicTitle.isNullOrBlank() && !effectiveMusicArtist.isNullOrBlank() ->
+                        "$effectiveMusicTitle — $effectiveMusicArtist"
+                    !effectiveMusicTitle.isNullOrBlank() -> effectiveMusicTitle
+                    else -> null
+                }
             } else null
 
             val finalInteractiveElements = if (isVideo) {
@@ -321,13 +369,16 @@ class StoryUploadWorker @AssistedInject constructor(
             if (createRes.isSuccess) {
                 val createdStory = createRes.getOrNull()
                 temporaryVideoToDelete?.delete()
-                if (!mediaPath.isNullOrBlank()) {
-                    runCatching { File(mediaPath).delete() }
+                if (safeMediaFile != null) {
+                    runCatching { safeMediaFile.delete() }
                 }
                 if (!effectiveMusicUrl.isNullOrBlank() && effectiveMusicUrl.startsWith("file://", ignoreCase = true)) {
                     val p = Uri.parse(effectiveMusicUrl).path
-                    if (!p.isNullOrBlank() && p.contains("story_uploads")) {
-                        runCatching { File(p).delete() }
+                    if (!p.isNullOrBlank()) {
+                        val candidate = File(p)
+                        if (StorySecurityGuard.isStrictChildOfDir(candidate, uploadsDir)) {
+                            runCatching { candidate.delete() }
+                        }
                     }
                 }
                 updateProgressState(1f, "استوری با موفقیت منتشر شد")
@@ -459,6 +510,7 @@ class StoryUploadWorker @AssistedInject constructor(
         const val KEY_MEDIA_PATH = "media_path"
         const val KEY_MEDIA_URI = "media_uri"
         const val KEY_IS_VIDEO = "is_video"
+        const val KEY_MAX_VIDEO_BYTES = "max_video_bytes"
         const val KEY_DURATION_TYPE = "duration_type"
         const val KEY_PRIVACY_TYPE = "privacy_type"
         const val KEY_ALLOWED_USER_IDS = "allowed_user_ids"

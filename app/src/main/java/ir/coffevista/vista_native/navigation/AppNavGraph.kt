@@ -189,12 +189,23 @@ fun VistaApp(
                 .storyUploadManager()
         }.getOrNull()
     }
+    val postUploadManager = remember(appContext) {
+        runCatching {
+            EntryPointAccessors.fromApplication(appContext, ActiveSessionEntryPoint::class.java)
+                .postUploadManager()
+        }.getOrNull()
+    }
 
     suspend fun performFullAccountWipe(userId: String?, runBeforeClear: Boolean) {
         if (runBeforeClear) {
             runCatching { onBeforeClearSession() }
         }
         runCatching { storyUploadManager?.cancelAllPendingUploads() }
+        runCatching { postUploadManager?.clearForAccountChange() }
+        runCatching {
+            androidx.work.WorkManager.getInstance(appContext)
+                .cancelUniqueWork(ir.coffevista.vista_native.features.feed.data.PostUploadWorker.WORK_NAME)
+        }
         runCatching { storyRepository?.clearSessionCache() }
         runCatching { sessionLifecycleManager?.clearLocalSession() }
         runCatching(sessionStore::clear)
@@ -212,6 +223,13 @@ fun VistaApp(
         withContext(Dispatchers.Main.immediate) {
             runCatching {
                 VistaAiWebViewRegistry.clearForUser(userId)
+            }
+            // F-13: Wipe persistent WebView cookies and DOM storage (localStorage / IndexedDB) on sign-out.
+            runCatching {
+                android.webkit.CookieManager.getInstance().apply {
+                    removeAllCookies { flush() }
+                }
+                android.webkit.WebStorage.getInstance().deleteAllData()
             }
             authenticationStateOwner.signOut()
             shellDeepLinkRequest = null
@@ -965,7 +983,9 @@ fun VistaApp(
                                         },
                                         onOpenProfile = { uid ->
                                             activeHighlightUser = null
-                                            onOpenUserProfile(uid)
+                                            if (StorySecurityGuard.isValidUuid(uid)) {
+                                                onOpenUserProfile(uid)
+                                            }
                                         },
                                         onOpenLink = { url ->
                                             activeHighlightUser = null
@@ -1344,7 +1364,9 @@ fun VistaApp(
                                         },
                                         onOpenProfile = { uid ->
                                             activeHighlightUser = null
-                                            onOpenUserProfile(uid)
+                                            if (StorySecurityGuard.isValidUuid(uid)) {
+                                                onOpenUserProfile(uid)
+                                            }
                                         },
                                         onOpenLink = { url ->
                                             activeHighlightUser = null
@@ -1609,4 +1631,5 @@ interface ActiveSessionEntryPoint {
     fun localDatabaseWiper(): ir.coffevista.vista_native.core.database.LocalDatabaseWiper
     fun storyRepository(): ir.coffevista.vista_native.features.stories.data.StoryRepository
     fun storyUploadManager(): ir.coffevista.vista_native.features.stories.data.StoryUploadManager
+    fun postUploadManager(): ir.coffevista.vista_native.features.feed.data.PostUploadManager
 }

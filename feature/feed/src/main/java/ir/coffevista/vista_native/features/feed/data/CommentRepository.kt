@@ -38,10 +38,9 @@ class DefaultCommentRepository @Inject constructor(
     }
 
     override suspend fun getReplies(postId: String, parentCommentId: String): List<Comment> {
-        // Flutter reloads up to 1000 comments for this post before rebuilding the requested
-        // subtree. A paged screen list alone can otherwise make "مشاهده پاسخ‌های بیشتر"
-        // reveal only the replies that happened to be in its first page.
-        val all = remote { commentApi.getComments(postId, limit = 1_000, offset = 0) }
+        val all = remote {
+            commentApi.getReplies(parentCommentId = parentCommentId, postId = postId, limit = 500)
+        }
             .comments
             .map { it.asExternalModel() }
         val childrenByParent = all.groupBy { it.parentCommentId }

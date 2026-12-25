@@ -451,10 +451,12 @@ internal fun StoryCameraStudio(
                             "${context.packageName}.files",
                             videoFile,
                         )
-                    }.getOrElse {
-                        Uri.fromFile(videoFile)
+                    }.getOrNull()
+                    if (uri != null) {
+                        latestOnMediaSelected(uri, true)
+                    } else {
+                        videoFile.delete()
                     }
-                    latestOnMediaSelected(uri, true)
                 } else {
                     videoFile?.delete()
                 }

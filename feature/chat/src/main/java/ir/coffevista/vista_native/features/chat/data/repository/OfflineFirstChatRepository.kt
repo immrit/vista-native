@@ -1883,7 +1883,15 @@ class OfflineFirstChatRepository(
                 val errBody = runCatching { response.errorBody()?.string().orEmpty() }.getOrDefault("")
                 val serverMsg = Regex(""""message"\s*:\s*"([^"]+)"""").find(errBody)?.groupValues?.getOrNull(1)
                     ?: Regex(""""error"\s*:\s*"([^"]+)"""").find(errBody)?.groupValues?.getOrNull(1)
-                return ChatResult.Failure(serverMsg?.takeIf { it.isNotBlank() } ?: "ثبت وضعیت قول‌نامه در سرور ناموفق بود", response.code() >= 500)
+                val userMessage = when {
+                    response.code() >= 500 ||
+                        serverMsg.equals("internal server error", ignoreCase = true) ->
+                        "خطای موقت سرور در ثبت قول‌نامه؛ لطفاً لحظاتی دیگر دوباره تلاش کنید"
+                    !serverMsg.isNullOrBlank() && serverMsg.any { it in '\u0600'..'\u06FF' } ->
+                        serverMsg
+                    else -> "ثبت وضعیت قول‌نامه در سرور ناموفق بود"
+                }
+                return ChatResult.Failure(userMessage, response.code() >= 500)
             }
             response.body()?.let { dto ->
                 syncedContract = syncedContract.copy(
@@ -3520,7 +3528,7 @@ class OfflineFirstChatRepository(
                 }
             }
             is RealtimeEvent.ConversationCleared -> event.conversationId?.let {
-                dao.deleteConversationMessages(account.accountId, it)
+                dao.deleteNonContractConversationMessages(account.accountId, it)
             }
             is RealtimeEvent.Typing -> applyTyping(event.state.conversationId, event.state.userId)
             is RealtimeEvent.Read -> {

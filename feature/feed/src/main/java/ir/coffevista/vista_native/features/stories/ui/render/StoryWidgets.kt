@@ -860,8 +860,11 @@ private fun AnimatedEqualizerBars(color: Color) {
 
 @Composable
 internal fun StoryGifWidget(url: String, modifier: Modifier = Modifier) {
+    val safeUrl = remember(url) {
+        ir.coffevista.vista_native.features.stories.data.StorySecurityGuard.normalizeSafeMediaUrl(url)
+    } ?: return
     AsyncImage(
-        model = url,
+        model = safeUrl,
         contentDescription = "استیکر گیف",
         modifier = modifier.size(150.dp),
         contentScale = ContentScale.Fit,

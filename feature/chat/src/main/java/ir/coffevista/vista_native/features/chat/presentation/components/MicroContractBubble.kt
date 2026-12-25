@@ -16,14 +16,15 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.ReportProblem
-import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -62,6 +63,7 @@ fun ActiveContractQuickStrip(
     contract: MicroContractPayload,
     onJump: () -> Unit,
     onOpenReceipt: () -> Unit,
+    onDismiss: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -72,15 +74,19 @@ fun ActiveContractQuickStrip(
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Surface(
-            color = colors.surface.copy(alpha = 0.96f),
+            shape = RoundedCornerShape(14.dp),
+            color = colors.surface.copy(alpha = 0.94f),
             border = BorderStroke(0.6.dp, colors.outlineVariant),
-            modifier = modifier.fillMaxWidth(),
+            shadowElevation = 2.dp,
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onJump)
-                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                    .padding(start = 12.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -123,6 +129,21 @@ fun ActiveContractQuickStrip(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     )
                 }
+                Spacer(Modifier.width(4.dp))
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "بستن",
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
             }
         }
     }
@@ -132,6 +153,7 @@ fun ActiveContractQuickStrip(
 fun MicroContractEventPill(
     contract: MicroContractPayload,
     onClick: () -> Unit,
+    timeLabel: String = "",
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -148,7 +170,7 @@ fun MicroContractEventPill(
             color = colors.surfaceVariant.copy(alpha = 0.85f),
             border = BorderStroke(0.6.dp, colors.outlineVariant),
             modifier = modifier
-                .widthIn(max = 304.dp)
+                .widthIn(max = 316.dp)
                 .clip(RoundedCornerShape(999.dp))
                 .clickable(onClick = onClick),
         ) {
@@ -171,7 +193,17 @@ fun MicroContractEventPill(
                     color = colors.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
+                if (timeLabel.isNotBlank()) {
+                    Text(
+                        text = timeLabel,
+                        fontFamily = VistaFontFamily,
+                        fontSize = 9.5.sp,
+                        color = colors.onSurfaceVariant.copy(alpha = 0.8f),
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
@@ -526,7 +558,7 @@ fun MicroContractBubble(
                     } else if (canWithdraw) {
                         ContractOutlineButton(
                             text = "لغو پیشنهاد",
-                            icon = Icons.Rounded.Undo,
+                            icon = Icons.AutoMirrored.Rounded.Undo,
                             tint = colors.onSurfaceVariant,
                             onClick = {
                                 haptics.tap()
@@ -592,7 +624,7 @@ fun MicroContractBubble(
                     } else if (isTermRequester) {
                         ContractOutlineButton(
                             text = "انصراف از درخواست فسخ",
-                            icon = Icons.Rounded.Undo,
+                            icon = Icons.AutoMirrored.Rounded.Undo,
                             tint = colors.onSurface,
                             onClick = {
                                 haptics.tap()

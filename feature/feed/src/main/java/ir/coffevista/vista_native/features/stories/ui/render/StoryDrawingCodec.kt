@@ -23,7 +23,8 @@ internal data class StoryStroke(
 internal object StoryDrawingCodec {
     private const val LEGACY_PX_PER_UNIT = 3f
     private const val MAX_STROKES = 400
-    private const val MAX_POINTS = 4000
+    private const val MAX_POINTS_PER_STROKE = 2000
+    private const val MAX_TOTAL_POINTS = 10_000
 
     fun encode(strokes: List<StoryStroke>): String = strokes.joinToString("|") { stroke ->
         val points = stroke.points.joinToString(";") { (x, y) -> "%.4f,%.4f".format(java.util.Locale.US, x, y) }
@@ -33,8 +34,9 @@ internal object StoryDrawingCodec {
     fun decode(raw: String?): List<StoryStroke> {
         if (raw.isNullOrBlank()) return emptyList()
         val result = ArrayList<StoryStroke>()
+        var totalPoints = 0
         for (part in raw.split("|")) {
-            if (result.size >= MAX_STROKES) break
+            if (result.size >= MAX_STROKES || totalPoints >= MAX_TOTAL_POINTS) break
             val tokens = part.split(":")
             val isV2 = tokens.size >= 4 && StoryBrush.fromCode(tokens[0]) != null
             val brush: StoryBrush
@@ -56,29 +58,34 @@ internal object StoryDrawingCodec {
                 }
                 else -> continue
             }
-            val points = parsePoints(pointsToken)
+            val remainingBudget = (MAX_TOTAL_POINTS - totalPoints).coerceAtMost(MAX_POINTS_PER_STROKE)
+            val points = parsePoints(pointsToken, remainingBudget)
             if (points.isEmpty()) continue
+            totalPoints += points.size
             val rawWidth = widthToken.toFloatOrNull() ?: continue
             val width = if (isV2) rawWidth else rawWidth / LEGACY_PX_PER_UNIT
+            if (!width.isFinite()) continue
             result += StoryStroke(
                 brush = brush,
                 argb = parseArgb(colorToken),
-                width = max(0.5f, width),
+                width = width.coerceIn(0.5f, 64f),
                 points = points,
             )
         }
         return result
     }
 
-    private fun parsePoints(token: String): List<Pair<Float, Float>> {
+    private fun parsePoints(token: String, maxCount: Int): List<Pair<Float, Float>> {
         val out = ArrayList<Pair<Float, Float>>()
         for (pair in token.split(";")) {
-            if (out.size >= MAX_POINTS) break
+            if (out.size >= maxCount) break
             val c = pair.split(",")
             if (c.size != 2) continue
             val x = c[0].toFloatOrNull() ?: continue
             val y = c[1].toFloatOrNull() ?: continue
-            if (x.isFinite() && y.isFinite()) out += x to y
+            if (x.isFinite() && y.isFinite()) {
+                out += x.coerceIn(-0.5f, 1.5f) to y.coerceIn(-0.5f, 1.5f)
+            }
         }
         return out
     }

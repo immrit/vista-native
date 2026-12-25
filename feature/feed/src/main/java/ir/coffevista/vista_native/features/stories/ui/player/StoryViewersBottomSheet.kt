@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,13 +32,17 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,11 +58,13 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import ir.coffevista.vista_native.core.common.persianRelativeTime
 import ir.coffevista.vista_native.core.common.toPersianDigits
+import ir.coffevista.vista_native.core.common.toSafeUserError
 import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
 import ir.coffevista.vista_native.features.feed.ui.VerifiedMark
 import ir.coffevista.vista_native.features.stories.data.StoryRepository
 import ir.coffevista.vista_native.features.stories.data.StorySecurityGuard
 import ir.coffevista.vista_native.features.stories.domain.StoryView
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -69,14 +76,63 @@ fun StoryViewersBottomSheet(
     modifier: Modifier = Modifier,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
 ) {
-    var viewers by remember { mutableStateOf<List<StoryView>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
+    val pageSize = 50
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+
+    var viewers by remember(storyId) { mutableStateOf<List<StoryView>>(emptyList()) }
+    var totalCount by remember(storyId) { mutableIntStateOf(0) }
+    var isLoading by remember(storyId) { mutableStateOf(true) }
+    var isLoadingMore by remember(storyId) { mutableStateOf(false) }
+    var hasMore by remember(storyId) { mutableStateOf(true) }
+    var errorMessage by remember(storyId) { mutableStateOf<String?>(null) }
+
+    suspend fun loadInitial() {
+        isLoading = true
+        errorMessage = null
+        repository.getStoryViewsPage(storyId, limit = pageSize, offset = 0)
+            .onSuccess { page ->
+                val domain = page.toDomainViews()
+                viewers = domain
+                totalCount = maxOf(page.total, domain.size)
+                hasMore = domain.size >= pageSize && viewers.size < totalCount
+            }
+            .onFailure { err ->
+                errorMessage = err.toSafeUserError("خطا در دریافت لیست بازدیدکنندگان")
+                hasMore = false
+            }
+        isLoading = false
+    }
 
     LaunchedEffect(storyId) {
-        isLoading = true
-        val result = repository.getStoryViews(storyId)
-        viewers = result.getOrDefault(emptyList())
-        isLoading = false
+        loadInitial()
+    }
+
+    val shouldLoadMore by remember {
+        derivedStateOf {
+            val total = listState.layoutInfo.totalItemsCount
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 0 && lastVisible >= total - 5
+        }
+    }
+
+    LaunchedEffect(shouldLoadMore, hasMore, isLoading, isLoadingMore) {
+        if (shouldLoadMore && hasMore && !isLoading && !isLoadingMore) {
+            isLoadingMore = true
+            val offset = viewers.size
+            repository.getStoryViewsPage(storyId, limit = pageSize, offset = offset)
+                .onSuccess { page ->
+                    val next = page.toDomainViews()
+                    val merged = (viewers + next).distinctBy { it.userId.ifBlank { it.username } }
+                    viewers = merged
+                    totalCount = maxOf(page.total, merged.size)
+                    hasMore = next.size >= pageSize && merged.size < totalCount
+                }
+                .onFailure {
+                    hasMore = false
+                }
+            isLoadingMore = false
+        }
     }
 
     ModalBottomSheet(
@@ -126,7 +182,11 @@ fun StoryViewersBottomSheet(
                                 color = Color.White,
                             )
                             Text(
-                                text = if (isLoading) "در حال دریافت…" else "${viewers.size.toPersianDigits()} بازدید یکتا",
+                                text = when {
+                                    isLoading -> "در حال دریافت…"
+                                    errorMessage != null -> "دریافت ناموفق"
+                                    else -> "${totalCount.toPersianDigits()} بازدید یکتا"
+                                },
                                 fontSize = 11.5.sp,
                                 color = Color.White.copy(alpha = 0.6f),
                             )
@@ -163,6 +223,26 @@ fun StoryViewersBottomSheet(
                         }
                     }
 
+                    errorMessage != null -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(180.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Text(
+                                text = errorMessage.orEmpty(),
+                                color = Color(0xFFFF8A80),
+                                fontSize = 13.5.sp,
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            TextButton(onClick = { scope.launch { loadInitial() } }) {
+                                Text("تلاش مجدد", color = VistaBrandColors.ViuBlue, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
                     viewers.isEmpty() -> {
                         Box(
                             modifier = Modifier
@@ -180,6 +260,7 @@ fun StoryViewersBottomSheet(
 
                     else -> {
                         LazyColumn(
+                            state = listState,
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -307,6 +388,22 @@ fun StoryViewersBottomSheet(
                                             text = reactionEmoji,
                                             fontSize = 19.sp,
                                             modifier = Modifier.padding(start = 8.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            if (isLoadingMore) {
+                                item(key = "story_viewers_loading_more") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 12.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = VistaBrandColors.ViuBlueDeep,
+                                            modifier = Modifier.size(22.dp),
+                                            strokeWidth = 2.dp,
                                         )
                                     }
                                 }

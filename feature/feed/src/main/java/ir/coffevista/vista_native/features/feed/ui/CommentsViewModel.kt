@@ -367,29 +367,8 @@ class CommentsViewModel @Inject constructor(
         val previousFlat = flatLoaded
 
         if (editing != null) {
-            _uiState.update { it.copy(isSubmitting = true, error = null, notice = null) }
-            viewModelScope.launch {
-                try {
-                    val updated = repository.updateComment(editing.id, normalized)
-                    flatLoaded = flatLoaded.map { if (it.id == editing.id) updated else it }
-                    _uiState.update {
-                        it.copy(
-                            comments = buildCommentTree(flatLoaded),
-                            editingComment = null,
-                            isSubmitting = false,
-                            notice = "دیدگاه ویرایش شد",
-                            submissionVersion = it.submissionVersion + 1,
-                        )
-                    }
-                } catch (e: Exception) {
-                    _uiState.update {
-                        it.copy(
-                            isSubmitting = false,
-                            error = e.toSafeUserError("مشکلی در ویرایش کامنت پیش آمد. لطفا دوباره تلاش کنید."),
-                        )
-                    }
-                }
-            }
+            updateComment(editing.id, normalized)
+            return
         } else {
             val optimisticId = "local-${System.nanoTime()}"
             val optimistic = Comment(

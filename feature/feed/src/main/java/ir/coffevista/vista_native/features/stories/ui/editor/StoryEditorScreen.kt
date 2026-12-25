@@ -1042,7 +1042,14 @@ fun StoryEditorScreen(
                             Button(
                                 onClick = {
                                     if (!uiState.isUploading) {
-                                        viewModel.publishStory()
+                                        if (uiState.privacyType == StoryPrivacyType.CloseFriends &&
+                                            uiState.selectedCloseFriendIds.isEmpty()
+                                        ) {
+                                            showCloseFriendsDialog = true
+                                            viewModel.loadCloseFriends()
+                                        } else {
+                                            viewModel.publishStory()
+                                        }
                                     }
                                 },
                                 enabled = uiState.canPublish && !uiState.isUploading,

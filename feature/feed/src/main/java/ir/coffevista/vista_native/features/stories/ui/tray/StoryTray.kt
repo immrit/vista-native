@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -153,21 +154,30 @@ private fun YourStoryItem(
         modifier = Modifier
             .width(86.dp)
             .padding(horizontal = 6.dp, vertical = 8.dp)
-            .clickable(onClick = if (hasActiveStories && !isUploading) onOpenOwnStories else onAddStory),
+            .clickable(enabled = !isUploading, onClick = if (hasActiveStories) onOpenOwnStories else onAddStory),
     ) {
         Box(
             modifier = Modifier.size(74.dp),
             contentAlignment = Alignment.Center,
         ) {
+            if (isUploading) {
+                CircularProgressIndicator(
+                    progress = { uploadProgress.coerceIn(0.06f, 1f) },
+                    color = VistaBrandColors.ViuBlue,
+                    trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                    strokeWidth = 2.6.dp,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(
                         when {
                             isUploading -> Modifier
+                                .padding(3.dp)
                                 .clip(CircleShape)
-                                .background(brandGradient)
-                                .padding(2.5.dp)
+                                .background(Color.Transparent)
                             hasCloseFriendsUnseen -> Modifier
                                 .clip(CircleShape)
                                 .background(closeFriendsGradient)
@@ -305,44 +315,69 @@ private fun StoryUserItem(
             .clickable(onClick = onClick),
     ) {
         Box(
-            modifier = Modifier
-                .size(74.dp)
-                .then(
-                    when {
-                        hasCloseFriendsUnseen -> Modifier
-                            .clip(CircleShape)
-                            .background(closeFriendsGradient)
-                            .padding(2.2.dp)
-                        user.hasUnseenStories -> Modifier
-                            .clip(CircleShape)
-                            .background(brandGradient)
-                            .padding(2.2.dp)
-                        else -> Modifier
-                            .border(1.5.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                            .padding(2.dp)
-                    },
-                )
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surface)
-                .padding(2.5.dp),
+            modifier = Modifier.size(74.dp),
             contentAlignment = Alignment.Center,
         ) {
-            if (!user.avatarUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = user.avatarUrl,
-                    contentDescription = user.username,
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        when {
+                            hasCloseFriendsUnseen -> Modifier
+                                .clip(CircleShape)
+                                .background(closeFriendsGradient)
+                                .padding(2.2.dp)
+                            user.hasUnseenStories -> Modifier
+                                .clip(CircleShape)
+                                .background(brandGradient)
+                                .padding(2.2.dp)
+                            else -> Modifier
+                                .border(1.5.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                                .padding(2.dp)
+                        },
+                    )
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(2.5.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (!user.avatarUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = user.avatarUrl,
+                        contentDescription = user.username,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape),
+                        contentScale = ContentScale.Crop,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Person,
+                        contentDescription = user.username,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(32.dp),
+                    )
+                }
+            }
+            if (hasCloseFriendsUnseen) {
+                Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .clip(CircleShape),
-                    contentScale = ContentScale.Crop,
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Default.Person,
-                    contentDescription = user.username,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(32.dp),
-                )
+                        .align(Alignment.BottomEnd)
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.background)
+                        .padding(1.5.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF00C853)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Star,
+                        contentDescription = "دوستان نزدیک",
+                        tint = Color.White,
+                        modifier = Modifier.size(11.dp),
+                    )
+                }
             }
         }
 

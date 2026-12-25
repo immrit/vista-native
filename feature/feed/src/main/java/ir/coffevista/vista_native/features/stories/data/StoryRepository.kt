@@ -39,7 +39,7 @@ class StoryRepository internal constructor(
     @Inject
     constructor(api: StoryApi) : this(api, Dispatchers.IO)
 
-    private val scope = CoroutineScope(ioDispatcher)
+    private val scope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + ioDispatcher)
     private val _activeStoryUsers = MutableStateFlow<List<StoryUser>>(emptyList())
     val activeStoryUsers: StateFlow<List<StoryUser>> = _activeStoryUsers.asStateFlow()
     @Volatile
@@ -132,7 +132,7 @@ class StoryRepository internal constructor(
     suspend fun createStory(request: CreateStoryRequestDto): Result<Story> = withContext(ioDispatcher) {
         try {
             val story = api.createStory(request)
-            refreshActiveStories()
+            refreshActiveStories(activeCacheOwnerUserId.orEmpty())
             Result.success(story)
         } catch (e: Exception) {
             Result.failure(e)
@@ -374,14 +374,22 @@ class StoryRepository internal constructor(
         }
     }
 
-    suspend fun getStoryViews(storyId: String, limit: Int = 50, offset: Int = 0): Result<List<StoryView>> = withContext(ioDispatcher) {
+    suspend fun getStoryViewsPage(
+        storyId: String,
+        limit: Int = 50,
+        offset: Int = 0,
+    ): Result<ir.coffevista.vista_native.features.stories.domain.StoryViewsResponseDto> = withContext(ioDispatcher) {
         try {
-            val response = api.getStoryViews(storyId, limit, offset)
-            Result.success(response.toDomainViews())
+            Result.success(api.getStoryViews(storyId, limit, offset))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
+
+    suspend fun getStoryViews(storyId: String, limit: Int = 50, offset: Int = 0): Result<List<StoryView>> =
+        getStoryViewsPage(storyId, limit, offset).map { it.toDomainViews() }
 
     companion object {
         fun sortStoriesChronologically(stories: List<Story>): List<Story> =
@@ -394,11 +402,16 @@ class StoryRepository internal constructor(
         fun normalizeAndSortStoryUsers(
             users: List<StoryUser>,
             currentUserId: String = "",
+            now: Instant = Instant.now(),
         ): List<StoryUser> =
             users
-                .filter { it.stories.isNotEmpty() }
-                .map { user ->
-                    user.copy(stories = sortStoriesChronologically(user.stories))
+                .mapNotNull { user ->
+                    val activeStories = user.stories.filter { story ->
+                        story.expiresAt.isBlank() ||
+                            runCatching { Instant.parse(story.expiresAt).isAfter(now) }.getOrDefault(true)
+                    }
+                    if (activeStories.isEmpty()) null
+                    else user.copy(stories = sortStoriesChronologically(activeStories))
                 }
                 .sortedWith(
                     compareByDescending<StoryUser> { user ->

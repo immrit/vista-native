@@ -14,8 +14,10 @@ import ir.coffevista.vista_native.features.stories.domain.StoryDurationType
 import ir.coffevista.vista_native.features.stories.domain.StoryElement
 import ir.coffevista.vista_native.features.stories.domain.StoryPrivacyType
 import ir.coffevista.vista_native.features.stories.ui.canvas.StoryTransform
+import ir.coffevista.vista_native.core.designsystem.glass.StoryPublishWaveController
 import ir.coffevista.vista_native.core.model.session.AuthenticationState
 import ir.coffevista.vista_native.core.model.session.AuthenticationStateProvider
+import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,6 +50,10 @@ data class PendingStoryUpload(
     val durationType: StoryDurationType = StoryDurationType.Hours24,
     val privacyType: StoryPrivacyType = StoryPrivacyType.Everyone,
     val selectedCloseFriendIds: List<String> = emptyList(),
+    val maxVideoBytes: Long = 100L * 1024 * 1024,
+    val elementsFilePath: String? = null,
+    val accentColorArgb: Int = 0xFF0097C7.toInt(),
+    val rimColorArgb: Int = 0xFFF0543B.toInt(),
 )
 
 data class StoryUploadState(
@@ -135,6 +141,7 @@ class StoryUploadManager @Inject constructor(
                         }
                     }
                     WorkInfo.State.SUCCEEDED -> {
+                        val pendingSnapshot = _uploadState.value.pendingUpload
                         _uploadState.update { current ->
                             current.copy(
                                 isUploading = false,
@@ -144,7 +151,13 @@ class StoryUploadManager @Inject constructor(
                                 errorMessage = null,
                             )
                         }
-                        repository.refreshActiveStories()
+                        if (pendingSnapshot != null) {
+                            StoryPublishWaveController.emitCompleted(
+                                accentColor = Color(pendingSnapshot.accentColorArgb),
+                                rimColor = Color(pendingSnapshot.rimColorArgb),
+                            )
+                        }
+                        repository.refreshActiveStories(activeOwnerUserId.orEmpty())
                         delay(3000L)
                         _uploadState.update { current ->
                             if (current.isSuccess) current.copy(isSuccess = false, pendingUpload = null)
@@ -175,29 +188,37 @@ class StoryUploadManager @Inject constructor(
     }
 
     fun startUpload(upload: PendingStoryUpload) {
-        _uploadState.update {
-            StoryUploadState(
-                isUploading = true,
-                progress = 0.05f,
-                statusMessage = "در حال آماده‌سازی استوری…",
-                pendingUpload = upload,
-            )
-        }
-
         val elementsJson = json.encodeToString(upload.elements)
+        val uploadsDir = File(context.cacheDir, "story_uploads").apply { mkdirs() }
         val elementsFilePath = if (elementsJson.toByteArray().size > 3000) {
-            val file = File(context.cacheDir, "story_elements_${upload.id}.json")
+            val file = File(uploadsDir, "story_elements_${upload.id}.json")
             runCatching {
                 file.writeText(elementsJson)
                 file.absolutePath
             }.getOrNull()
         } else null
 
+        val enrichedUpload = upload.copy(elementsFilePath = elementsFilePath)
+        val allowedUserIdsForPrivacy = when (upload.privacyType) {
+            StoryPrivacyType.CloseFriends, StoryPrivacyType.Custom -> upload.selectedCloseFriendIds.distinct()
+            else -> emptyList()
+        }
+
+        _uploadState.update {
+            StoryUploadState(
+                isUploading = true,
+                progress = 0.05f,
+                statusMessage = "در حال آماده‌سازی استوری…",
+                pendingUpload = enrichedUpload,
+            )
+        }
+
         val inputData = workDataOf(
             StoryUploadWorker.KEY_USER_ID to upload.userId,
             StoryUploadWorker.KEY_MEDIA_PATH to upload.mediaFile?.absolutePath,
-            StoryUploadWorker.KEY_MEDIA_URI to upload.mediaUri.toString(),
+            StoryUploadWorker.KEY_MEDIA_URI to upload.mediaUri?.toString(),
             StoryUploadWorker.KEY_IS_VIDEO to upload.isVideo,
+            StoryUploadWorker.KEY_MAX_VIDEO_BYTES to upload.maxVideoBytes,
             StoryUploadWorker.KEY_DURATION_TYPE to if (upload.durationType == StoryDurationType.Hours48) "hours48" else "hours24",
             StoryUploadWorker.KEY_PRIVACY_TYPE to when (upload.privacyType) {
                 StoryPrivacyType.CloseFriends -> "close_friends"
@@ -205,7 +226,7 @@ class StoryUploadManager @Inject constructor(
                 StoryPrivacyType.Custom -> "custom"
                 else -> "everyone"
             },
-            StoryUploadWorker.KEY_ALLOWED_USER_IDS to upload.selectedCloseFriendIds.toTypedArray(),
+            StoryUploadWorker.KEY_ALLOWED_USER_IDS to allowedUserIdsForPrivacy.toTypedArray(),
             StoryUploadWorker.KEY_ELEMENTS_JSON to (if (elementsFilePath == null) elementsJson else null),
             StoryUploadWorker.KEY_ELEMENTS_FILE_PATH to elementsFilePath,
             StoryUploadWorker.KEY_MUSIC_URL to (upload.musicTrack?.musicUrl),
@@ -264,13 +285,33 @@ class StoryUploadManager @Inject constructor(
 
     private fun cleanupPendingFiles(pending: PendingStoryUpload?) {
         if (pending == null) return
-        runCatching { pending.mediaFile?.delete() }
+        val uploadsDir = File(context.cacheDir, "story_uploads")
+        runCatching {
+            pending.mediaFile?.let { file ->
+                if (StorySecurityGuard.isStrictChildOfDir(file, uploadsDir)) {
+                    file.delete()
+                }
+            }
+        }
+        runCatching {
+            pending.elementsFilePath?.let { path ->
+                val f = File(path)
+                if (StorySecurityGuard.isStrictChildOfDir(f, uploadsDir) ||
+                    StorySecurityGuard.isStrictChildOfDir(f, context.cacheDir) && f.name.startsWith("story_elements_")
+                ) {
+                    f.delete()
+                }
+            }
+        }
         runCatching {
             val mUrl = pending.musicTrack?.musicUrl
             if (mUrl != null && mUrl.startsWith("file://", ignoreCase = true)) {
                 val path = Uri.parse(mUrl).path
-                if (path != null && path.contains("story_uploads")) {
-                    File(path).delete()
+                if (path != null) {
+                    val f = File(path)
+                    if (StorySecurityGuard.isStrictChildOfDir(f, uploadsDir)) {
+                        f.delete()
+                    }
                 }
             }
         }

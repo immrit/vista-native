@@ -20,9 +20,10 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import coil.ImageLoader
+import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import ir.coffevista.vista_native.features.stories.data.StorySecurityGuard
 import ir.coffevista.vista_native.features.stories.domain.StoryElement
 import ir.coffevista.vista_native.features.stories.ui.canvas.LegacyStoryMapper
 import ir.coffevista.vista_native.features.stories.ui.canvas.StoryStageSpec
@@ -93,12 +94,18 @@ object StoryRasterizer {
     }
 
     internal suspend fun loadMediaBitmap(context: Context, uri: Uri): Bitmap? = withContext(Dispatchers.IO) {
-        val imageLoader = ImageLoader(context)
+        val scheme = uri.scheme?.lowercase(java.util.Locale.ROOT).orEmpty()
+        val isSafe = when (scheme) {
+            "http", "https" -> StorySecurityGuard.normalizeSafeHttpUrl(uri.toString()) != null
+            "content", "file" -> StorySecurityGuard.isSafeReadableMediaUri(context, uri)
+            else -> false
+        }
+        if (!isSafe) return@withContext null
         val request = ImageRequest.Builder(context)
             .data(uri)
             .allowHardware(false)
             .build()
-        val result = imageLoader.execute(request)
+        val result = context.imageLoader.execute(request)
         if (result is SuccessResult) {
             (result.drawable as? BitmapDrawable)?.bitmap
         } else null

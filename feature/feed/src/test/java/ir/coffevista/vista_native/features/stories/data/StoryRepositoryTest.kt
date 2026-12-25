@@ -25,8 +25,8 @@ class StoryRepositoryTest {
             userId = "user_1",
             mediaUrl = "https://example.com/story1.jpg",
             mediaType = StoryMediaType.Image,
-            createdAt = "2026-08-24T10:00:00Z",
-            expiresAt = "2026-08-25T10:00:00Z",
+            createdAt = java.time.Instant.now().minusSeconds(600).toString(),
+            expiresAt = java.time.Instant.now().plusSeconds(3600).toString(),
             isViewed = false,
         )
 
@@ -239,6 +239,7 @@ class StoryRepositoryTest {
         val sortedUsers = StoryRepository.normalizeAndSortStoryUsers(
             users = listOf(userB, userMe),
             currentUserId = "my_user_id",
+            now = java.time.Instant.parse("2026-08-20T12:00:00Z"),
         )
 
         assertEquals(2, sortedUsers.size)
@@ -284,5 +285,115 @@ class StoryRepositoryTest {
         assertEquals("سارا رضایی", user.fullName)
         assertTrue(user.isVerified)
         assertEquals(ir.coffevista.vista_native.features.stories.domain.StoryVerificationType.Blue, user.verificationType)
+    }
+
+    @Test
+    fun `normalizeAndSortStoryUsers filters out expired stories and removes empty users`() {
+        val now = java.time.Instant.parse("2026-12-25T12:00:00Z")
+        val expiredOnlyUser = StoryUser(
+            id = "expired_user",
+            username = "expired",
+            stories = listOf(
+                Story(
+                    id = "s_exp",
+                    userId = "expired_user",
+                    mediaUrl = "https://example.com/old.jpg",
+                    createdAt = "2026-12-23T10:00:00Z",
+                    expiresAt = "2026-12-24T10:00:00Z",
+                ),
+            ),
+        )
+        val mixedUser = StoryUser(
+            id = "mixed_user",
+            username = "mixed",
+            stories = listOf(
+                Story(
+                    id = "s_mixed_exp",
+                    userId = "mixed_user",
+                    mediaUrl = "https://example.com/old2.jpg",
+                    createdAt = "2026-12-23T10:00:00Z",
+                    expiresAt = "2026-12-25T11:59:59Z",
+                ),
+                Story(
+                    id = "s_mixed_live",
+                    userId = "mixed_user",
+                    mediaUrl = "https://example.com/live.jpg",
+                    createdAt = "2026-12-25T10:00:00Z",
+                    expiresAt = "2026-12-26T10:00:00Z",
+                ),
+            ),
+        )
+
+        val result = StoryRepository.normalizeAndSortStoryUsers(
+            users = listOf(expiredOnlyUser, mixedUser),
+            now = now,
+        )
+
+        assertEquals(1, result.size)
+        assertEquals("mixed_user", result.first().id)
+        assertEquals(listOf("s_mixed_live"), result.first().stories.map { it.id })
+    }
+
+    @Test
+    fun `createStory preserves activeCacheOwnerUserId so current user bubble stays first`() = runTest {
+        val now = java.time.Instant.now()
+        val meStory = Story(
+            id = "s_me",
+            userId = "me",
+            mediaUrl = "https://example.com/me.jpg",
+            createdAt = now.minusSeconds(300).toString(),
+            expiresAt = now.plusSeconds(3600).toString(),
+            isViewed = true,
+        )
+        val otherStory = Story(
+            id = "s_other",
+            userId = "other",
+            mediaUrl = "https://example.com/other.jpg",
+            createdAt = now.minusSeconds(60).toString(),
+            expiresAt = now.plusSeconds(3600).toString(),
+            isViewed = false,
+        )
+        val orderingApi = object : StoryApi by fakeApi {
+            override suspend fun getActiveStories(): ActiveStoriesResponseDto = ActiveStoriesResponseDto(
+                users = listOf(
+                    StoryUser(id = "other", username = "other", stories = listOf(otherStory)),
+                    StoryUser(id = "me", username = "me", stories = listOf(meStory)),
+                ),
+            )
+            override suspend fun createStory(request: CreateStoryRequestDto): Story = meStory
+        }
+        val repo = StoryRepository(orderingApi)
+        repo.refreshActiveStories(currentUserId = "me")
+        assertEquals("me", repo.activeStoryUsers.value.first().id)
+
+        repo.createStory(CreateStoryRequestDto(mediaUrl = "https://example.com/me.jpg", mediaType = "image"))
+        assertEquals("me", repo.activeStoryUsers.value.first().id)
+    }
+
+    @Test
+    fun `getStoryViewsPage preserves server total for pagination`() = runTest {
+        val pagingApi = object : StoryApi by fakeApi {
+            override suspend fun getStoryViews(storyId: String, limit: Int, offset: Int): StoryViewsResponseDto =
+                StoryViewsResponseDto(
+                    views = listOf(StoryViewDto(viewerId = "v1", username = "viewer_1")),
+                    total = 137,
+                )
+        }
+        val repo = StoryRepository(pagingApi)
+        val page = repo.getStoryViewsPage("story_1", limit = 50, offset = 0).getOrThrow()
+        assertEquals(1, page.views.size)
+        assertEquals(137, page.total)
+    }
+
+    @Test
+    fun `getReplyAccess returns disabled reason when replies are blocked`() = runTest {
+        val restrictedApi = object : StoryApi by fakeApi {
+            override suspend fun getReplyAccess(storyId: String): StoryReplyAccessDto =
+                StoryReplyAccessDto(canReply = false, reason = "فقط دنبال‌کنندگان می‌توانند پاسخ دهند")
+        }
+        val repo = StoryRepository(restrictedApi)
+        val access = repo.getReplyAccess("story_1").getOrThrow()
+        assertFalse(access.canReply)
+        assertEquals("فقط دنبال‌کنندگان می‌توانند پاسخ دهند", access.reason)
     }
 }

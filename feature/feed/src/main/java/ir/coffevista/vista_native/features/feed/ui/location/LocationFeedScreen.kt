@@ -749,7 +749,9 @@ fun LocationFeedScreen(
                     onClose = { activeStoryUserIndex = null },
                     onOpenProfile = { uid ->
                         activeStoryUserIndex = null
-                        onAuthorClick(uid)
+                        if (ir.coffevista.vista_native.features.stories.data.StorySecurityGuard.isValidUuid(uid)) {
+                            onAuthorClick(uid)
+                        }
                     },
                     onOpenLink = { url ->
                         activeStoryUserIndex = null

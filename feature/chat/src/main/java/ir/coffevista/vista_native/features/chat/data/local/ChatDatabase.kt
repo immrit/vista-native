@@ -554,6 +554,10 @@ interface ChatDao {
     @Query("DELETE FROM chat_message WHERE accountId = :accountId AND conversationId = :conversationId")
     suspend fun deleteConversationMessages(accountId: String, conversationId: String)
 
+    // F-05: Preserve immutable micro_contract messages when handling remote conversation_cleared events.
+    @Query("DELETE FROM chat_message WHERE accountId = :accountId AND conversationId = :conversationId AND messageType != 'micro_contract'")
+    suspend fun deleteNonContractConversationMessages(accountId: String, conversationId: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPending(item: PendingOperationEntity)
 

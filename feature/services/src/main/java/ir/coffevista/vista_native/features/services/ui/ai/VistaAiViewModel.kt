@@ -75,13 +75,30 @@ class VistaAiViewModel @Inject constructor(
     val uiState: StateFlow<VistaAiUiState> = _uiState.asStateFlow()
 
     private var streamJob: Job? = null
+    private var bootstrapJob: Job? = null
+    private var conversationJob: Job? = null
+    private var attachmentJob: Job? = null
+    private var refreshJob: Job? = null
     private var bootstrappedUserId: String? = null
+
+    private fun cancelAllInFlightJobs() {
+        streamJob?.cancel()
+        streamJob = null
+        bootstrapJob?.cancel()
+        bootstrapJob = null
+        conversationJob?.cancel()
+        conversationJob = null
+        attachmentJob?.cancel()
+        attachmentJob = null
+        refreshJob?.cancel()
+        refreshJob = null
+    }
 
     fun ensureInitialized(userId: String) {
         if (userId.isBlank()) return
         if (bootstrappedUserId == userId && _uiState.value.models.isNotEmpty()) return
         if (bootstrappedUserId != null && bootstrappedUserId != userId) {
-            streamJob?.cancel()
+            cancelAllInFlightJobs()
             _uiState.value = VistaAiUiState(activeUserId = userId)
         }
         bootstrappedUserId = userId
@@ -94,11 +111,13 @@ class VistaAiViewModel @Inject constructor(
     }
 
     private fun bootstrap(userId: String) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(activeUserId = userId, isLoading = true, error = null) }
+        bootstrapJob?.cancel()
+        _uiState.update { it.copy(activeUserId = userId, isLoading = true, error = null) }
+        bootstrapJob = viewModelScope.launch {
             aiRepository.bootstrap(userId)
                 .onSuccess { data ->
                     _uiState.update { current ->
+                        if (current.activeUserId != userId) return@update current
                         val fallbackModel = data.models.firstOrNull { !it.locked }?.id ?: "auto"
                         val chosenModel = if (data.models.any { it.id == current.selectedModelId && !it.locked }) {
                             current.selectedModelId
@@ -118,8 +137,9 @@ class VistaAiViewModel @Inject constructor(
                     }
                 }
                 .onFailure { err ->
-                    _uiState.update {
-                        it.copy(
+                    _uiState.update { current ->
+                        if (current.activeUserId != userId) return@update current
+                        current.copy(
                             isLoading = false,
                             error = err.message?.takeIf { msg -> msg.isNotBlank() }
                                 ?: "اتصال به سرویس ویستا AI برقرار نشد.",
@@ -131,11 +151,15 @@ class VistaAiViewModel @Inject constructor(
 
     fun startNewChat() {
         streamJob?.cancel()
+        streamJob = null
+        conversationJob?.cancel()
+        conversationJob = null
         _uiState.update {
             it.copy(
                 activeConversationId = null,
                 activeConversationTitle = "",
                 messages = emptyList(),
+                isLoadingConversation = false,
                 isStreaming = false,
                 pendingAttachment = null,
                 attachmentError = null,
@@ -185,9 +209,12 @@ class VistaAiViewModel @Inject constructor(
         val uid = _uiState.value.activeUserId
         if (uid.isBlank() || conversationId.isBlank()) return
         streamJob?.cancel()
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
+        streamJob = null
+        conversationJob?.cancel()
+        conversationJob = viewModelScope.launch {
+            _uiState.update { current ->
+                if (current.activeUserId != uid) return@update current
+                current.copy(
                     isLoadingConversation = true,
                     activeConversationId = conversationId,
                     isStreaming = false,
@@ -196,18 +223,22 @@ class VistaAiViewModel @Inject constructor(
             }
             aiRepository.getConversation(uid, conversationId)
                 .onSuccess { detail ->
-                    _uiState.update {
-                        it.copy(
+                    _uiState.update { current ->
+                        if (current.activeUserId != uid) return@update current
+                        current.copy(
                             isLoadingConversation = false,
                             activeConversationId = detail.conversation.id,
                             activeConversationTitle = detail.conversation.title,
-                            selectedModelId = detail.conversation.modelPreference.ifBlank { it.selectedModelId },
+                            selectedModelId = detail.conversation.modelPreference.ifBlank { current.selectedModelId },
                             messages = detail.messages,
                         )
                     }
                 }
                 .onFailure {
-                    _uiState.update { it.copy(isLoadingConversation = false) }
+                    _uiState.update { current ->
+                        if (current.activeUserId != uid) return@update current
+                        current.copy(isLoadingConversation = false)
+                    }
                 }
         }
     }
@@ -219,6 +250,7 @@ class VistaAiViewModel @Inject constructor(
             aiRepository.deleteConversation(uid, conversationId)
                 .onSuccess {
                     _uiState.update { current ->
+                        if (current.activeUserId != uid) return@update current
                         val isCurrent = current.activeConversationId == conversationId
                         current.copy(
                             conversations = current.conversations.filterNot { it.id == conversationId },
@@ -238,23 +270,34 @@ class VistaAiViewModel @Inject constructor(
             showUpgradeNotice("تحلیل تصویر در سطح فعلی حساب شما فعال نیست.")
             return
         }
-        viewModelScope.launch {
-            _uiState.update { it.copy(isUploadingAttachment = true, attachmentError = null) }
+        attachmentJob?.cancel()
+        attachmentJob = viewModelScope.launch {
+            _uiState.update { current ->
+                if (current.activeUserId != uid) return@update current
+                current.copy(isUploadingAttachment = true, attachmentError = null)
+            }
             aiRepository.extractAttachment(uid, filename, mimeType, bytes)
                 .onSuccess { att ->
-                    _uiState.update { it.copy(isUploadingAttachment = false, pendingAttachment = att) }
+                    _uiState.update { current ->
+                        if (current.activeUserId != uid) return@update current
+                        current.copy(isUploadingAttachment = false, pendingAttachment = att)
+                    }
                 }
                 .onFailure { err ->
                     val msg = err.message ?: "بارگذاری پیوست ناموفق بود."
                     if (VistaAiSseParser.isQuotaOrUpgradeError(null, null, msg)) {
-                        _uiState.update {
-                            it.copy(
+                        _uiState.update { current ->
+                            if (current.activeUserId != uid) return@update current
+                            current.copy(
                                 isUploadingAttachment = false,
                                 limitNotice = buildQuotaNotice(msg),
                             )
                         }
                     } else {
-                        _uiState.update { it.copy(isUploadingAttachment = false, attachmentError = msg) }
+                        _uiState.update { current ->
+                            if (current.activeUserId != uid) return@update current
+                            current.copy(isUploadingAttachment = false, attachmentError = msg)
+                        }
                     }
                 }
         }
@@ -476,9 +519,11 @@ class VistaAiViewModel @Inject constructor(
             var currentPlaceholderId = placeholderId
             var resolvedConversationId = request.conversationId
             aiRepository.streamChat(userId, request).collect { event ->
+                if (_uiState.value.activeUserId != userId) return@collect
                 when (event) {
                     is VistaAiStreamEvent.Status -> {
                         _uiState.update { state ->
+                            if (state.activeUserId != userId) return@update state
                             state.copy(
                                 messages = state.messages.map { msg ->
                                     if (msg.id == currentPlaceholderId) {
@@ -496,6 +541,7 @@ class VistaAiViewModel @Inject constructor(
                             resolvedConversationId = event.conversationId
                         }
                         _uiState.update { state ->
+                            if (state.activeUserId != userId) return@update state
                             val newAsstId = event.assistantMessageId.ifBlank { currentPlaceholderId }
                             val updatedMsgs = state.messages.map { msg ->
                                 when {
@@ -523,6 +569,7 @@ class VistaAiViewModel @Inject constructor(
 
                     is VistaAiStreamEvent.Delta -> {
                         _uiState.update { state ->
+                            if (state.activeUserId != userId) return@update state
                             state.copy(
                                 messages = state.messages.map { msg ->
                                     if (msg.id == currentPlaceholderId) {
@@ -540,6 +587,7 @@ class VistaAiViewModel @Inject constructor(
 
                     is VistaAiStreamEvent.Done -> {
                         _uiState.update { state ->
+                            if (state.activeUserId != userId) return@update state
                             val finalId = event.assistantMessageId.ifBlank { currentPlaceholderId }
                             val updated = state.messages.map { msg ->
                                 if (msg.id == currentPlaceholderId) {
@@ -565,13 +613,16 @@ class VistaAiViewModel @Inject constructor(
                             )
                         }
                         // Quietly refresh conversation history & quota usage
-                        refreshAfterTurn(userId)
+                        if (_uiState.value.activeUserId == userId) {
+                            refreshAfterTurn(userId)
+                        }
                     }
 
                     is VistaAiStreamEvent.Error -> {
                         val isQuota = VistaAiSseParser.isQuotaOrUpgradeError(event.code, null, event.message)
                         val isUpgrade = event.code.equals("upgrade_required", ignoreCase = true)
                         _uiState.update { state ->
+                            if (state.activeUserId != userId) return@update state
                             val updated = state.messages.map { msg ->
                                 if (msg.id == currentPlaceholderId) {
                                     msg.copy(
@@ -604,7 +655,7 @@ class VistaAiViewModel @Inject constructor(
                                 limitNotice = notice,
                             )
                         }
-                        if (isQuota) {
+                        if (isQuota && _uiState.value.activeUserId == userId) {
                             refreshAfterTurn(userId)
                         }
                     }
@@ -612,7 +663,7 @@ class VistaAiViewModel @Inject constructor(
             }
             // Ensure streaming flag resets even if stream closes cleanly without Done
             _uiState.update { state ->
-                if (!state.isStreaming) state
+                if (state.activeUserId != userId || !state.isStreaming) state
                 else state.copy(
                     isStreaming = false,
                     messages = state.messages.map { msg ->
@@ -628,15 +679,20 @@ class VistaAiViewModel @Inject constructor(
     }
 
     private fun refreshAfterTurn(userId: String) {
-        viewModelScope.launch {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
             aiRepository.listConversations(userId).onSuccess { list ->
-                _uiState.update { it.copy(conversations = list) }
+                _uiState.update { current ->
+                    if (current.activeUserId != userId) return@update current
+                    current.copy(conversations = list)
+                }
             }
             aiRepository.refreshUsageAndPlan(userId).onSuccess { (plan, usage) ->
-                _uiState.update {
-                    it.copy(
-                        planStatus = plan ?: it.planStatus,
-                        usage = usage ?: it.usage,
+                _uiState.update { current ->
+                    if (current.activeUserId != userId) return@update current
+                    current.copy(
+                        planStatus = plan ?: current.planStatus,
+                        usage = usage ?: current.usage,
                     )
                 }
             }
@@ -644,7 +700,7 @@ class VistaAiViewModel @Inject constructor(
     }
 
     override fun onCleared() {
-        streamJob?.cancel()
+        cancelAllInFlightJobs()
         super.onCleared()
     }
 }

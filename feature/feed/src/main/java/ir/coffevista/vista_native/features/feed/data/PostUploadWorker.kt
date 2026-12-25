@@ -17,6 +17,8 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import ir.coffevista.vista_native.core.database.feed.FeedDao
 import ir.coffevista.vista_native.core.designsystem.R as DesignSystemR
+import ir.coffevista.vista_native.core.model.session.AuthenticationState
+import ir.coffevista.vista_native.core.model.session.AuthenticationStateProvider
 import kotlinx.coroutines.CancellationException
 import java.io.File
 
@@ -29,7 +31,11 @@ class PostUploadWorker @AssistedInject constructor(
     private val feedDao: FeedDao,
     private val postMentions: PostMentions,
     private val postLocationRegistry: PostLocationRegistry,
+    private val authenticationStateProvider: AuthenticationStateProvider,
 ) : CoroutineWorker(context, params) {
+
+    private fun isOwnerSessionStillActive(ownerUserId: String): Boolean =
+        isPostUploadOwnerActive(authenticationStateProvider.state.value, ownerUserId)
 
     override suspend fun doWork(): Result {
         val uploadedObjectKeys = mutableListOf<String>()
@@ -38,6 +44,9 @@ class PostUploadWorker @AssistedInject constructor(
         return try {
             val userId = inputData.getString(KEY_USER_ID)
                 ?: return Result.failure(workDataOf(KEY_ERROR to "کاربر مشخص نشده است"))
+            if (!isOwnerSessionStillActive(userId)) {
+                return Result.failure(workDataOf(KEY_ERROR to "نشست کاربری تغییر کرده است", KEY_USER_ID to userId))
+            }
             val content = inputData.getString(KEY_CONTENT).orEmpty()
             val imageUrisRaw = inputData.getStringArray(KEY_IMAGE_URIS)?.toList().orEmpty()
             val videoPath = inputData.getString(KEY_VIDEO_PATH)
@@ -88,6 +97,10 @@ class PostUploadWorker @AssistedInject constructor(
             }
 
             // 2. Video upload
+            if (!isOwnerSessionStillActive(userId)) {
+                cleanupOrphanFiles(uploadedObjectKeys)
+                return Result.failure(workDataOf(KEY_ERROR to "نشست کاربری تغییر کرده است", KEY_USER_ID to userId))
+            }
             if (isVideo && (!videoPath.isNullOrBlank() || !videoUriRaw.isNullOrBlank())) {
                 updateProgressState(0.25f, "در حال آپلود ویدیو…")
                 val videoFile = if (!videoPath.isNullOrBlank() && File(videoPath).exists()) {
@@ -177,6 +190,12 @@ class PostUploadWorker @AssistedInject constructor(
                 videoDurationMs = videoDurationMs.toInt().takeIf { it > 0 && finalVideoUrl != null },
             )
 
+            // Final account-ownership gate right before publishing to backend
+            if (!isOwnerSessionStillActive(userId)) {
+                cleanupOrphanFiles(uploadedObjectKeys)
+                runCatching { temporaryVideoFile?.delete() }
+                return Result.failure(workDataOf(KEY_ERROR to "نشست کاربری تغییر کرده است", KEY_USER_ID to userId))
+            }
             val normalizedSentLocation = location?.trim()?.takeIf { it.isNotBlank() }
             val postDto = api.createPost(createReq)
             val resolvedLocation = postDto.location?.trim()?.takeIf { it.isNotBlank() } ?: normalizedSentLocation
@@ -187,6 +206,9 @@ class PostUploadWorker @AssistedInject constructor(
                 postDto.copy(location = resolvedLocation)
             } else {
                 postDto
+            }
+            if (!isOwnerSessionStillActive(userId)) {
+                return Result.failure(workDataOf(KEY_ERROR to "نشست کاربری تغییر کرده است", KEY_USER_ID to userId))
             }
             postMentions.attach(effectivePostDto.id, mentionIds)
 
@@ -357,4 +379,13 @@ class PostUploadWorker @AssistedInject constructor(
         const val KEY_ERROR = "error"
         const val KEY_POST_ID = "post_id"
     }
+}
+
+internal fun isPostUploadOwnerActive(
+    authState: AuthenticationState,
+    ownerUserId: String,
+): Boolean {
+    if (ownerUserId.isBlank()) return false
+    val signedIn = authState as? AuthenticationState.SignedIn
+    return signedIn != null && signedIn.context.userId == ownerUserId
 }

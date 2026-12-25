@@ -137,6 +137,7 @@ import ir.coffevista.vista_native.core.designsystem.glass.vistaGlassHalo
 import ir.coffevista.vista_native.core.designsystem.glass.vistaGlassSource
 import ir.coffevista.vista_native.core.designsystem.motion.LocalVistaAnimatedVisibilityScope
 import ir.coffevista.vista_native.core.designsystem.motion.LocalVistaSharedTransitionScope
+import ir.coffevista.vista_native.core.designsystem.glass.StoryPublishLiquidWaveHost
 import ir.coffevista.vista_native.core.designsystem.motion.VistaMotion
 import ir.coffevista.vista_native.core.designsystem.tokens.VistaLayout
 import ir.coffevista.vista_native.core.designsystem.tokens.VistaRadii
@@ -461,8 +462,13 @@ fun VistaShell(
             )
         }
         val useGlassBackdrop = selectedTab != ShellTab.Ai && showBottomIsland && isBottomIslandVisible
+        val suppressCompletedStoryWave = isInChatScreen || currentRoute == ShellRoutes.StoryPlayerRoute
         @OptIn(ExperimentalSharedTransitionApi::class)
-        SharedTransitionLayout(modifier = modifier.fillMaxSize()) {
+        StoryPublishLiquidWaveHost(
+            modifier = modifier.fillMaxSize(),
+            suppressCompletedWave = suppressCompletedStoryWave,
+        ) {
+        SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxSize()) {
         CompositionLocalProvider(
             LocalMiniPlayerSlot provides miniPlayerSlot,
@@ -1435,6 +1441,7 @@ fun VistaShell(
                     )
                 }
             }
+        }
         }
         }
     }

@@ -3905,10 +3905,14 @@ fun MessageDetailScreen(
                         onSynthesize = { room -> onSynthesizeSprintRoom(room) },
                     )
                 }
-                val activeActionableContract = remember(latestContractsById) {
+                var dismissedContractBannerIds by remember(state.conversationId) {
+                    mutableStateOf(emptySet<String>())
+                }
+                val activeActionableContract = remember(latestContractsById, dismissedContractBannerIds) {
                     latestContractsById.values.firstOrNull {
-                        it.status == MicroContractPayload.STATUS_TERMINATION_REQUESTED ||
-                            it.status == MicroContractPayload.STATUS_PENDING
+                        it.id !in dismissedContractBannerIds &&
+                            (it.status == MicroContractPayload.STATUS_TERMINATION_REQUESTED ||
+                                it.status == MicroContractPayload.STATUS_PENDING)
                     }
                 }
                 if (state.conversation?.type == ConversationType.PRIVATE &&
@@ -3923,6 +3927,9 @@ fun MessageDetailScreen(
                         },
                         onOpenReceipt = {
                             receiptContract = activeActionableContract
+                        },
+                        onDismiss = {
+                            dismissedContractBannerIds = dismissedContractBannerIds + activeActionableContract.id
                         },
                     )
                 }
@@ -3951,7 +3958,12 @@ fun MessageDetailScreen(
                 }
             }
         }
-        SnackbarHost(snackbarHostState, Modifier.align(Alignment.BottomCenter))
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = composerHeightDp + 10.dp),
+        )
         if (autoDeleteDialogVisible) {
             SecretChatAutoDeleteDialog(
                 currentSeconds = state.secretAutoDeleteSeconds,
@@ -4006,7 +4018,13 @@ fun MessageDetailScreen(
             onCreateAndSign = { cCategory, cTitle, cTerms, cAmount, cDueMs, cDueJalali, cAttachName, cAttachHash ->
                 val convId = state.conversationId ?: return@CreateMicroContractSheet
                 val peerId = state.conversation?.peerId?.takeIf(String::isNotBlank) ?: convId
-                val actorId = myAccountId.ifBlank { return@CreateMicroContractSheet }
+                val actorId = myAccountId.ifBlank {
+                    createContractSheetVisible = false
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar("اطلاعات حساب کاربری بارگذاری نشد؛ لطفاً دوباره وارد گفتگو شوید")
+                    }
+                    return@CreateMicroContractSheet
+                }
                 createContractSheetVisible = false
                 authenticateAndSign {
                     coroutineScope.launch {
@@ -5266,7 +5284,7 @@ private fun MessageBubble(
             else -> null
         }
     }
-    val microContract = remember(message.content, message.transportType, latestContractsById) {
+    val rawMicroContract = remember(message.content, message.transportType) {
         if (isDeleted || duelInvite != null || sessionAlert != null) null
         else {
             val raw = when (val content = message.content) {
@@ -5274,10 +5292,16 @@ private fun MessageBubble(
                 is MessageContent.Text -> content.value
                 else -> null
             }
-            val parsed = MicroContractCodec.tryParse(raw, message.transportType)
-            parsed?.let { latestContractsById[it.id] ?: it }
+            MicroContractCodec.tryParse(raw, message.transportType)
         }
     }
+    val microContract = remember(rawMicroContract, latestContractsById) {
+        rawMicroContract?.let { latestContractsById[it.id] ?: it }
+    }
+    val contractOriginKey = rawMicroContract?.let { originContractMessageKeys[it.id] }
+    val isContractEventFrame = rawMicroContract != null &&
+        contractOriginKey != null &&
+        contractOriginKey != message.stableKey
     val sprintRoom = remember(message.content, message.transportType, microContract) {
         if (isDeleted || duelInvite != null || sessionAlert != null || microContract != null) null
         else {
@@ -5426,7 +5450,7 @@ private fun MessageBubble(
             val drawTimeOverMedia = isVisualMediaBubble && !hasFooterBelowMedia && !message.isForwarded
             val base = Modifier
                 .then(
-                    if (isSingleEmoji) {
+                    if (isSingleEmoji || isContractEventFrame) {
                         Modifier.wrapContentSize()
                     } else {
                         Modifier
@@ -5575,7 +5599,7 @@ private fun MessageBubble(
                         // reserve its width inside the bubble: doing that shifts the
                         // text and makes selected outgoing messages visibly "jump".
                         .then(
-                            if (isSingleEmoji) {
+                            if (isSingleEmoji || isContractEventFrame) {
                                 base
                             } else if (message.isMine) {
                                 base
@@ -5602,7 +5626,9 @@ private fun MessageBubble(
                             if (selected) Modifier.border(
                                 width = 2.dp,
                                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
-                                shape = if (isSingleEmoji) RoundedCornerShape(16.dp) else shape,
+                                shape = if (isSingleEmoji) RoundedCornerShape(16.dp)
+                                else if (isContractEventFrame) RoundedCornerShape(999.dp)
+                                else shape,
                             ) else Modifier
                         )
                         .onGloballyPositioned { coordinates ->
@@ -5611,7 +5637,7 @@ private fun MessageBubble(
                         }
                         .then(
                             when {
-                                isSingleEmoji -> Modifier.padding(0.dp)
+                                isSingleEmoji || isContractEventFrame -> Modifier.padding(0.dp)
                                 isVisualMediaBubble -> Modifier.padding(2.dp)
                                 isRichCardBubble -> Modifier.padding(3.dp)
                                 isFileOrAudioBubble -> Modifier.padding(start = 10.dp, top = 8.dp, end = 10.dp, bottom = 6.dp)
@@ -5685,6 +5711,15 @@ private fun MessageBubble(
                         replyKind.equals("story_reply", ignoreCase = true) ||
                         StoryReplyParser.tryParse(message.replyToContent, replyKind) != null
 
+                    val parsedStoryReply = remember(message.replyToContent, replyKind, isStoryReply) {
+                        if (isStoryReply) StoryReplyParser.tryParse(message.replyToContent, replyKind) else null
+                    }
+                    val storyReplyThumbUrl = remember(parsedStoryReply?.mediaUrl) {
+                        parsedStoryReply?.mediaUrl?.trim()?.takeIf {
+                            it.startsWith("https://", ignoreCase = true)
+                        }
+                    }
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -5711,8 +5746,21 @@ private fun MessageBubble(
                                 .clip(RoundedCornerShape(1.5.dp))
                                 .background(if (message.isMine) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.primary),
                         )
+                        if (isStoryReply && storyReplyThumbUrl != null) {
+                            Spacer(Modifier.width(8.dp))
+                            coil.compose.AsyncImage(
+                                model = storyReplyThumbUrl,
+                                contentDescription = "پیش‌نمایش استوری",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .width(34.dp)
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color.Black.copy(alpha = 0.18f)),
+                            )
+                        }
                         Spacer(Modifier.width(8.dp))
-                        Column {
+                        Column(modifier = Modifier.weight(1f, fill = false)) {
                             if (isStoryReply || isNoteReply) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -5966,16 +6014,16 @@ private fun MessageBubble(
                             metaFooter()
                         }
                     }
-                } else if (microContract != null) {
-                    val originKey = originContractMessageKeys[microContract.id]
-                    val isEventFrame = originKey != null && originKey != message.stableKey
-                    if (isEventFrame) {
-                        Box(modifier = Modifier.align(AbsoluteAlignment.Right)) {
-                            MicroContractEventPill(
-                                contract = microContract,
-                                onClick = { onJumpToContractOrigin(originKey) },
-                            )
-                        }
+                } else if (microContract != null && rawMicroContract != null) {
+                    val originKey = contractOriginKey
+                    if (isContractEventFrame && originKey != null) {
+                        MicroContractEventPill(
+                            contract = rawMicroContract.copy(
+                                trackingCode = rawMicroContract.trackingCode.ifBlank { microContract.trackingCode },
+                            ),
+                            timeLabel = formatTime(message.createdAtEpochMillis),
+                            onClick = { onJumpToContractOrigin(originKey) },
+                        )
                     } else {
                         Column(modifier = Modifier.align(AbsoluteAlignment.Right)) {
                             MicroContractBubble(

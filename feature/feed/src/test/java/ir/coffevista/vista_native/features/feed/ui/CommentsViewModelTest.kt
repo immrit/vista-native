@@ -331,6 +331,28 @@ class CommentsViewModelTest {
         )
     }
 
+    @Test fun submitCommentEditDelegatesToUpdateCommentAndPreservesReplyParent() = runTest(dispatcher) {
+        val root = comment("root", "ریشه")
+        val reply = comment("reply-1", "پاسخ قدیمی", parentCommentId = "root")
+        repository.comments = listOf(root, reply)
+        repository.omitParentOnUpdate = true
+        viewModel.loadComments("post-1")
+        advanceUntilIdle()
+
+        viewModel.setEditingComment(reply)
+        viewModel.submitComment("پاسخ جدید")
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(1, state.comments.size)
+        assertEquals("root", state.comments.single().id)
+        val editedReply = state.comments.single().replies.single()
+        assertEquals("reply-1", editedReply.id)
+        assertEquals("پاسخ جدید", editedReply.content)
+        assertEquals("root", editedReply.parentCommentId)
+        assertEquals(0, repository.createCalls)
+    }
+
     private fun comment(
         id: String,
         content: String = "سلام",
@@ -385,6 +407,7 @@ class CommentsViewModelTest {
         var createFailure: Exception? = null
         var deleteFailure: Exception? = null
         var repliesFailure: Exception? = null
+        var omitParentOnUpdate: Boolean = false
         var createCalls = 0
         var lastReportedCommentId: String? = null
         var lastReportReason: String? = null
@@ -401,7 +424,8 @@ class CommentsViewModelTest {
             return comment("server-comment", content, parentCommentId = parentCommentId)
         }
         override suspend fun deleteComment(postId: String, commentId: String) { deleteFailure?.let { throw it } }
-        override suspend fun updateComment(commentId: String, content: String) = comment(commentId, content)
+        override suspend fun updateComment(commentId: String, content: String) =
+            comment(commentId, content, parentCommentId = if (omitParentOnUpdate) null else "root")
         override suspend fun reportComment(commentId: String, reason: String, additionalDetails: String?) {
             lastReportedCommentId = commentId
             lastReportReason = reason

@@ -117,6 +117,6 @@ internal fun Message.contextActionPolicy(
         canEdit = canInteractRemotely && isMine && !isMicroContract && !isStructuredPayload && (isTextOnly || (attachment != null && hasText)),
         canSelect = !isDeleted,
         canViewInfo = isServerConfirmed,
-        canDelete = !isDeleted && !isMicroContract,
+        canDelete = !isDeleted && (!isMicroContract || isFailed),
     )
 }

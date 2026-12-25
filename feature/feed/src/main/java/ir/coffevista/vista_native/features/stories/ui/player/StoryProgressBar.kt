@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
@@ -20,6 +21,7 @@ fun StoryProgressBar(
     currentIndex: Int,
     currentProgress: Float,
     modifier: Modifier = Modifier,
+    activeColor: Color = Color.White,
 ) {
     if (totalCount <= 0) return
 
@@ -40,8 +42,9 @@ fun StoryProgressBar(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
+                    .shadow(elevation = 1.dp, shape = RoundedCornerShape(2.dp), ambientColor = Color.Black.copy(alpha = 0.35f))
                     .clip(RoundedCornerShape(2.dp))
-                    .background(Color.White.copy(alpha = 0.3f)),
+                    .background(Color.White.copy(alpha = 0.32f)),
             ) {
                 if (progress > 0f) {
                     Box(
@@ -49,7 +52,7 @@ fun StoryProgressBar(
                             .fillMaxHeight()
                             .fillMaxWidth(fraction = progress)
                             .clip(RoundedCornerShape(2.dp))
-                            .background(Color.White),
+                            .background(if (i == currentIndex) activeColor else Color.White.copy(alpha = 0.92f)),
                     )
                 }
             }
