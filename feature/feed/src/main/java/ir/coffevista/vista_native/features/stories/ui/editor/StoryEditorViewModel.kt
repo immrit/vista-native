@@ -53,6 +53,7 @@ import ir.coffevista.vista_native.features.feed.music.MusicTrack
 import ir.coffevista.vista_native.features.stories.domain.StoryMusic
 import ir.coffevista.vista_native.features.stories.ui.canvas.StoryTransform
 import ir.coffevista.vista_native.features.stories.ui.canvas.withTransform
+import ir.coffevista.vista_native.features.stories.ui.render.RdpStrokeSimplifier
 import ir.coffevista.vista_native.features.stories.ui.render.StoryDrawingCodec
 import ir.coffevista.vista_native.features.stories.ui.render.StoryRasterizer
 import ir.coffevista.vista_native.features.stories.ui.render.StoryStroke
@@ -103,12 +104,14 @@ data class StoryEditorUiState(
     val isLoadingCloseFriends: Boolean = false,
     val closeFriendsError: String? = null,
     val isUploading: Boolean = false,
+    val isExporting: Boolean = false,
+    val payloadWarning: String? = null,
     val uploadProgress: Float = 0f,
     val uploadStatus: String? = null,
     val isSuccess: Boolean = false,
     val errorMessage: String? = null,
 ) {
-    val canPublish: Boolean get() = mediaUri != null && !isUploading
+    val canPublish: Boolean get() = (mediaUri != null || elements.any { it.type != "media_transform" }) && !isUploading && !isExporting
 }
 
 @HiltViewModel
@@ -752,10 +755,31 @@ class StoryEditorViewModel @Inject constructor(
         _uiState.update { it.copy(errorMessage = null) }
     }
 
-    fun publishStory() {
+    fun setExporting(exporting: Boolean) {
+        _uiState.update { it.copy(isExporting = exporting) }
+    }
+
+    fun refreshPayloadWarning() {
+        val budget = RdpStrokeSimplifier.enforceStoryPayloadBudget(_uiState.value.elements)
+        _uiState.update { it.copy(payloadWarning = budget.warningMessage) }
+    }
+
+    /**
+     * Unified story publish pipeline.
+     *
+     * For photo stories, the foreground Compose [HybridStoryExportHost] renders the maximal
+     * contiguous bottom prefix of static layers into [preBakedPhotoFile] (`1080×1920` JPEG) and
+     * passes only the remaining live interactive elements via [liveElementsOverride].
+     * Video stories publish raw + `media_transform` + RDP-budgeted live elements.
+     */
+    fun publishStory(
+        preBakedPhotoFile: File? = null,
+        bakedElementCount: Int = 0,
+        liveElementsOverride: List<StoryElement>? = null,
+    ) {
         val state = _uiState.value
         if (state.isUploading || state.isSuccess) return
-        val uri = state.mediaUri ?: return
+        val uri = state.mediaUri ?: preBakedPhotoFile?.let(Uri::fromFile) ?: return
         val userId = currentUserId
         if (userId.isBlank()) {
             _uiState.update { it.copy(errorMessage = "کاربر وارد نشده است") }
@@ -768,7 +792,36 @@ class StoryEditorViewModel @Inject constructor(
             return
         }
 
-        _uiState.update { it.copy(isUploading = true, errorMessage = null) }
+        val candidateElements = liveElementsOverride ?: state.elements
+        val budget = RdpStrokeSimplifier.enforceStoryPayloadBudget(candidateElements)
+        if (!budget.withinBudget) {
+            _uiState.update {
+                it.copy(
+                    payloadWarning = budget.warningMessage,
+                    errorMessage = budget.warningMessage ?: "حجم المان‌های استوری بیش از حد مجاز است",
+                )
+            }
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                isUploading = true,
+                isExporting = false,
+                payloadWarning = budget.warningMessage,
+                uploadProgress = 0.08f,
+                uploadStatus = "در حال آماده‌سازی استوری…",
+                errorMessage = null,
+            )
+        }
+
+        val allowedFriends = if (state.privacyType == StoryPrivacyType.CloseFriends ||
+            state.privacyType == StoryPrivacyType.Custom
+        ) {
+            state.selectedCloseFriendIds.toList()
+        } else {
+            emptyList()
+        }
 
         if (storyUploadManager != null) {
             viewModelScope.launch(Dispatchers.IO) {
@@ -777,172 +830,28 @@ class StoryEditorViewModel @Inject constructor(
                     var accentColor = VistaBrandColors.ViuBlue
                     var rimColor = VistaBrandColors.Coral
 
-                    // 1. Ensure local device audio stream and cover are copied to private cache before worker runs
-                    var effectiveMusicTrack = state.musicTrack
-                    var effectiveMusicStartMs = state.musicStartMs
-                    var effectiveMusicEndMs = state.musicEndMs
+                    val preparedMusic = prepareLocalMusicForWorker(state)
+                    val updatedElements = bindMusicToElements(
+                        elements = budget.elements,
+                        musicTrack = preparedMusic.track,
+                        startMs = preparedMusic.startMs,
+                        endMs = preparedMusic.endMs,
+                    )
 
-                    if (effectiveMusicTrack != null) {
-                        val mUrl = effectiveMusicTrack.musicUrl
-                        if (!mUrl.isNullOrBlank() && (mUrl.startsWith("content://", ignoreCase = true) || mUrl.startsWith("file://", ignoreCase = true))) {
-                            val audioDir = File(context.cacheDir, "story_uploads").apply { mkdirs() }
-                            val srcUri = Uri.parse(mUrl)
-                            if (!StorySecurityGuard.isSafeReadableMediaUri(context, srcUri)) {
-                                throw SecurityException("دسترسی به فایل موزیک مجاز نیست")
-                            }
-
-                            // Hardware/software transcode trim to 128kbps AAC (.m4a) with strict timeout fallback
-                            val trimmedFile = if (state.musicEndMs > state.musicStartMs && state.musicEndMs > 0) {
-                                withTimeoutOrNull(3500L) {
-                                    val tempTrimmed = File(audioDir, "story_trimmed_${System.currentTimeMillis()}.m4a")
-                                    AudioTrimEngine.trimAudio(
-                                        context = context,
-                                        audioUri = srcUri,
-                                        startMs = state.musicStartMs.toLong(),
-                                        endMs = state.musicEndMs.toLong(),
-                                        outputFile = tempTrimmed,
-                                    )
-                                }
-                            } else null
-
-                            val openStream: (Uri) -> java.io.InputStream? = { u ->
-                                runCatching {
-                                    if (!StorySecurityGuard.isSafeReadableMediaUri(context, u)) return@runCatching null
-                                    if (u.scheme.equals("file", ignoreCase = true)) {
-                                        val f = File(u.path ?: u.toString().removePrefix("file://"))
-                                        if (f.exists()) f.inputStream() else context.contentResolver.openInputStream(u)
-                                    } else {
-                                        context.contentResolver.openInputStream(u)
-                                    }
-                                }.getOrNull()
-                            }
-
-                            val cachedAudioFile = if (trimmedFile != null && trimmedFile.exists() && trimmedFile.length() > 0) {
-                                effectiveMusicStartMs = 0
-                                effectiveMusicEndMs = 0
-                                trimmedFile
-                            } else {
-                                val tempAudio = File(audioDir, "story_audio_${System.currentTimeMillis()}.mp3")
-                                runCatching {
-                                    openStream(srcUri)?.use { input ->
-                                        tempAudio.outputStream().use { output -> input.copyTo(output) }
-                                    }
-                                }
-                                if (tempAudio.exists() && tempAudio.length() > 0) tempAudio else null
-                            }
-
-                            val cachedCoverUrl = effectiveMusicTrack.coverUrl?.let { cUrl ->
-                                if (cUrl.startsWith("content://", ignoreCase = true) || cUrl.startsWith("file://", ignoreCase = true)) {
-                                    runCatching {
-                                        val coverDir = File(context.cacheDir, "story_uploads").apply { mkdirs() }
-                                        val tempCover = File(coverDir, "story_cover_${System.currentTimeMillis()}.jpg")
-                                        val coverUri = Uri.parse(cUrl)
-                                        openStream(coverUri)?.use { input ->
-                                            tempCover.outputStream().use { output -> input.copyTo(output) }
-                                        }
-                                        if (tempCover.exists() && tempCover.length() > 0) Uri.fromFile(tempCover).toString() else null
-                                    }.getOrNull()
-                                } else cUrl
-                            }
-
-                            if (cachedAudioFile != null) {
-                                effectiveMusicTrack = effectiveMusicTrack.copy(
-                                    musicUrl = Uri.fromFile(cachedAudioFile).toString(),
-                                    coverUrl = cachedCoverUrl,
-                                )
-                            }
-                        }
-                    }
-
-                    val updatedElements = if (effectiveMusicTrack != null) {
-                        state.elements.map { el ->
-                            if (el.type == "music" && el.music != null) {
-                                el.copy(
-                                    music = el.music.copy(
-                                        musicUrl = effectiveMusicTrack.musicUrl,
-                                        coverUrl = effectiveMusicTrack.coverUrl,
-                                        startMs = effectiveMusicStartMs,
-                                        endMs = effectiveMusicEndMs,
-                                    ),
-                                )
-                            } else el
-                        }
-                    } else {
-                        state.elements
-                    }
-
-                    // 2. Prepare media file in cache so background worker has 100% persistent access
                     val mediaFile: File? = if (!state.isVideo) {
-                        val exportDir = File(context.cacheDir, "story_uploads").apply { mkdirs() }
-                        val tempBaseFile = File(exportDir, "story_base_${System.currentTimeMillis()}.jpg")
-                        val loadedBmp = runCatching { StoryRasterizer.loadMediaBitmap(context, uri) }.getOrNull()
+                        val sourceForDominant = preBakedPhotoFile?.let(Uri::fromFile) ?: uri
+                        val loadedBmp = runCatching {
+                            StoryRasterizer.loadMediaBitmap(context, sourceForDominant, maxWidth = 540, maxHeight = 960)
+                        }.getOrNull()
                         if (loadedBmp != null) {
                             val dominant = StoryRasterizer.extractDominantColors(loadedBmp)
                             accentColor = dominant.topColor
                             rimColor = dominant.bottomColor
+                            if (!loadedBmp.isRecycled) loadedBmp.recycle()
                         }
-                        val exported = runCatching {
-                            StoryRasterizer.exportBaseCanvasToFile(
-                                context = context,
-                                mediaUri = uri,
-                                mediaTransform = state.mediaTransform,
-                                outputFile = tempBaseFile,
-                            )
-                        }.getOrNull()
-                        if (exported != null && exported.exists() && exported.length() > 0L) {
-                            exported
-                        } else {
-                            tempBaseFile.delete()
-                            null
-                        }
+                        preBakedPhotoFile?.takeIf { it.exists() && it.length() > 0L }
                     } else {
-                        if (!StorySecurityGuard.isSafeReadableMediaUri(context, uri)) {
-                            throw SecurityException("دسترسی به فایل ویدیو مجاز نیست")
-                        }
-                        val exportDir = File(context.cacheDir, "story_uploads").apply { mkdirs() }
-                        val tempVideoFile = File(exportDir, "story_video_${System.currentTimeMillis()}.mp4")
-                        try {
-                            val vStream = context.contentResolver.openInputStream(uri)
-                                ?: throw java.io.IOException("فایل ویدیو قابل خواندن نیست")
-                            vStream.use { source ->
-                                tempVideoFile.outputStream().use { target ->
-                                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                                    var total = 0L
-                                    while (true) {
-                                        currentCoroutineContext().ensureActive()
-                                        val count = source.read(buffer)
-                                        if (count < 0) break
-                                        total += count
-                                        StoryVideoUploadPolicy.validateByteCount(total, maxVideoBytes)
-                                        target.write(buffer, 0, count)
-                                    }
-                                    StoryVideoUploadPolicy.validateByteCount(total, maxVideoBytes)
-                                }
-                            }
-                            val retriever = MediaMetadataRetriever()
-                            val durationMs = try {
-                                retriever.setDataSource(tempVideoFile.absolutePath)
-                                require(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes") {
-                                    "فایل انتخاب‌شده ویدیوی معتبری نیست"
-                                }
-                                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
-                            } finally {
-                                retriever.release()
-                            }
-                            StoryVideoUploadPolicy.validateDuration(durationMs)
-                            tempVideoFile
-                        } catch (t: Throwable) {
-                            tempVideoFile.delete()
-                            throw t
-                        }
-                    }
-
-                    val allowedFriends = if (state.privacyType == StoryPrivacyType.CloseFriends ||
-                        state.privacyType == StoryPrivacyType.Custom
-                    ) {
-                        state.selectedCloseFriendIds.toList()
-                    } else {
-                        emptyList()
+                        copyAndValidateVideoToCache(uri, maxVideoBytes)
                     }
 
                     val pending = ir.coffevista.vista_native.features.stories.data.PendingStoryUpload(
@@ -952,9 +861,9 @@ class StoryEditorViewModel @Inject constructor(
                         isVideo = state.isVideo,
                         mediaTransform = state.mediaTransform,
                         elements = updatedElements,
-                        musicTrack = effectiveMusicTrack,
-                        musicStartMs = effectiveMusicStartMs,
-                        musicEndMs = effectiveMusicEndMs,
+                        musicTrack = preparedMusic.track,
+                        musicStartMs = preparedMusic.startMs,
+                        musicEndMs = preparedMusic.endMs,
                         saveMusicToLibrary = state.saveMusicToLibrary,
                         durationType = state.durationType,
                         privacyType = state.privacyType,
@@ -962,6 +871,7 @@ class StoryEditorViewModel @Inject constructor(
                         maxVideoBytes = maxVideoBytes,
                         accentColorArgb = accentColor.toArgb(),
                         rimColorArgb = rimColor.toArgb(),
+                        bakedCount = bakedElementCount,
                     )
                     storyUploadManager.startUpload(pending)
                     StoryPublishWaveController.emitLaunched(
@@ -985,43 +895,25 @@ class StoryEditorViewModel @Inject constructor(
             return
         }
 
+        // Direct fallback path used in unit tests / DI setups without StoryUploadManager
         viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isUploading = true,
-                    uploadProgress = 0.1f,
-                    uploadStatus = "در حال آماده‌سازی رسانه…",
-                    errorMessage = null,
-                )
-            }
-
             try {
-                // 1. Upload any local device music track (plus embedded cover art) so all viewers hear it
                 var uploadedMusicRemoteUrl: String? = null
                 var uploadedMusicCoverUrl: String? = null
                 var effectiveMusicStartMs = state.musicStartMs
                 var effectiveMusicEndMs = state.musicEndMs
 
-                val activeMusicElem = state.elements.firstOrNull { it.type == "music" }?.music
+                val activeMusicElem = budget.elements.firstOrNull { it.type == "music" }?.music
                 val rawMusicUrl = state.musicTrack?.musicUrl ?: activeMusicElem?.musicUrl
                 val rawMusicTitle = state.musicTrack?.title ?: activeMusicElem?.title ?: "موزیک"
                 val rawMusicArtist = state.musicTrack?.artist ?: activeMusicElem?.artist ?: "موزیک انتخابی"
                 val rawMusicCover = state.musicTrack?.coverUrl ?: activeMusicElem?.coverUrl
 
-                if (!rawMusicUrl.isNullOrBlank() &&
-                    (rawMusicUrl.startsWith("content://", ignoreCase = true) ||
-                        rawMusicUrl.startsWith("file://", ignoreCase = true))
-                ) {
+                if (!rawMusicUrl.isNullOrBlank() && isLocalMediaUrl(rawMusicUrl)) {
                     _uiState.update {
-                        it.copy(
-                            uploadProgress = 0.12f,
-                            uploadStatus = "در حال پردازش و آپلود موزیک انتخابی…",
-                        )
+                        it.copy(uploadProgress = 0.12f, uploadStatus = "در حال پردازش و آپلود موزیک انتخابی…")
                     }
-                    if (!rawMusicCover.isNullOrBlank() &&
-                        (rawMusicCover.startsWith("content://", ignoreCase = true) ||
-                            rawMusicCover.startsWith("file://", ignoreCase = true))
-                    ) {
+                    if (!rawMusicCover.isNullOrBlank() && isLocalMediaUrl(rawMusicCover)) {
                         uploadedMusicCoverUrl = runCatching {
                             uploader.uploadImage(userId, Uri.parse(rawMusicCover)).url
                         }.getOrNull()
@@ -1052,14 +944,11 @@ class StoryEditorViewModel @Inject constructor(
                     }
                 }
 
-                // 2. Upload any local photo-cutout stickers & bind uploaded music CDN URLs
-                val uploadedElements = state.elements.map { element ->
+                val uploadedElements = budget.elements.map { element ->
                     when (element.type) {
                         "photo" -> {
                             val rawUriStr = element.content.orEmpty()
-                            if (rawUriStr.startsWith("content://", ignoreCase = true) ||
-                                rawUriStr.startsWith("file://", ignoreCase = true)
-                            ) {
+                            if (isLocalMediaUrl(rawUriStr)) {
                                 _uiState.update { it.copy(uploadStatus = "در حال آپلود برش تصویر…") }
                                 val cutoutUploaded = if (element.variant == ir.coffevista.vista_native.features.stories.ui.render.PHOTO_VARIANT_CARD_STICKER) {
                                     uploader.uploadStickerPng(userId, Uri.parse(rawUriStr))
@@ -1067,9 +956,7 @@ class StoryEditorViewModel @Inject constructor(
                                     uploader.uploadImage(userId, Uri.parse(rawUriStr))
                                 }
                                 element.copy(content = cutoutUploaded.url)
-                            } else {
-                                element
-                            }
+                            } else element
                         }
                         "music" -> {
                             val currentMusic = element.music
@@ -1085,15 +972,12 @@ class StoryEditorViewModel @Inject constructor(
                                         endMs = effectiveMusicEndMs,
                                     ),
                                 )
-                            } else {
-                                element
-                            }
+                            } else element
                         }
                         else -> element
                     }
                 }
 
-                // 3. Upload Primary Media (for images, export 9:16 base canvas with dominant gradient + mediaTransform)
                 val baseProgressOffset = if (uploadedMusicRemoteUrl != null) 0.40f else 0.15f
                 val baseProgressSpan = if (uploadedMusicRemoteUrl != null) 0.48f else 0.65f
                 val uploadResult = if (state.isVideo) {
@@ -1103,82 +987,34 @@ class StoryEditorViewModel @Inject constructor(
                     }
                 } else {
                     _uiState.update { it.copy(uploadStatus = "در حال پردازش و آپلود تصویر…") }
-                    val exportDir = File(context.cacheDir, "camera").apply { mkdirs() }
-                    val tempBaseFile = File(exportDir, "story_export_${System.currentTimeMillis()}.jpg")
+                    val effectiveUri = if (preBakedPhotoFile != null && preBakedPhotoFile.exists()) {
+                        FileProvider.getUriForFile(context, "${context.packageName}.files", preBakedPhotoFile)
+                    } else {
+                        uri
+                    }
                     try {
-                        val exported = runCatching {
-                            StoryRasterizer.exportBaseCanvasToFile(
-                                context = context,
-                                mediaUri = uri,
-                                mediaTransform = state.mediaTransform,
-                                outputFile = tempBaseFile,
-                            )
-                        }.getOrNull()
-                        val effectiveUri = if (exported != null && exported.exists() && exported.length() > 0L) {
-                            FileProvider.getUriForFile(
-                                context,
-                                "${context.packageName}.files",
-                                exported,
-                            )
-                        } else {
-                            uri
-                        }
                         uploader.uploadImage(userId, effectiveUri) { p ->
                             _uiState.update { it.copy(uploadProgress = baseProgressOffset + p * baseProgressSpan) }
                         }
                     } finally {
-                        tempBaseFile.delete()
+                        preBakedPhotoFile?.let { runCatching { it.delete() } }
                     }
                 }
 
-                // 4. Create Story via API
-                _uiState.update {
-                    it.copy(
-                        uploadProgress = 0.92f,
-                        uploadStatus = "در حال انتشار استوری…",
-                    )
-                }
+                _uiState.update { it.copy(uploadProgress = 0.92f, uploadStatus = "در حال انتشار استوری…") }
 
                 val resolvedMusicUrl = uploadedMusicRemoteUrl
                     ?: uploadedElements.firstOrNull { it.type == "music" }?.music?.musicUrl
                     ?: state.musicTrack?.musicUrl?.takeIf {
-                        it.startsWith("http://", ignoreCase = true) ||
-                            it.startsWith("https://", ignoreCase = true)
+                        it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
                     }
                 val resolvedMusicTitle = state.musicTrack?.let { "${it.title} — ${it.artist}" }
                     ?: uploadedElements.firstOrNull { it.type == "music" }?.music?.let { "${it.title} — ${it.artist}" }
 
                 val finalInteractiveElements = if (state.isVideo) {
-                    val t = state.mediaTransform
-                    val hasVideoTransform = kotlin.math.abs(t.cx - 0.5f) > 0.004f ||
-                        kotlin.math.abs(t.cy - 0.5f) > 0.004f ||
-                        kotlin.math.abs(t.scale - 1f) > 0.008f ||
-                        kotlin.math.abs(t.rotation) > 0.15f
-                    val base = uploadedElements.filterNot { it.type == "media_transform" }
-                    if (hasVideoTransform) {
-                        base + StoryElement(
-                            id = "__media_transform__",
-                            type = "media_transform",
-                            schema = 2,
-                            xNorm = t.cx,
-                            yNorm = t.cy,
-                            scale = t.scale,
-                            rotation = t.rotation,
-                        )
-                    } else {
-                        base
-                    }
+                    appendVideoMediaTransform(uploadedElements, state.mediaTransform)
                 } else {
                     uploadedElements.filterNot { it.type == "media_transform" }
-                }
-
-                val primaryLocation = finalInteractiveElements.firstOrNull { it.type == "location" }?.location
-                val allowedFriendsFallback = if (state.privacyType == StoryPrivacyType.CloseFriends ||
-                    state.privacyType == StoryPrivacyType.Custom
-                ) {
-                    state.selectedCloseFriendIds.toList()
-                } else {
-                    emptyList()
                 }
 
                 val createReq = CreateStoryRequestDto(
@@ -1192,9 +1028,9 @@ class StoryEditorViewModel @Inject constructor(
                         StoryPrivacyType.Custom -> "custom"
                         else -> "everyone"
                     },
-                    allowedUserIds = allowedFriendsFallback,
+                    allowedUserIds = allowedFriends,
                     interactiveElements = finalInteractiveElements,
-                    location = primaryLocation,
+                    location = finalInteractiveElements.firstOrNull { it.type == "location" }?.location,
                     musicUrl = resolvedMusicUrl,
                     musicTitle = if (!resolvedMusicUrl.isNullOrBlank()) resolvedMusicTitle else null,
                 )
@@ -1202,13 +1038,7 @@ class StoryEditorViewModel @Inject constructor(
                 val result = repository.createStory(createReq)
                 if (result.isSuccess) {
                     StoryPublishWaveController.emitCompleted()
-                    _uiState.update {
-                        it.copy(
-                            isUploading = false,
-                            uploadProgress = 1f,
-                            isSuccess = true,
-                        )
-                    }
+                    _uiState.update { it.copy(isUploading = false, uploadProgress = 1f, isSuccess = true) }
                 } else {
                     _uiState.update {
                         it.copy(
@@ -1230,18 +1060,144 @@ class StoryEditorViewModel @Inject constructor(
         }
     }
 
-    private suspend fun uploadStoryVideo(
-        userId: String,
-        uri: Uri,
-        onProgress: (Float) -> Unit,
-    ) = withContext(Dispatchers.IO) {
-        val maxBytes = _uiState.value.tierCapabilities.maxUploadBytes
-        val temporaryVideo = File.createTempFile("story-video-", ".mp4", context.cacheDir)
+    private data class PreparedLocalMusic(
+        val track: MusicTrack?,
+        val startMs: Int,
+        val endMs: Int,
+    )
+
+    private fun isLocalMediaUrl(url: String): Boolean =
+        url.startsWith("content://", ignoreCase = true) || url.startsWith("file://", ignoreCase = true)
+
+    private fun bindMusicToElements(
+        elements: List<StoryElement>,
+        musicTrack: MusicTrack?,
+        startMs: Int,
+        endMs: Int,
+    ): List<StoryElement> {
+        if (musicTrack == null) return elements
+        return elements.map { el ->
+            if (el.type == "music" && el.music != null) {
+                el.copy(
+                    music = el.music.copy(
+                        musicUrl = musicTrack.musicUrl,
+                        coverUrl = musicTrack.coverUrl,
+                        startMs = startMs,
+                        endMs = endMs,
+                    ),
+                )
+            } else el
+        }
+    }
+
+    private fun appendVideoMediaTransform(
+        elements: List<StoryElement>,
+        t: StoryTransform,
+    ): List<StoryElement> {
+        val hasVideoTransform = kotlin.math.abs(t.cx - 0.5f) > 0.004f ||
+            kotlin.math.abs(t.cy - 0.5f) > 0.004f ||
+            kotlin.math.abs(t.scale - 1f) > 0.008f ||
+            kotlin.math.abs(t.rotation) > 0.15f
+        val base = elements.filterNot { it.type == "media_transform" }
+        return if (hasVideoTransform) {
+            base + StoryElement(
+                id = "__media_transform__",
+                type = "media_transform",
+                schema = 2,
+                xNorm = t.cx,
+                yNorm = t.cy,
+                scale = t.scale,
+                rotation = t.rotation,
+            )
+        } else {
+            base
+        }
+    }
+
+    private suspend fun prepareLocalMusicForWorker(state: StoryEditorUiState): PreparedLocalMusic {
+        var effectiveMusicTrack = state.musicTrack
+        var effectiveMusicStartMs = state.musicStartMs
+        var effectiveMusicEndMs = state.musicEndMs
+
+        val mUrl = effectiveMusicTrack?.musicUrl
+        if (effectiveMusicTrack != null && !mUrl.isNullOrBlank() && isLocalMediaUrl(mUrl)) {
+            val audioDir = File(context.cacheDir, "story_uploads").apply { mkdirs() }
+            val srcUri = Uri.parse(mUrl)
+            if (!StorySecurityGuard.isSafeReadableMediaUri(context, srcUri)) {
+                throw SecurityException("دسترسی به فایل موزیک مجاز نیست")
+            }
+            val trimmedFile = if (state.musicEndMs > state.musicStartMs && state.musicEndMs > 0) {
+                withTimeoutOrNull(3500L) {
+                    val tempTrimmed = File(audioDir, "story_trimmed_${System.currentTimeMillis()}.m4a")
+                    AudioTrimEngine.trimAudio(
+                        context = context,
+                        audioUri = srcUri,
+                        startMs = state.musicStartMs.toLong(),
+                        endMs = state.musicEndMs.toLong(),
+                        outputFile = tempTrimmed,
+                    )
+                }
+            } else null
+
+            val openStream: (Uri) -> java.io.InputStream? = { u ->
+                runCatching {
+                    if (!StorySecurityGuard.isSafeReadableMediaUri(context, u)) return@runCatching null
+                    if (u.scheme.equals("file", ignoreCase = true)) {
+                        val f = File(u.path ?: u.toString().removePrefix("file://"))
+                        if (f.exists()) f.inputStream() else context.contentResolver.openInputStream(u)
+                    } else {
+                        context.contentResolver.openInputStream(u)
+                    }
+                }.getOrNull()
+            }
+
+            val cachedAudioFile = if (trimmedFile != null && trimmedFile.exists() && trimmedFile.length() > 0) {
+                effectiveMusicStartMs = 0
+                effectiveMusicEndMs = 0
+                trimmedFile
+            } else {
+                val tempAudio = File(audioDir, "story_audio_${System.currentTimeMillis()}.mp3")
+                runCatching {
+                    openStream(srcUri)?.use { input ->
+                        tempAudio.outputStream().use { output -> input.copyTo(output) }
+                    }
+                }
+                if (tempAudio.exists() && tempAudio.length() > 0) tempAudio else null
+            }
+
+            val cachedCoverUrl = effectiveMusicTrack.coverUrl?.let { cUrl ->
+                if (isLocalMediaUrl(cUrl)) {
+                    runCatching {
+                        val tempCover = File(audioDir, "story_cover_${System.currentTimeMillis()}.jpg")
+                        openStream(Uri.parse(cUrl))?.use { input ->
+                            tempCover.outputStream().use { output -> input.copyTo(output) }
+                        }
+                        if (tempCover.exists() && tempCover.length() > 0) Uri.fromFile(tempCover).toString() else null
+                    }.getOrNull()
+                } else cUrl
+            }
+
+            if (cachedAudioFile != null) {
+                effectiveMusicTrack = effectiveMusicTrack.copy(
+                    musicUrl = Uri.fromFile(cachedAudioFile).toString(),
+                    coverUrl = cachedCoverUrl,
+                )
+            }
+        }
+        return PreparedLocalMusic(effectiveMusicTrack, effectiveMusicStartMs, effectiveMusicEndMs)
+    }
+
+    private suspend fun copyAndValidateVideoToCache(uri: Uri, maxVideoBytes: Long): File {
+        if (!StorySecurityGuard.isSafeReadableMediaUri(context, uri)) {
+            throw SecurityException("دسترسی به فایل ویدیو مجاز نیست")
+        }
+        val exportDir = File(context.cacheDir, "story_uploads").apply { mkdirs() }
+        val tempVideoFile = File(exportDir, "story_video_${System.currentTimeMillis()}.mp4")
         try {
-            val input = context.contentResolver.openInputStream(uri)
+            val vStream = context.contentResolver.openInputStream(uri)
                 ?: throw java.io.IOException("فایل ویدیو قابل خواندن نیست")
-            input.use { source ->
-                temporaryVideo.outputStream().use { target ->
+            vStream.use { source ->
+                tempVideoFile.outputStream().use { target ->
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                     var total = 0L
                     while (true) {
@@ -1249,15 +1205,15 @@ class StoryEditorViewModel @Inject constructor(
                         val count = source.read(buffer)
                         if (count < 0) break
                         total += count
-                        StoryVideoUploadPolicy.validateByteCount(total, maxBytes)
+                        StoryVideoUploadPolicy.validateByteCount(total, maxVideoBytes)
                         target.write(buffer, 0, count)
                     }
-                    StoryVideoUploadPolicy.validateByteCount(total, maxBytes)
+                    StoryVideoUploadPolicy.validateByteCount(total, maxVideoBytes)
                 }
             }
             val retriever = MediaMetadataRetriever()
             val durationMs = try {
-                retriever.setDataSource(temporaryVideo.absolutePath)
+                retriever.setDataSource(tempVideoFile.absolutePath)
                 require(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes") {
                     "فایل انتخاب‌شده ویدیوی معتبری نیست"
                 }
@@ -1266,6 +1222,21 @@ class StoryEditorViewModel @Inject constructor(
                 retriever.release()
             }
             StoryVideoUploadPolicy.validateDuration(durationMs)
+            return tempVideoFile
+        } catch (t: Throwable) {
+            tempVideoFile.delete()
+            throw t
+        }
+    }
+
+    private suspend fun uploadStoryVideo(
+        userId: String,
+        uri: Uri,
+        onProgress: (Float) -> Unit,
+    ) = withContext(Dispatchers.IO) {
+        val maxBytes = _uiState.value.tierCapabilities.maxUploadBytes
+        val temporaryVideo = copyAndValidateVideoToCache(uri, maxBytes)
+        try {
             currentCoroutineContext().ensureActive()
             uploader.uploadVideo(userId, temporaryVideo, maxBytes, onProgress)
         } finally {

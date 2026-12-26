@@ -34,17 +34,10 @@ import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.WbSunny
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -66,6 +59,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ir.coffevista.vista_native.core.common.toPersianDigits
+import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassPillButton
+import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassSheet
+import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassTextField
 import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
 import ir.coffevista.vista_native.features.stories.data.StoryDynamicContextService
 import ir.coffevista.vista_native.features.stories.data.StoryLiveWeather
@@ -100,16 +96,15 @@ internal fun DynamicLocationPickerBottomSheet(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DynamicWeatherPickerBottomSheet(
     contextService: StoryDynamicContextService,
     initialVariant: Int = 1,
     onConfirm: (city: String, formattedTemp: String, conditionEmoji: String, variant: Int) -> Unit,
     onDismiss: () -> Unit,
+    isLiveMediaBackdrop: Boolean = false,
 ) {
     val coroutineScope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val dominant = LocalStoryDominantColors.current
 
     var previewVariant by remember { mutableIntStateOf(initialVariant) }
@@ -218,19 +213,15 @@ internal fun DynamicWeatherPickerBottomSheet(
 
     val displayTemp = liveWeather.formattedTemperature(celsius = useCelsius)
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = Color(0xF5131520),
-        contentColor = Color.White,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    VistaGlassSheet(
+        onDismiss = onDismiss,
+        isLiveMediaBackdrop = isLiveMediaBackdrop,
     ) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 450.dp, max = 650.dp)
-                    .navigationBarsPadding()
                     .padding(horizontal = 16.dp),
             ) {
                 // Header
@@ -414,16 +405,11 @@ internal fun DynamicWeatherPickerBottomSheet(
                 }
 
                 // Dynamic City Search
-                OutlinedTextField(
+                VistaGlassTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = {
-                        Text(
-                            text = "جستجوی هر شهر (مثلاً: شیراز، رشت، تبریز، دبی…)",
-                            fontSize = 13.sp,
-                            color = Color.White.copy(alpha = 0.45f),
-                        )
-                    },
+                    placeholder = "جستجوی هر شهر (مثلاً: شیراز، رشت، تبریز، دبی…)",
+                    accentColor = Color(0xFFFFB300),
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Default.Search,
@@ -440,7 +426,10 @@ internal fun DynamicWeatherPickerBottomSheet(
                                 modifier = Modifier.size(17.dp),
                             )
                         } else if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier.size(26.dp),
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "پاک‌کردن",
@@ -450,16 +439,6 @@ internal fun DynamicWeatherPickerBottomSheet(
                             }
                         }
                     },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = Color.White.copy(alpha = 0.08f),
-                        unfocusedContainerColor = Color.White.copy(alpha = 0.05f),
-                        focusedBorderColor = Color(0xFFFFB300),
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.12f),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 10.dp),
@@ -537,7 +516,11 @@ internal fun DynamicWeatherPickerBottomSheet(
                 }
 
                 // Confirm Button
-                Button(
+                VistaGlassPillButton(
+                    text = "افزودن ویجت آب‌وهوا",
+                    selected = true,
+                    accentColor = Color(0xFFFFB300),
+                    fillMaxWidth = true,
                     onClick = {
                         onConfirm(
                             if (showCityName) liveWeather.city else "",
@@ -546,28 +529,13 @@ internal fun DynamicWeatherPickerBottomSheet(
                             previewVariant,
                         )
                     },
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFFFB300),
-                        contentColor = Color(0xFF101218),
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 10.dp),
-                    contentPadding = PaddingValues(vertical = 12.dp),
-                ) {
-                    Text(
-                        text = "افزودن ویجت آب‌وهوا",
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 14.sp,
-                    )
-                }
+                    modifier = Modifier.padding(vertical = 10.dp),
+                )
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DynamicMentionPickerBottomSheet(
     candidates: List<StoryUser>,
@@ -576,8 +544,8 @@ internal fun DynamicMentionPickerBottomSheet(
     onRefreshCandidates: () -> Unit,
     onConfirm: (username: String, userId: String?, variant: Int) -> Unit,
     onDismiss: () -> Unit,
+    isLiveMediaBackdrop: Boolean = false,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val dominant = LocalStoryDominantColors.current
 
     var previewVariant by remember { mutableIntStateOf(initialVariant) }
@@ -604,19 +572,15 @@ internal fun DynamicMentionPickerBottomSheet(
         it.username.equals(cleanQuery, ignoreCase = true)
     }?.id
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = Color(0xF5131520),
-        contentColor = Color.White,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    VistaGlassSheet(
+        onDismiss = onDismiss,
+        isLiveMediaBackdrop = isLiveMediaBackdrop,
     ) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 420.dp, max = 620.dp)
-                    .navigationBarsPadding()
                     .padding(horizontal = 16.dp),
             ) {
                 Row(
@@ -695,7 +659,7 @@ internal fun DynamicMentionPickerBottomSheet(
                     )
                 }
 
-                OutlinedTextField(
+                VistaGlassTextField(
                     value = searchQuery,
                     onValueChange = {
                         searchQuery = it
@@ -703,14 +667,8 @@ internal fun DynamicMentionPickerBottomSheet(
                             selectedUser = null
                         }
                     },
-                    singleLine = true,
-                    placeholder = {
-                        Text(
-                            text = "جستجوی نام کاربری…",
-                            color = Color.White.copy(alpha = 0.45f),
-                            fontSize = 13.sp,
-                        )
-                    },
+                    placeholder = "جستجوی نام کاربری…",
+                    accentColor = Color(0xFFCE93D8),
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Default.Search,
@@ -719,15 +677,6 @@ internal fun DynamicMentionPickerBottomSheet(
                             modifier = Modifier.size(18.dp),
                         )
                     },
-                    shape = RoundedCornerShape(16.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = Color.White.copy(alpha = 0.08f),
-                        unfocusedContainerColor = Color.White.copy(alpha = 0.05f),
-                        focusedBorderColor = Color(0xFFCE93D8),
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.12f),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 10.dp),
@@ -860,31 +809,19 @@ internal fun DynamicMentionPickerBottomSheet(
                     }
                 }
 
-                Button(
+                VistaGlassPillButton(
+                    text = "افزودن برچسب منشن",
+                    selected = true,
+                    enabled = effectiveUsername.isNotBlank(),
+                    accentColor = Color(0xFF9C27B0),
+                    fillMaxWidth = true,
                     onClick = {
                         if (effectiveUsername.isNotBlank()) {
                             onConfirm(effectiveUsername, effectiveUserId, previewVariant)
                         }
                     },
-                    enabled = effectiveUsername.isNotBlank(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF9C27B0),
-                        contentColor = Color.White,
-                        disabledContainerColor = Color.White.copy(alpha = 0.12f),
-                        disabledContentColor = Color.White.copy(alpha = 0.4f),
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 10.dp),
-                    contentPadding = PaddingValues(vertical = 12.dp),
-                ) {
-                    Text(
-                        text = "افزودن برچسب منشن",
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 14.sp,
-                    )
-                }
+                    modifier = Modifier.padding(vertical = 10.dp),
+                )
             }
         }
     }

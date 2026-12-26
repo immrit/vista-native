@@ -863,8 +863,10 @@ internal fun StoryGifWidget(url: String, modifier: Modifier = Modifier) {
     val safeUrl = remember(url) {
         ir.coffevista.vista_native.features.stories.data.StorySecurityGuard.normalizeSafeMediaUrl(url)
     } ?: return
+    val context = androidx.compose.ui.platform.LocalContext.current
     AsyncImage(
         model = safeUrl,
+        imageLoader = coil.Coil.imageLoader(context),
         contentDescription = "استیکر گیف",
         modifier = modifier.size(150.dp),
         contentScale = ContentScale.Fit,

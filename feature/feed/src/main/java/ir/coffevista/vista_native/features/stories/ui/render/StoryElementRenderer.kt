@@ -1,7 +1,6 @@
 package ir.coffevista.vista_native.features.stories.ui.render
 
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,7 +25,7 @@ import ir.coffevista.vista_native.features.stories.domain.StoryLocation
 import ir.coffevista.vista_native.features.stories.ui.canvas.StageSize
 import ir.coffevista.vista_native.features.stories.ui.canvas.StoryTransform
 import ir.coffevista.vista_native.features.stories.ui.canvas.resolvedTransform
-import java.net.URI
+import ir.coffevista.vista_native.features.stories.ui.plugins.StoryStickerPluginRegistry
 
 internal data class StoryWidgetActions(
     val isAuthor: Boolean = false,
@@ -82,14 +81,21 @@ internal fun BoxScope.StoryElementLayers(
     },
     onSizeChanged: (id: String, size: IntSize) -> Unit = { _, _ -> },
 ) {
-    elements.filter { it.type == "drawing" }.forEach { drawing ->
-        key(drawing.id) {
-            val strokes = remember(drawing.content) { StoryDrawingCodec.decode(drawing.content) }
-            StoryDrawingLayer(strokes = strokes, modifier = Modifier.fillMaxSize())
+    elements.filter { StoryStickerPluginRegistry.isFullStageLayer(it.type) }.forEach { layerElement ->
+        key(layerElement.id) {
+            StoryStickerPluginRegistry.RenderElement(
+                element = layerElement,
+                actions = actions,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
     elements.forEach { element ->
-        if (element.type == "drawing" || element.type == "media_transform") return@forEach
+        if (StoryStickerPluginRegistry.isFullStageLayer(element.type) ||
+            StoryStickerPluginRegistry.isSkippedOverlayType(element.type)
+        ) {
+            return@forEach
+        }
         key(element.id) {
             val visual = visualFor(element)
             val isSelected = selectedElementId == element.id && actions == null
@@ -124,132 +130,11 @@ internal fun StoryElementContent(
     element: StoryElement,
     actions: StoryWidgetActions?,
 ) {
-    val variant = effectiveVariant(element)
-    val interactive = actions != null
-    when (element.type) {
-        "text" -> StoryRichText(
-            spec = element.toTextSpec(),
-            onHashtagClick = if (interactive) actions?.onHashtagClick else null,
-            onMentionClick = if (interactive) actions?.onMentionClick else null,
-        )
-
-        "poll" -> element.poll?.let { poll ->
-            StoryPollWidget(
-                poll = poll,
-                variant = variant,
-                isAuthor = actions?.isAuthor == true,
-                onVote = if (interactive) ({ index -> actions?.onPollVote?.invoke(element.id, index) }) else null,
-            )
-        }
-
-        "question" -> StoryQuestionWidget(
-            prompt = element.content?.ifBlank { null } ?: "از من بپرسید",
-            variant = variant,
-            isAuthor = actions?.isAuthor == true,
-            onAnswerClick = if (interactive) ({ actions?.onQuestionClick?.invoke(element) }) else null,
-            onViewAnswers = if (interactive) ({ actions?.onViewQuestionAnswers?.invoke(element.id) }) else null,
-        )
-
-        "mention" -> element.mention?.let { mention ->
-            StoryPillWidget(
-                text = "@${mention.username}",
-                variant = variant,
-                categoryAccent = androidx.compose.ui.graphics.Color(0xFF9C27B0),
-                gleaming = interactive,
-                modifier = clickableIf(interactive) { actions?.onMentionClick?.invoke(mention.userId) },
-            )
-        }
-
-        "hashtag" -> {
-            val tag = element.content.orEmpty()
-            StoryPillWidget(
-                text = "#$tag",
-                variant = variant,
-                categoryAccent = androidx.compose.ui.graphics.Color(0xFF4092FF),
-                gleaming = interactive,
-                modifier = clickableIf(interactive) { actions?.onHashtagClick?.invoke(tag) },
-            )
-        }
-
-        "location" -> element.location?.let { loc ->
-            StoryPillWidget(
-                text = loc.name,
-                variant = variant,
-                icon = LocationIcon,
-                categoryAccent = androidx.compose.ui.graphics.Color(0xFFFF4B55),
-                gleaming = interactive,
-                modifier = clickableIf(interactive) { actions?.onLocationClick?.invoke(loc) },
-            )
-        }
-
-        "link" -> element.link?.let { link ->
-            StoryPillWidget(
-                text = link.title?.ifBlank { null } ?: displayHost(link.url),
-                variant = variant,
-                icon = LinkIcon,
-                categoryAccent = androidx.compose.ui.graphics.Color(0xFF2481CC),
-                gleaming = interactive,
-                modifier = clickableIf(interactive) { actions?.onLinkClick?.invoke(link.url) },
-            )
-        }
-
-        "date" -> StoryPillWidget(
-            text = element.content?.ifBlank { null } ?: "امروز",
-            variant = variant,
-            icon = DateIcon,
-            categoryAccent = androidx.compose.ui.graphics.Color(0xFF00E676),
-        )
-
-        "weather" -> {
-            val parts = element.content.orEmpty().split("|")
-            val condEmoji = parts.getOrNull(2)?.trim()?.takeIf { it.isNotBlank() }
-            StoryPillWidget(
-                text = parts.getOrNull(1)?.ifBlank { null } ?: "۲۴°C",
-                trailing = parts.getOrNull(0)?.ifBlank { null } ?: "تهران",
-                variant = variant,
-                icon = if (condEmoji == null) WeatherIcon else null,
-                leadingEmoji = condEmoji,
-                categoryAccent = androidx.compose.ui.graphics.Color(0xFFFFB300),
-                gleaming = interactive,
-            )
-        }
-
-        "countdown" -> {
-            val parts = element.content.orEmpty().split("|")
-            StoryCountdownWidget(
-                title = parts.getOrNull(0)?.ifBlank { null } ?: "شمارش معکوس",
-                targetMs = parts.getOrNull(1)?.toLongOrNull() ?: (System.currentTimeMillis() + 86_400_000L),
-                variant = variant,
-            )
-        }
-
-        "music" -> element.music?.let { StoryMusicStickerWidget(music = it, variant = variant) }
-
-        "gif" -> StoryGifWidget(url = element.content.orEmpty())
-
-        "reaction" -> StoryReactionWidget(
-            emoji = element.content?.ifBlank { null } ?: "❤️",
-            variant = variant,
-            gleaming = interactive,
-            modifier = clickableIf(interactive) { actions?.onReactionClick?.invoke(element) },
-        )
-
-        "photo" -> StoryPhotoCutoutWidget(
-            imageUri = element.content.orEmpty(),
-            variant = variant,
-        )
-
-        "emoji" -> StoryEmojiStickerWidget(
-            emoji = element.content?.ifBlank { null } ?: "🔥",
-            variant = variant,
-        )
-
-        else -> Unit
-    }
+    StoryStickerPluginRegistry.RenderElement(
+        element = element,
+        actions = actions,
+    )
 }
-
-private fun clickableIf(enabled: Boolean, onClick: () -> Unit): Modifier =
-    if (enabled) Modifier.clickable(onClick = onClick) else Modifier
 
 internal fun effectiveVariant(element: StoryElement): Int {
     if (element.schema >= 2) return element.variant
@@ -259,7 +144,3 @@ internal fun effectiveVariant(element: StoryElement): Int {
         else -> 1
     }
 }
-
-private fun displayHost(url: String): String = runCatching {
-    URI(url.trim()).host?.removePrefix("www.")
-}.getOrNull()?.takeIf { it.isNotBlank() } ?: url

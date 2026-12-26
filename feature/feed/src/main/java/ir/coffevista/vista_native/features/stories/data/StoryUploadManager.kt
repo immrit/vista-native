@@ -54,6 +54,7 @@ data class PendingStoryUpload(
     val elementsFilePath: String? = null,
     val accentColorArgb: Int = 0xFF0097C7.toInt(),
     val rimColorArgb: Int = 0xFFF0543B.toInt(),
+    val bakedCount: Int = 0,
 )
 
 data class StoryUploadState(
@@ -214,6 +215,8 @@ class StoryUploadManager @Inject constructor(
         }
 
         val inputData = workDataOf(
+            StoryUploadWorker.KEY_UPLOAD_ID to upload.id,
+            StoryUploadWorker.KEY_BAKED_COUNT to upload.bakedCount,
             StoryUploadWorker.KEY_USER_ID to upload.userId,
             StoryUploadWorker.KEY_MEDIA_PATH to upload.mediaFile?.absolutePath,
             StoryUploadWorker.KEY_MEDIA_URI to upload.mediaUri?.toString(),

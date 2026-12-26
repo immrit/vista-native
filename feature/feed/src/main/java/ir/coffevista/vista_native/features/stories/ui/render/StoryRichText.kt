@@ -1,7 +1,6 @@
 package ir.coffevista.vista_native.features.stories.ui.render
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
@@ -43,6 +42,11 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+
+internal val StoryInteractiveEntityRegex = Regex("""(?<![^\s\n])[@#]([\u0600-\u06FF\u200C\w_]+)""")
+
+internal fun containsInteractiveEntities(text: String): Boolean =
+    StoryInteractiveEntityRegex.containsMatchIn(text)
 
 internal class StoryTextEditorBinding(
     val value: TextFieldValue,
@@ -181,9 +185,8 @@ internal fun StoryRichText(
             if (hasEntities && (onHashtagClick != null || onMentionClick != null)) {
                 val annotated = remember(text) {
                     buildAnnotatedString {
-                        val pattern = Regex("""(?<![^\s\n])@([\u0600-\u06FF\w_]+)|#([\u0600-\u06FF\w_]+)""")
                         var cursor = 0
-                        pattern.findAll(text).forEach { match ->
+                        StoryInteractiveEntityRegex.findAll(text).forEach { match ->
                             if (match.range.first > cursor) {
                                 append(text.substring(cursor, match.range.first))
                             }
@@ -251,7 +254,6 @@ internal fun StoryRichText(
                 ),
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .defaultMinSize(minWidth = 120.dp)
                     .focusRequester(editor.focusRequester),
                 decorationBox = { inner ->
                     Box(contentAlignment = Alignment.Center) {

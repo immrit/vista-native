@@ -125,15 +125,21 @@ internal object StoryLineBadge {
             val next = polygon[(i + 1) % n]
             val d1 = hypot(prev.first - cur.first, prev.second - cur.second)
             val d2 = hypot(next.first - cur.first, next.second - cur.second)
-            val r = min(radius, min(d1, d2) / 2f)
-            Corner(
-                ax = cur.first + (prev.first - cur.first) / d1 * r,
-                ay = cur.second + (prev.second - cur.second) / d1 * r,
-                vx = cur.first,
-                vy = cur.second,
-                bx = cur.first + (next.first - cur.first) / d2 * r,
-                by = cur.second + (next.second - cur.second) / d2 * r,
-            )
+            if (d1 <= EPS || d2 <= EPS) {
+                Corner(cur.first, cur.second, cur.first, cur.second, cur.first, cur.second)
+            } else {
+                // Clamp against half the shorter adjacent edge (e.g. abs(edgeA - edgeB) * 0.5f)
+                // to prevent bezier self-intersection on narrow mixed Persian/Latin line steps.
+                val r = min(radius, min(d1, d2) * 0.5f)
+                Corner(
+                    ax = cur.first + (prev.first - cur.first) / d1 * r,
+                    ay = cur.second + (prev.second - cur.second) / d1 * r,
+                    vx = cur.first,
+                    vy = cur.second,
+                    bx = cur.first + (next.first - cur.first) / d2 * r,
+                    by = cur.second + (next.second - cur.second) / d2 * r,
+                )
+            }
         }
 
         val commands = ArrayList<BadgeCommand>(n * 2 + 2)

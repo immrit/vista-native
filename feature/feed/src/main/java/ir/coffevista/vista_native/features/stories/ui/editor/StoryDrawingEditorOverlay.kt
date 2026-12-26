@@ -36,12 +36,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Colorize
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -62,9 +61,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassPillButton
 import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
 import ir.coffevista.vista_native.features.stories.ui.canvas.StoryStage
+import ir.coffevista.vista_native.features.stories.ui.components.StoryWedgeSlider
 import ir.coffevista.vista_native.features.stories.ui.render.LocalStoryDominantColors
+import ir.coffevista.vista_native.features.stories.ui.render.RdpStrokeSimplifier
 import ir.coffevista.vista_native.features.stories.ui.render.StoryBrush
 import ir.coffevista.vista_native.features.stories.ui.render.StoryDrawingLayer
 import ir.coffevista.vista_native.features.stories.ui.render.StoryPalette
@@ -88,6 +90,12 @@ internal fun StoryDrawingEditorOverlay(
     var selectedBrush by remember { mutableStateOf(StoryBrush.Pen) }
     var selectedColor by remember { mutableStateOf(Color.White) }
     var selectedWidth by remember { mutableFloatStateOf(8f) }
+
+    val strokeBytes by remember {
+        derivedStateOf { RdpStrokeSimplifier.estimateDrawingPayloadBytes(strokes) }
+    }
+    val nearPayloadCap = strokeBytes >= RdpStrokeSimplifier.SOFT_WARNING_BYTES
+    val overPayloadCap = strokeBytes > RdpStrokeSimplifier.MAX_PAYLOAD_BYTES
 
     var isEyedropperActive by remember { mutableStateOf(false) }
     var eyedropperNormPos by remember { mutableStateOf(Offset(0.5f, 0.5f)) }
@@ -349,6 +357,48 @@ internal fun StoryDrawingEditorOverlay(
             }
         }
 
+        // Leading-edge vertical tapered wedge slider for brush stroke width
+        StoryWedgeSlider(
+            value = selectedWidth,
+            valueRange = 2f..32f,
+            onValueChange = { selectedWidth = it },
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = 10.dp),
+        )
+
+        // Soft / Hard payload budget warning pill (32 KB video JSON cap)
+        if (nearPayloadCap) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 60.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        if (overPayloadCap) VistaBrandColors.Coral.copy(alpha = 0.92f)
+                        else Color(0xD91A1D28),
+                    )
+                    .border(
+                        width = 0.9.dp,
+                        color = if (overPayloadCap) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.22f),
+                        shape = RoundedCornerShape(50),
+                    )
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = if (overPayloadCap) {
+                        "حجم نقاشی از سقف ۳۲ کیلوبایت بیشتر شد"
+                    } else {
+                        "حجم نقاشی به سقف مجاز نزدیک است"
+                    },
+                    color = Color.White,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+
         // Bottom Glassmorphic Brush Studio Panel
         Column(
             modifier = Modifier
@@ -366,56 +416,32 @@ internal fun StoryDrawingEditorOverlay(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                BrushTypeChip(
+                BrushModePill(
                     label = "قلم",
                     icon = Icons.Default.Edit,
                     selected = selectedBrush == StoryBrush.Pen,
                     onClick = { selectedBrush = StoryBrush.Pen },
                 )
-                BrushTypeChip(
+                BrushModePill(
                     label = "نئون",
                     icon = Icons.Default.Bolt,
                     selected = selectedBrush == StoryBrush.Neon,
                     onClick = { selectedBrush = StoryBrush.Neon },
                 )
-                BrushTypeChip(
+                BrushModePill(
                     label = "ماژیک",
                     icon = Icons.Default.Brush,
                     selected = selectedBrush == StoryBrush.Marker,
                     onClick = { selectedBrush = StoryBrush.Marker },
                 )
-                BrushTypeChip(
+                BrushModePill(
                     label = "پاک‌کن",
                     icon = Icons.Default.AutoFixNormal,
                     selected = selectedBrush == StoryBrush.Eraser,
                     onClick = { selectedBrush = StoryBrush.Eraser },
-                )
-            }
-
-            Spacer(Modifier.height(6.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                StrokeWidthChip(
-                    label = "نازک",
-                    selected = selectedWidth == 4f,
-                    onClick = { selectedWidth = 4f },
-                )
-                StrokeWidthChip(
-                    label = "متوسط",
-                    selected = selectedWidth == 10f,
-                    onClick = { selectedWidth = 10f },
-                )
-                StrokeWidthChip(
-                    label = "ضخیم",
-                    selected = selectedWidth == 22f,
-                    onClick = { selectedWidth = 22f },
                 )
             }
 
@@ -451,47 +477,17 @@ internal fun StoryDrawingEditorOverlay(
 }
 
 @Composable
-private fun BrushTypeChip(
+private fun BrushModePill(
     label: String,
     icon: ImageVector,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    FilterChip(
+    VistaGlassPillButton(
+        text = label,
+        icon = icon,
         selected = selected,
+        accentColor = VistaBrandColors.ViuBlueDeep,
         onClick = onClick,
-        leadingIcon = {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-        },
-        label = { Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold) },
-        colors = FilterChipDefaults.filterChipColors(
-            containerColor = Color.Transparent,
-            selectedContainerColor = VistaBrandColors.ViuBlueDeep,
-            labelColor = Color.White,
-            selectedLabelColor = Color.White,
-            iconColor = Color.White,
-            selectedLeadingIconColor = Color.White,
-        ),
-        shape = RoundedCornerShape(14.dp),
-    )
-}
-
-@Composable
-private fun StrokeWidthChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    FilterChip(
-        selected = selected,
-        onClick = onClick,
-        label = { Text(label, fontSize = 11.sp) },
-        colors = FilterChipDefaults.filterChipColors(
-            containerColor = Color.Transparent,
-            selectedContainerColor = Color.White.copy(alpha = 0.25f),
-            labelColor = Color.White,
-            selectedLabelColor = Color.White,
-        ),
-        shape = RoundedCornerShape(12.dp),
     )
 }

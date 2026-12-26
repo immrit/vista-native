@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -54,6 +56,11 @@ class StoryUploadWorker @AssistedInject constructor(
     override suspend fun doWork(): Result {
         val uploadedObjectKeys = mutableListOf<String>()
         var temporaryVideoToDelete: File? = null
+        val uploadId = inputData.getString(KEY_UPLOAD_ID) ?: id.toString()
+        val bakedCount = inputData.getInt(KEY_BAKED_COUNT, 0)
+        val isVideoForLog = inputData.getBoolean(KEY_IS_VIDEO, false)
+        val mediaTypeForLog = if (isVideoForLog) "video" else "image"
+        var liveCountForLog = 0
 
         return try {
             val userId = inputData.getString(KEY_USER_ID)
@@ -122,6 +129,7 @@ class StoryUploadWorker @AssistedInject constructor(
                     emptyList()
                 }
             }.getOrDefault(emptyList())
+            liveCountForLog = elements.count { it.type != "media_transform" }
 
             // 1. Upload local music track if provided
             var uploadedMusicRemoteUrl: String? = null
@@ -137,9 +145,11 @@ class StoryUploadWorker @AssistedInject constructor(
                 (effectiveMusicUrl.startsWith("content://", ignoreCase = true) ||
                     effectiveMusicUrl.startsWith("file://", ignoreCase = true))
             ) {
+                val musicStageStart = SystemClock.elapsedRealtime()
                 val musicUri = Uri.parse(effectiveMusicUrl)
                 if (!StorySecurityGuard.isSafeReadableMediaUri(context, musicUri)) {
-                    cleanupOrphanFiles(uploadedObjectKeys)
+                    logStage("upload_music", uploadId, mediaTypeForLog, bakedCount, liveCountForLog, SystemClock.elapsedRealtime() - musicStageStart, errorCode = "UNSAFE_MUSIC_URI")
+                    cleanupOrphanFiles(uploadedObjectKeys, uploadId, mediaTypeForLog, bakedCount, liveCountForLog)
                     return Result.failure(workDataOf(KEY_ERROR to "دسترسی به فایل موزیک مجاز نیست"))
                 }
                 updateProgressState(0.12f, "در حال پردازش و آپلود موزیک انتخابی…")
@@ -168,6 +178,7 @@ class StoryUploadWorker @AssistedInject constructor(
                 }
                 uploadedObjectKeys.add(audioUploaded.objectKey)
                 uploadedMusicRemoteUrl = audioUploaded.url
+                logStage("upload_music", uploadId, mediaTypeForLog, bakedCount, liveCountForLog, SystemClock.elapsedRealtime() - musicStageStart)
                 if (audioUploaded.wasTrimmed) {
                     musicStartMs = 0
                     musicEndMs = 0
@@ -184,7 +195,7 @@ class StoryUploadWorker @AssistedInject constructor(
                 }
             }
 
-            // 2. Upload photo cutout elements if local URI
+            // 2. Upload photo cutout elements if local URI (baked cutouts are already stripped upstream)
             val uploadedElements = elements.map { element ->
                 when (element.type) {
                     "photo" -> {
@@ -192,8 +203,10 @@ class StoryUploadWorker @AssistedInject constructor(
                         if (rawUriStr.startsWith("content://", ignoreCase = true) ||
                             rawUriStr.startsWith("file://", ignoreCase = true)
                         ) {
+                            val cutoutStageStart = SystemClock.elapsedRealtime()
                             val cutoutUri = Uri.parse(rawUriStr)
                             if (!StorySecurityGuard.isSafeReadableMediaUri(context, cutoutUri)) {
+                                logStage("upload_cutout", uploadId, mediaTypeForLog, bakedCount, liveCountForLog, SystemClock.elapsedRealtime() - cutoutStageStart, errorCode = "UNSAFE_CUTOUT_URI")
                                 throw SecurityException("دسترسی به فایل برش تصویر مجاز نیست")
                             }
                             updateProgressState(0.40f, "در حال آپلود برش تصویر…")
@@ -203,6 +216,7 @@ class StoryUploadWorker @AssistedInject constructor(
                                 uploader.uploadImage(userId, cutoutUri)
                             }
                             uploadedObjectKeys.add(cutoutRes.objectKey)
+                            logStage("upload_cutout", uploadId, mediaTypeForLog, bakedCount, liveCountForLog, SystemClock.elapsedRealtime() - cutoutStageStart)
                             element.copy(content = cutoutRes.url)
                         } else {
                             element
@@ -230,13 +244,14 @@ class StoryUploadWorker @AssistedInject constructor(
                 }
             }
 
-            // 3. Upload Primary Media
+            // 3. Upload Primary Media (no worker-side rasterize stage)
             if (!isOwnerSessionStillActive(userId)) {
-                cleanupOrphanFiles(uploadedObjectKeys)
+                cleanupOrphanFiles(uploadedObjectKeys, uploadId, mediaTypeForLog, bakedCount, liveCountForLog)
                 return Result.failure(workDataOf(KEY_ERROR to "نشست کاربری تغییر کرده است"))
             }
             val baseProgressOffset = if (uploadedMusicRemoteUrl != null) 0.40f else 0.15f
             val baseProgressSpan = if (uploadedMusicRemoteUrl != null) 0.48f else 0.65f
+            val primaryStageStart = SystemClock.elapsedRealtime()
 
             val uploadResult = if (isVideo) {
                 updateProgressState(baseProgressOffset, "در حال آپلود ویدیو…")
@@ -302,6 +317,7 @@ class StoryUploadWorker @AssistedInject constructor(
                 uploadedObjectKeys.add(res.objectKey)
                 res
             }
+            logStage("upload_primary", uploadId, mediaTypeForLog, bakedCount, liveCountForLog, SystemClock.elapsedRealtime() - primaryStageStart)
 
             // 4. Create Story API call
             updateProgressState(0.92f, "در حال انتشار استوری…")
@@ -360,13 +376,15 @@ class StoryUploadWorker @AssistedInject constructor(
 
             // Final account-ownership gate right before publishing to backend
             if (!isOwnerSessionStillActive(userId)) {
-                cleanupOrphanFiles(uploadedObjectKeys)
+                cleanupOrphanFiles(uploadedObjectKeys, uploadId, mediaTypeForLog, bakedCount, liveCountForLog)
                 temporaryVideoToDelete?.delete()
                 return Result.failure(workDataOf(KEY_ERROR to "نشست کاربری تغییر کرده است"))
             }
 
+            val createStageStart = SystemClock.elapsedRealtime()
             val createRes = repository.createStory(createReq)
             if (createRes.isSuccess) {
+                logStage("create_story", uploadId, mediaTypeForLog, bakedCount, liveCountForLog, SystemClock.elapsedRealtime() - createStageStart)
                 val createdStory = createRes.getOrNull()
                 temporaryVideoToDelete?.delete()
                 if (safeMediaFile != null) {
@@ -390,16 +408,39 @@ class StoryUploadWorker @AssistedInject constructor(
                     )
                 )
             } else {
-                val err = createRes.exceptionOrNull()?.message ?: "خطا در ایجاد استوری"
-                cleanupOrphanFiles(uploadedObjectKeys)
+                val errEx = createRes.exceptionOrNull()
+                val err = errEx?.message ?: "خطا در ایجاد استوری"
+                val httpStatus = (errEx as? retrofit2.HttpException)?.code()
+                logStage(
+                    "create_story",
+                    uploadId,
+                    mediaTypeForLog,
+                    bakedCount,
+                    liveCountForLog,
+                    SystemClock.elapsedRealtime() - createStageStart,
+                    errorCode = errEx?.javaClass?.simpleName,
+                    httpStatus = httpStatus,
+                )
+                cleanupOrphanFiles(uploadedObjectKeys, uploadId, mediaTypeForLog, bakedCount, liveCountForLog)
                 // Preserve local media and music cache files so StoryUploadManager.retry() can re-read them
                 Result.failure(workDataOf(KEY_ERROR to err))
             }
         } catch (e: CancellationException) {
-            cleanupOrphanFiles(uploadedObjectKeys)
+            cleanupOrphanFiles(uploadedObjectKeys, uploadId, mediaTypeForLog, bakedCount, liveCountForLog)
             throw e
         } catch (e: Exception) {
-            cleanupOrphanFiles(uploadedObjectKeys)
+            val httpStatus = (e as? retrofit2.HttpException)?.code()
+            logStage(
+                "upload_error",
+                uploadId,
+                mediaTypeForLog,
+                bakedCount,
+                liveCountForLog,
+                0L,
+                errorCode = e.javaClass.simpleName,
+                httpStatus = httpStatus,
+            )
+            cleanupOrphanFiles(uploadedObjectKeys, uploadId, mediaTypeForLog, bakedCount, liveCountForLog)
             // Preserve local files on error for retry
             Result.failure(workDataOf(KEY_ERROR to e.toUserFriendlyUploadError("خطا در انتشار استوری")))
         } finally {
@@ -494,18 +535,60 @@ class StoryUploadWorker @AssistedInject constructor(
         }
     }
 
-    private suspend fun cleanupOrphanFiles(keys: List<String>) {
+    private suspend fun cleanupOrphanFiles(
+        keys: List<String>,
+        uploadId: String,
+        mediaType: String,
+        bakedCount: Int,
+        liveCount: Int,
+    ) {
+        if (keys.isEmpty()) return
+        val startMs = SystemClock.elapsedRealtime()
         keys.forEach { key ->
             runCatching { uploader.deleteUpload(key) }
         }
+        logStage(
+            stage = "cleanup_orphan",
+            uploadId = uploadId,
+            mediaType = mediaType,
+            bakedCount = bakedCount,
+            liveCount = liveCount,
+            durationMs = SystemClock.elapsedRealtime() - startMs,
+        )
+    }
+
+    private fun logStage(
+        stage: String,
+        uploadId: String,
+        mediaType: String,
+        bakedCount: Int,
+        liveCount: Int,
+        durationMs: Long,
+        errorCode: String? = null,
+        httpStatus: Int? = null,
+    ) {
+        val msg = buildString {
+            append("stage=").append(stage)
+            append(" uploadId=").append(uploadId)
+            append(" mediaType=").append(mediaType)
+            append(" bakedCount=").append(bakedCount)
+            append(" liveCount=").append(liveCount)
+            append(" durationMs=").append(durationMs)
+            if (!errorCode.isNullOrBlank()) append(" errorCode=").append(errorCode)
+            if (httpStatus != null) append(" httpStatus=").append(httpStatus)
+        }
+        Log.i(TELEMETRY_TAG, msg)
     }
 
     companion object {
+        private const val TELEMETRY_TAG = "StoryUploadTelemetry"
         const val WORK_NAME = "ir.coffevista.vista_native.STORY_UPLOAD"
         const val WORK_TAG = "story_upload_worker"
         const val CHANNEL_ID = "story_uploads"
         const val NOTIFICATION_ID = 4002
 
+        const val KEY_UPLOAD_ID = "upload_id"
+        const val KEY_BAKED_COUNT = "baked_count"
         const val KEY_USER_ID = "user_id"
         const val KEY_MEDIA_PATH = "media_path"
         const val KEY_MEDIA_URI = "media_uri"

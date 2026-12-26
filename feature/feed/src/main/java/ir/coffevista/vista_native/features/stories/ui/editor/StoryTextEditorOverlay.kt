@@ -2,13 +2,11 @@ package ir.coffevista.vista_native.features.stories.ui.editor
 
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -37,13 +35,12 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Colorize
 import androidx.compose.material.icons.filled.FormatAlignCenter
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -57,7 +54,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -70,7 +66,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassPillButton
 import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
+import ir.coffevista.vista_native.features.stories.ui.components.StoryWedgeSlider
 import ir.coffevista.vista_native.features.stories.ui.render.LocalStoryDominantColors
 import ir.coffevista.vista_native.features.stories.ui.render.StoryFontStyle
 import ir.coffevista.vista_native.features.stories.ui.render.StoryPalette
@@ -108,12 +106,20 @@ internal fun StoryTextEditorOverlay(
     var selectedGradient by remember(initialSpec) { mutableStateOf(initialSpec.gradient) }
     var fontSize by remember(initialSpec) { mutableFloatStateOf(initialSpec.fontSize) }
 
-    var isDraggingVerticalSlider by remember { mutableStateOf(false) }
-
-    // Live Canvas Eyedropper Loupe state
+    // Live Canvas Eyedropper Loupe state (samples from a single downscaled <=270x480 snapshot)
     var isEyedropperActive by remember { mutableStateOf(false) }
     var eyedropperNormPos by remember { mutableStateOf(Offset(0.5f, 0.45f)) }
     val dominantColors = LocalStoryDominantColors.current
+    val eyedropperSnapshot = remember(isEyedropperActive, referenceBitmap) {
+        if (isEyedropperActive) createEyedropperSnapshot(referenceBitmap) else null
+    }
+    DisposableEffect(eyedropperSnapshot, referenceBitmap) {
+        onDispose {
+            if (eyedropperSnapshot != null && eyedropperSnapshot !== referenceBitmap && !eyedropperSnapshot.isRecycled) {
+                eyedropperSnapshot.recycle()
+            }
+        }
+    }
 
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -330,77 +336,26 @@ internal fun StoryTextEditorOverlay(
         }
 
         // Vertical Wedge Font-Size Slider on Screen Edge (expands width on drag)
-        val sliderWidth by animateDpAsState(
-            targetValue = if (isDraggingVerticalSlider) 30.dp else 16.dp,
-            label = "vertical_slider_width",
-        )
-        Box(
+        StoryWedgeSlider(
+            value = fontSize,
+            valueRange = StoryTextSpec.MinFontSize..StoryTextSpec.MaxFontSize,
+            onValueChange = { fontSize = it },
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .padding(end = 10.dp)
-                .width(sliderWidth)
-                .height(210.dp)
-                .pointerInput(Unit) {
-                    detectVerticalDragGestures(
-                        onDragStart = { offset ->
-                            isDraggingVerticalSlider = true
-                            val norm = 1f - (offset.y / size.height.toFloat()).coerceIn(0f, 1f)
-                            fontSize = StoryTextSpec.MinFontSize +
-                                norm * (StoryTextSpec.MaxFontSize - StoryTextSpec.MinFontSize)
-                        },
-                        onVerticalDrag = { change, _ ->
-                            change.consume()
-                            val norm = 1f - (change.position.y / size.height.toFloat()).coerceIn(0f, 1f)
-                            fontSize = StoryTextSpec.MinFontSize +
-                                norm * (StoryTextSpec.MaxFontSize - StoryTextSpec.MinFontSize)
-                        },
-                        onDragEnd = { isDraggingVerticalSlider = false },
-                        onDragCancel = { isDraggingVerticalSlider = false },
-                    )
-                },
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                val topHalfW = w * 0.44f
-                val botHalfW = w * 0.12f
-                val cx = w * 0.5f
-                val wedgePath = Path().apply {
-                    moveTo(cx - topHalfW, 0f)
-                    lineTo(cx + topHalfW, 0f)
-                    lineTo(cx + botHalfW, h)
-                    lineTo(cx - botHalfW, h)
-                    close()
-                }
-                drawPath(wedgePath, color = Color.White.copy(alpha = 0.26f))
-
-                val fraction = ((fontSize - StoryTextSpec.MinFontSize) /
-                    (StoryTextSpec.MaxFontSize - StoryTextSpec.MinFontSize)).coerceIn(0f, 1f)
-                val thumbY = h * (1f - fraction)
-                drawLine(
-                    color = Color.White,
-                    start = Offset(cx, h),
-                    end = Offset(cx, thumbY),
-                    strokeWidth = 3.dp.toPx(),
-                )
-                drawCircle(
-                    color = Color.White,
-                    radius = if (isDraggingVerticalSlider) 9.5.dp.toPx() else 7.dp.toPx(),
-                    center = Offset(cx, thumbY),
-                )
-            }
-        }
+                .padding(end = 10.dp),
+        )
 
         // Live Canvas Eyedropper Magnifying Loupe Overlay (LTR pixel space)
         if (isEyedropperActive) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 val density = LocalDensity.current
                 val loupeRadiusPx = with(density) { 38.dp.toPx() }
-                val currentSampledColor = remember(eyedropperNormPos, referenceBitmap, dominantColors) {
+                val activeSampleBitmap = eyedropperSnapshot
+                val currentSampledColor = remember(eyedropperNormPos, activeSampleBitmap, dominantColors) {
                     sampleColorAtNormalizedPoint(
                         normX = eyedropperNormPos.x,
                         normY = eyedropperNormPos.y,
-                        bitmap = referenceBitmap,
+                        bitmap = activeSampleBitmap,
                         dominantTop = dominantColors.topColor,
                         dominantBottom = dominantColors.bottomColor,
                     )
@@ -409,7 +364,7 @@ internal fun StoryTextEditorOverlay(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(referenceBitmap, dominantColors) {
+                        .pointerInput(activeSampleBitmap, dominantColors) {
                             detectDragGestures(
                                 onDragStart = { offset ->
                                     eyedropperNormPos = Offset(
@@ -420,7 +375,7 @@ internal fun StoryTextEditorOverlay(
                                         sampleColorAtNormalizedPoint(
                                             eyedropperNormPos.x,
                                             eyedropperNormPos.y,
-                                            referenceBitmap,
+                                            activeSampleBitmap,
                                             dominantColors.topColor,
                                             dominantColors.bottomColor,
                                         ),
@@ -436,7 +391,7 @@ internal fun StoryTextEditorOverlay(
                                         sampleColorAtNormalizedPoint(
                                             eyedropperNormPos.x,
                                             eyedropperNormPos.y,
-                                            referenceBitmap,
+                                            activeSampleBitmap,
                                             dominantColors.topColor,
                                             dominantColors.bottomColor,
                                         ),
@@ -563,6 +518,19 @@ internal fun StoryTextEditorOverlay(
     }
 }
 
+internal fun createEyedropperSnapshot(
+    source: Bitmap?,
+    maxWidth: Int = 270,
+    maxHeight: Int = 480,
+): Bitmap? {
+    if (source == null || source.isRecycled || source.width <= 0 || source.height <= 0) return null
+    if (source.width <= maxWidth && source.height <= maxHeight) return source
+    val scale = minOf(maxWidth.toFloat() / source.width, maxHeight.toFloat() / source.height)
+    val dstW = (source.width * scale).roundToInt().coerceAtLeast(1)
+    val dstH = (source.height * scale).roundToInt().coerceAtLeast(1)
+    return runCatching { Bitmap.createScaledBitmap(source, dstW, dstH, true) }.getOrNull()
+}
+
 internal fun sampleColorAtNormalizedPoint(
     normX: Float,
     normY: Float,
@@ -584,22 +552,10 @@ private fun FontStyleItem(
     isSelected: Boolean,
     onClick: () -> Unit,
 ) {
-    FilterChip(
+    VistaGlassPillButton(
+        text = style.label,
         selected = isSelected,
+        accentColor = Color.White,
         onClick = onClick,
-        label = {
-            Text(
-                text = style.label,
-                color = if (isSelected) Color(0xFF111318) else Color.White,
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-            )
-        },
-        colors = FilterChipDefaults.filterChipColors(
-            containerColor = Color.White.copy(alpha = 0.16f),
-            selectedContainerColor = Color.White,
-        ),
-        border = null,
-        shape = RoundedCornerShape(18.dp),
     )
 }

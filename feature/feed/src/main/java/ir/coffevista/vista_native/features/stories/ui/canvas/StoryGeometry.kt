@@ -24,6 +24,9 @@ internal object StoryStageSpec {
     const val MinScale = 0.25f
     const val MaxScale = 6f
 
+    /** Minimum interactive touch target size in canonical reference units (360x640 stage). */
+    const val MinTouchTargetUnits = 44f
+
     /** Horizontal safe margin in reference units (element edges magnetise to it). */
     const val SideMargin = 24f
 
@@ -50,6 +53,34 @@ data class StoryTransform(
 internal data class StageSize(val width: Float, val height: Float) {
     /** Pixels per reference unit. */
     val unit: Float get() = width / StoryStageSpec.RefWidth
+
+    /** Half-extent in pixels enforcing the minimum canonical 44-unit touch target. */
+    val minTouchHalfPx: Float get() = (StoryStageSpec.MinTouchTargetUnits * 0.5f) * unit
+}
+
+/** Classifies whether a story element can be baked into a photo JPEG or must stay live. */
+enum class LayerRenderMode {
+    STATIC_BAKEABLE,
+    ALWAYS_LIVE_INTERACTIVE,
+}
+
+/**
+ * Splits elements into `(toBakeBottomPrefix, toKeepLive)` while preserving exact author Z-order.
+ * Only the maximal contiguous bottom prefix of [LayerRenderMode.STATIC_BAKEABLE] elements below
+ * the lowest [LayerRenderMode.ALWAYS_LIVE_INTERACTIVE] element (or `media_transform`) is baked;
+ * any static element placed above a live element stays in `toKeepLive`.
+ */
+internal fun partitionForPhotoExport(
+    elements: List<StoryElement>,
+    renderModeOf: (StoryElement) -> LayerRenderMode,
+): Pair<List<StoryElement>, List<StoryElement>> {
+    val splitIndex = elements.indexOfFirst { element ->
+        element.type == "media_transform" || renderModeOf(element) == LayerRenderMode.ALWAYS_LIVE_INTERACTIVE
+    }
+    if (splitIndex == -1) {
+        return elements to emptyList()
+    }
+    return elements.subList(0, splitIndex).toList() to elements.subList(splitIndex, elements.size).toList()
 }
 
 // ---------------------------------------------------------------------------------------------
