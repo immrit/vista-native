@@ -25,6 +25,10 @@ object InternalNetworkModule {
     @Singleton
     @BootstrapApi
     fun provideBootstrapClient(): OkHttpClient = baseClientBuilder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .writeTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(18, TimeUnit.SECONDS)
         .proxy(Proxy.NO_PROXY)
         .followRedirects(false)
         .followSslRedirects(false)
@@ -90,9 +94,11 @@ object InternalNetworkModule {
     }
 
     private fun baseClientBuilder(): OkHttpClient.Builder = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(40, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(25, TimeUnit.SECONDS)
+        // Kept generous because @ExternalMedia serves large file downloads and video streaming;
+        // API metadata and bootstrap clients apply tighter per-client timeouts.
         .callTimeout(50, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .addInterceptor(BoundedRetryInterceptor())

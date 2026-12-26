@@ -309,6 +309,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
@@ -320,6 +322,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.shadow
@@ -334,6 +337,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import ir.coffevista.vista_native.core.designsystem.motion.vistaPressScale
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
@@ -2041,39 +2045,57 @@ fun MessageDetailScreen(
     val composerHostView = LocalView.current
 
     var composerPanelHeightDp by remember(configuration.screenHeightDp, isLandscape) {
-        mutableFloatStateOf(KeyboardHeightStore.getKeyboardHeightDp(context, isLandscape, screenHeightDp))
+        val stored = KeyboardHeightStore.getKeyboardHeightDp(context, isLandscape, screenHeightDp)
+        val initial = if (stored > 0f) stored else 280f
+        mutableFloatStateOf(initial.coerceIn(220f, (screenHeightDp * 0.55f).coerceAtLeast(220f)))
     }
 
-    val imeBottomPx = WindowInsets.ime.getBottom(density)
-    val navBottomPx = WindowInsets.navigationBars.getBottom(density)
-    val imeBottomDp = with(density) { imeBottomPx.toDp() }
-    val navBottomDp = with(density) { navBottomPx.toDp() }
-    val isImeVisible = WindowInsets.isImeVisible
-
-    // Track peak resting keyboard height while IME is open.
-    // Avoids capturing intermediate opening or closing animation frames.
-    var peakImeHeightDp by remember { mutableFloatStateOf(0f) }
-    val isImeOpen = isImeVisible || imeBottomDp.value >= 160f
-
-    LaunchedEffect(isImeOpen, imeBottomDp.value) {
-        val currentDp = imeBottomDp.value
-        if (isImeOpen) {
-            if (currentDp > peakImeHeightDp) {
-                peakImeHeightDp = currentDp
+    // Isolated IME insets holder driven by Compose's own WindowInsets state (ime, navigationBars,
+    // imeAnimationTarget) read ONLY inside snapshotFlow — NEVER installing ViewCompat listeners on
+    // LocalView.current (which would overwrite Compose's WindowInsetsHolder InsetsListener and break
+    // edge-to-edge on dispose). Intermediate frames are read ONLY in graphicsLayer/draw lambdas.
+    val imeState = remember { ChatImeInsetsState() }
+    val imeInsets = WindowInsets.ime
+    val navInsets = WindowInsets.navigationBars
+    val imeTargetInsets = WindowInsets.imeAnimationTarget
+    LaunchedEffect(imeState, density, imeInsets, navInsets, imeTargetInsets) {
+        snapshotFlow {
+            val imePx = imeInsets.getBottom(density).toFloat()
+            val navPx = navInsets.getBottom(density).toFloat()
+            val targetPx = imeTargetInsets.getBottom(density).toFloat()
+            val isAnimating = imePx != targetPx
+            Triple(imePx, navPx, isAnimating)
+        }
+            .distinctUntilChanged()
+            .collect { (imePx, navPx, isAnimating) ->
+                if (isAnimating) {
+                    imeState.onAnimationFrame(imePx = imePx, navPx = navPx)
+                } else {
+                    imeState.onApplySettledInsets(imePx = imePx, navPx = navPx)
+                }
             }
-            if (currentDp >= 160f && currentDp >= (peakImeHeightDp - 1f)) {
-                kotlinx.coroutines.delay(80)
-                if (isImeOpen && imeBottomDp.value >= (peakImeHeightDp - 2f)) {
-                    val finalVal = maxOf(imeBottomDp.value, peakImeHeightDp)
-                    composerPanelHeightDp = finalVal
-                    KeyboardHeightStore.saveKeyboardHeightDp(context, isLandscape, finalVal, screenHeightDp)
+    }
+
+    val maxPanelHeightDp = (screenHeightDp * 0.55f).coerceAtLeast(220f)
+    LaunchedEffect(imeState, isLandscape, screenHeightDp, density) {
+        snapshotFlow {
+            Triple(
+                imeState.isImeAnimatingState.value,
+                imeState.imeBottomPxState.floatValue,
+                imeState.isImeVisibleState.value,
+            )
+        }.collect { (animating, imePx, visible) ->
+            if (!animating && visible) {
+                val heightDp = imePx / density.density
+                if (heightDp >= 160f) {
+                    val clamped = heightDp.coerceIn(220f, maxPanelHeightDp)
+                    composerPanelHeightDp = clamped
+                    KeyboardHeightStore.saveKeyboardHeightDp(context, isLandscape, clamped, screenHeightDp)
                     if (emojiPanelVisible) {
                         emojiPanelVisible = false
                     }
                 }
             }
-        } else {
-            peakImeHeightDp = 0f
         }
     }
 
@@ -2157,10 +2179,15 @@ fun MessageDetailScreen(
     var searchResultIndex by rememberSaveable { mutableStateOf(0) }
     var memoryVaultVisible by rememberSaveable { mutableStateOf(false) }
     var highlightedMessageKey by remember(state.conversationId) { mutableStateOf<String?>(null) }
+    val jumpHighlightAlpha = remember(state.conversationId) { androidx.compose.animation.core.Animatable(0f) }
     LaunchedEffect(highlightedMessageKey) {
         if (highlightedMessageKey != null) {
-            kotlinx.coroutines.delay(1150)
+            jumpHighlightAlpha.snapTo(1f)
+            kotlinx.coroutines.delay(790)
+            jumpHighlightAlpha.animateTo(0f, animationSpec = tween(durationMillis = 360))
             highlightedMessageKey = null
+        } else {
+            jumpHighlightAlpha.snapTo(0f)
         }
     }
     val memoryDismissStore = remember(context) { ChatMemoryDismissStore(context) }
@@ -2532,6 +2559,45 @@ fun MessageDetailScreen(
         }
     }
 
+    val lockConv = state.conversation
+    val lockGateStatus = lockConv?.requestStatus?.trim()?.lowercase()
+    val lockGateReason = lockConv?.lockReason?.trim()?.lowercase()
+    val lockIsGroupConv = lockConv?.type == ConversationType.GROUP
+    val isLockedComposer = !lockIsGroupConv && lockConv != null && (
+        lockGateReason == "recipient_decision_required" ||
+            (lockConv.isMessageRequest && (lockGateStatus == null || lockGateStatus == "pending")) ||
+            (lockGateStatus == "pending" && !lockConv.initiatorUserId.isNullOrBlank() &&
+                !lockConv.initiatorUserId.equals(lockConv.accountId, ignoreCase = true)) ||
+            lockGateReason == "waiting_recipient_approval" ||
+            (lockGateStatus == "pending" && !lockConv.canSendMessage &&
+                lockConv.initiatorUserId.equals(lockConv.accountId, ignoreCase = true)) ||
+            lockGateReason in setOf("request_rejected", "request_blocked", "request_cancelled") ||
+            lockGateStatus in setOf("rejected", "blocked", "cancelled")
+        )
+    val panelHeightDp = composerPanelHeightDp.coerceIn(220f, maxPanelHeightDp).dp
+    val panelHeightPx = with(density) { panelHeightDp.toPx() }
+    val overlayLiftProvider: () -> Float = remember(imeState, emojiPanelVisible, isLockedComposer, panelHeightPx) {
+        {
+            val baseSlotPx = if (emojiPanelVisible && !isLockedComposer) {
+                panelHeightPx
+            } else {
+                imeState.navBottomPxState.floatValue
+            }
+            maxOf(baseSlotPx, imeState.imeBottomPxState.floatValue)
+        }
+    }
+    val composerChromeLiftProvider: () -> Float = remember(imeState, emojiPanelVisible, isLockedComposer, panelHeightPx) {
+        {
+            if (emojiPanelVisible && !isLockedComposer) {
+                // BottomInsetSlot already occupies panelHeightPx beneath ComposerGlassHost,
+                // so only lift by any excess IME height to avoid double-stacking on API 24–29.
+                (imeState.imeBottomPxState.floatValue - panelHeightPx).coerceAtLeast(0f)
+            } else {
+                maxOf(imeState.navBottomPxState.floatValue, imeState.imeBottomPxState.floatValue)
+            }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -2545,10 +2611,10 @@ fun MessageDetailScreen(
         val unreadWindow = remember(state.messages) { unreadMessageWindow(state.messages) }
         val floatingDateEpochMillis by remember(displayedRenderItems, listState) {
             derivedStateOf {
-                val visibleIndices = listState.layoutInfo.visibleItemsInfo.map { it.index }
                 visibleMessageDateEpochMillis(
                     renderItems = displayedRenderItems,
-                    visibleIndices = visibleIndices.ifEmpty { listOf(listState.firstVisibleItemIndex) },
+                    visibleItemsInfo = listState.layoutInfo.visibleItemsInfo,
+                    fallbackFirstVisibleItemIndex = listState.firstVisibleItemIndex,
                 )
             }
         }
@@ -2669,14 +2735,32 @@ fun MessageDetailScreen(
                         }
                     }
                     else -> LazyColumn(
-                        modifier = Modifier.fillMaxSize().testTag("chat-message-list").then(dragSelectModifier),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("chat-message-list")
+                            .graphicsLayer {
+                                val panelVisible = emojiPanelVisible && !isLockedComposer
+                                val baseSlotPx = if (panelVisible) {
+                                    panelHeightPx
+                                } else {
+                                    imeState.navBottomPxState.floatValue
+                                }
+                                val settledPaddingExtraPx = imeState.settledBottomImeExtraPx(baseSlotPx)
+                                val liveOffsetPx = (imeState.imeBottomPxState.floatValue - baseSlotPx).coerceAtLeast(0f)
+                                translationY = -(liveOffsetPx - settledPaddingExtraPx)
+                            }
+                            .then(dragSelectModifier),
                         state = listState,
                         reverseLayout = true,
                         contentPadding = PaddingValues(
                             start = 6.dp,
                             end = 6.dp,
                             top = effectiveTopPadding + 6.dp,
-                            bottom = composerHeightDp + 6.dp,
+                            bottom = composerHeightDp + with(density) {
+                                val panelVisible = emojiPanelVisible && !isLockedComposer
+                                val baseSlotPx = if (panelVisible) panelHeightPx else imeState.settledNavBottomPxState.floatValue
+                                maxOf(baseSlotPx, imeState.settledImeBottomPxState.floatValue).toDp()
+                            } + 6.dp,
                         ),
                     ) {
                         itemsIndexed(
@@ -2692,7 +2776,7 @@ fun MessageDetailScreen(
                         ) { _, renderItem ->
                             val message = renderItem.primary
                             val index = renderItem.primaryIndex
-                            val messageKeys = renderItem.messages.map(Message::stableKey)
+                            val messageKeys = renderItem.messageKeys
                             val groupPosition = messageGroupPosition(
                                 messages = displayedMessages,
                                 index = index,
@@ -2731,15 +2815,20 @@ fun MessageDetailScreen(
                             val isFlyingSendTarget = activeSendFlight?.messageKey == message.stableKey || matchesPendingFlight
                             val isJumpHighlighted = highlightedMessageKey != null &&
                                 (message.stableKey == highlightedMessageKey || message.serverId == highlightedMessageKey)
-                            val rowHighlightColor by androidx.compose.animation.animateColorAsState(
-                                targetValue = if (isJumpHighlighted) MaterialTheme.vistaColors.viuBlue.copy(alpha = 0.22f) else Color.Transparent,
-                                animationSpec = tween(durationMillis = 360),
-                                label = "message_jump_highlight",
-                            )
+                            val highlightBaseColor = MaterialTheme.vistaColors.viuBlue
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(rowHighlightColor)
+                                    .then(
+                                        if (isJumpHighlighted) {
+                                            Modifier.drawBehind {
+                                                val a = jumpHighlightAlpha.value * 0.22f
+                                                if (a > 0f) drawRect(highlightBaseColor.copy(alpha = a))
+                                            }
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
                                     .animateItem(
                                         fadeInSpec = null,
                                         fadeOutSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
@@ -3070,14 +3159,27 @@ fun MessageDetailScreen(
                     androidx.compose.animation.AnimatedVisibility(
                         visible = showScrollToBottom && !searchVisible,
                         enter = androidx.compose.animation.scaleIn(
-                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioMediumBouncy),
-                            initialScale = 0.5f,
-                        ) + androidx.compose.animation.fadeIn(tween(160)),
+                            animationSpec = spring(
+                                stiffness = Spring.StiffnessMediumLow,
+                                dampingRatio = Spring.DampingRatioLowBouncy,
+                            ),
+                            initialScale = 0.75f,
+                        ) + androidx.compose.animation.fadeIn(tween(150)),
                         exit = androidx.compose.animation.scaleOut(
                             animationSpec = tween(140),
-                            targetScale = 0.5f,
+                            targetScale = 0.75f,
                         ) + androidx.compose.animation.fadeOut(tween(140)),
-                        modifier = Modifier.padding(end = 12.dp, bottom = 12.dp + composerHeightDp),
+                        modifier = Modifier
+                            .padding(end = 12.dp, bottom = 12.dp + composerHeightDp)
+                            .graphicsLayer {
+                                val panelVisible = emojiPanelVisible && !isLockedComposer
+                                val baseSlotPx = if (panelVisible) {
+                                    panelHeightPx
+                                } else {
+                                    imeState.navBottomPxState.floatValue
+                                }
+                                translationY = -maxOf(baseSlotPx, imeState.imeBottomPxState.floatValue)
+                            },
                     ) {
                         Box(
                             contentAlignment = Alignment.TopEnd,
@@ -3085,6 +3187,7 @@ fun MessageDetailScreen(
                             Box(
                                 modifier = Modifier
                                     .size(42.dp)
+                                    .vistaPressScale(pressedScale = 0.92f)
                                     .vistaGlass(
                                         state = chatGlassState,
                                         shape = CircleShape,
@@ -3131,31 +3234,42 @@ fun MessageDetailScreen(
                         }
                     }
                 }
-            Box(
+            Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth(),
-                contentAlignment = Alignment.BottomCenter,
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                // ComposerGlassHost: vistaGlassHalo wraps ONLY the composer chrome — never the IME
+                // spacer or EmojiPanel — so keyboard motion never expands the blurred region.
                 Box(
                     modifier = Modifier
-                        .matchParentSize()
-                        .vistaGlassHalo(
-                            state = chatGlassState,
-                            isDark = isDarkTheme,
-                            blurRadius = 18.dp,
-                            startOffsetFraction = 0.12f,
-                            maxAlpha = if (isDarkTheme) 0.44f else 0.40f,
-                        ),
-                )
-                Column(
-                    modifier = Modifier
                         .fillMaxWidth()
-                        .onSizeChanged { size ->
-                            val h = with(density) { size.height.toDp() }
-                            if (h != composerHeightDp) composerHeightDp = h
+                        .graphicsLayer {
+                            translationY = -composerChromeLiftProvider()
                         },
+                    contentAlignment = Alignment.BottomCenter,
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .vistaGlassHalo(
+                                state = chatGlassState,
+                                isDark = isDarkTheme,
+                                blurRadius = 18.dp,
+                                startOffsetFraction = 0.12f,
+                                maxAlpha = if (isDarkTheme) 0.44f else 0.40f,
+                                translationOffsetProvider = { Offset(0f, -composerChromeLiftProvider()) },
+                            ),
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onSizeChanged { size ->
+                                val h = with(density) { size.height.toDp() }
+                                if (h != composerHeightDp) composerHeightDp = h
+                            },
+                    ) {
                     val conv = state.conversation
                     val gateStatus = conv?.requestStatus?.trim()?.lowercase()
                     val gateLockReason = conv?.lockReason?.trim()?.lowercase()
@@ -3292,9 +3406,11 @@ fun MessageDetailScreen(
                                 if (emojiPanelVisible) {
                                     composerController.openKeyboard()
                                 } else {
-                                    if (imeBottomDp.value >= 160f) {
-                                        composerPanelHeightDp = imeBottomDp.value
-                                        KeyboardHeightStore.saveKeyboardHeightDp(context, isLandscape, imeBottomDp.value, screenHeightDp)
+                                    val liveImeDp = imeState.imeBottomPxState.floatValue / density.density
+                                    if (liveImeDp >= 160f) {
+                                        val clamped = liveImeDp.coerceIn(220f, maxPanelHeightDp)
+                                        composerPanelHeightDp = clamped
+                                        KeyboardHeightStore.saveKeyboardHeightDp(context, isLandscape, clamped, screenHeightDp)
                                     }
                                     emojiPanelVisible = true
                                     composerController.closeKeyboard()
@@ -3335,14 +3451,16 @@ fun MessageDetailScreen(
                             },
                         )
                     }
-            val currentPanelHeight = composerPanelHeightDp.dp
-
-            if (emojiPanelVisible && !isRecipientDecision && !isWaitingApproval && !isTerminalLocked) {
-                val panelHeight = maxOf(currentPanelHeight, imeBottomDp)
+                }
+            }
+            // BottomInsetSlot lives completely outside vistaGlassHalo so no blur runs behind the
+            // opaque system keyboard or emoji picker panel.
+            if (emojiPanelVisible && !isLockedComposer) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(panelHeight)
+                        .height(panelHeightDp)
+                        .background(MaterialTheme.colorScheme.surface),
                 ) {
                     ChatMediaPickerPanel(
                         modifier = Modifier
@@ -3374,13 +3492,8 @@ fun MessageDetailScreen(
                         },
                     )
                 }
-            } else if (imeBottomDp > 0.dp) {
-                Spacer(Modifier.height(imeBottomDp))
-            } else {
-                Spacer(Modifier.height(navBottomDp))
             }
-                }
-            }
+        }
         }
 
         val inSelectionMode = selectedMessageKeys.isNotEmpty()
@@ -3418,15 +3531,18 @@ fun MessageDetailScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
-                    .onGloballyPositioned { coordinates ->
-                        val h = with(density) { coordinates.size.height.toDp() }
+                    .onSizeChanged { size ->
+                        val h = with(density) { size.height.toDp() }
                         if (h > 0.dp && headerHeightDp != h) {
                             headerHeightDp = h
                         }
                     },
             ) {
                 if (selectedMessageKeys.isNotEmpty()) {
-                    val selectedMessages = state.messages.filter { it.stableKey in selectedMessageKeys }
+                    val selectedKeySet = remember(selectedMessageKeys) { selectedMessageKeys.toSet() }
+                    val selectedMessages = remember(state.messages, selectedKeySet) {
+                        state.messages.filter { it.stableKey in selectedKeySet }
+                    }
                     val secret = state.conversation?.type == ConversationType.SECRET
                     val selectionShape = RoundedCornerShape(24.dp)
                     Surface(
@@ -3996,7 +4112,15 @@ fun MessageDetailScreen(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = composerHeightDp + 10.dp),
+                .padding(bottom = composerHeightDp + 10.dp)
+                .graphicsLayer {
+                    val baseSlotPx = if (emojiPanelVisible && !isLockedComposer) {
+                        panelHeightPx
+                    } else {
+                        imeState.navBottomPxState.floatValue
+                    }
+                    translationY = -maxOf(baseSlotPx, imeState.imeBottomPxState.floatValue)
+                },
         )
         if (autoDeleteDialogVisible) {
             SecretChatAutoDeleteDialog(
@@ -5525,6 +5649,7 @@ private fun MessageBubble(
                 (!isDeleted && message.reactions.isNotEmpty())
             val drawTimeOverMedia = isVisualMediaBubble && !hasFooterBelowMedia && !message.isForwarded
             val base = Modifier
+                .vistaPressScale(pressedScale = 0.97f, enabled = !isDeleted && !selectionMode)
                 .then(
                     if (isSingleEmoji || isContractEventFrame) {
                         Modifier.wrapContentSize()
@@ -6260,8 +6385,13 @@ private fun MessageReactionsRow(
     AnimatedContent(
         targetState = reactions,
         transitionSpec = {
-            (fadeIn(tween(220)) + scaleIn(tween(220, easing = FastOutSlowInEasing), initialScale = 0.92f))
-                .togetherWith(fadeOut(tween(160)) + scaleOut(tween(160), targetScale = 0.92f))
+            (fadeIn(tween(160)) + scaleIn(
+                spring(
+                    dampingRatio = Spring.DampingRatioLowBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+                initialScale = 0.0f,
+            )).togetherWith(fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.72f))
         },
         label = "message-reactions",
     ) { currentReactions ->
@@ -6272,9 +6402,22 @@ private fun MessageReactionsRow(
             ) {
                 items(currentReactions.entries.toList(), key = { it.key }) { reaction ->
                     val isMyReaction = reaction.value.any { it.equals(accountId, ignoreCase = true) }
-                    val chipScale by animateFloatAsState(
-                        targetValue = if (isMyReaction) 1.06f else 1f,
-                        animationSpec = tween(160, easing = FastOutSlowInEasing),
+                    val chipPop = remember { Animatable(0f) }
+                    LaunchedEffect(Unit) {
+                        chipPop.animateTo(
+                            targetValue = 1f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioLowBouncy,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                        )
+                    }
+                    val chipScaleState = animateFloatAsState(
+                        targetValue = if (isMyReaction) 1.08f else 1f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioLowBouncy,
+                            stiffness = Spring.StiffnessMedium,
+                        ),
                         label = "reaction-scale",
                     )
                     val chipColor by animateColorAsState(
@@ -6294,7 +6437,16 @@ private fun MessageReactionsRow(
                     }
                     Row(
                         modifier = Modifier
-                            .graphicsLayer { scaleX = chipScale; scaleY = chipScale }
+                            .graphicsLayer {
+                                val popScale = (chipPop.value * 1.18f).coerceAtMost(1.18f).let {
+                                    if (chipPop.value >= 0.85f) 1f + (1f - chipPop.value) * 0.6f else it
+                                }
+                                val s = popScale * chipScaleState.value
+                                scaleX = s
+                                scaleY = s
+                                translationY = (1f - chipPop.value) * 6.dp.toPx()
+                            }
+                            .vistaPressScale(pressedScale = 0.92f)
                             .clip(RoundedCornerShape(12.dp))
                             .background(chipColor)
                             .border(
@@ -7273,10 +7425,11 @@ private fun AttachmentBubble(
     Column {
         when (attachment.kind) {
             AttachmentKind.IMAGE, AttachmentKind.GIF -> {
-                val imageBlurRadius by animateDpAsState(
-                    targetValue = if (isDownloaded) 0.dp else 25.dp,
-                    label = "chat_image_blur",
+                val scrimAlpha by animateFloatAsState(
+                    targetValue = if (isDownloaded) 0f else 0.40f,
+                    label = "chat_image_scrim_alpha",
                 )
+                val supportsStaticBlur = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -7304,16 +7457,21 @@ private fun AttachmentBubble(
                         modifier = Modifier
                             .fillMaxSize()
                             .then(
-                                if (!isDownloaded) {
+                                if (!isDownloaded && supportsStaticBlur) {
+                                    Modifier.blur(24.dp)
+                                } else {
                                     Modifier
-                                        .blur(imageBlurRadius)
-                                        .drawWithContent {
-                                            drawContent()
-                                            drawRect(Color.Black.copy(alpha = 0.40f))
-                                        }
-                                } else Modifier
+                                },
                             ),
                     )
+                    if (scrimAlpha > 0.01f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = scrimAlpha }
+                                .background(Color.Black),
+                        )
+                    }
 
                     if (!isDownloaded) {
                         Box(
@@ -7392,10 +7550,11 @@ private fun AttachmentBubble(
                 }
             }
             AttachmentKind.VIDEO -> {
-                val videoBlurRadius by animateDpAsState(
-                    targetValue = if (isDownloaded) 0.dp else 25.dp,
-                    label = "chat_video_blur",
+                val videoScrimAlpha by animateFloatAsState(
+                    targetValue = if (isDownloaded) 0f else 0.40f,
+                    label = "chat_video_scrim_alpha",
                 )
+                val supportsStaticBlur = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -7425,15 +7584,20 @@ private fun AttachmentBubble(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .then(
-                                    if (!isDownloaded) {
+                                    if (!isDownloaded && supportsStaticBlur) {
+                                        Modifier.blur(24.dp)
+                                    } else {
                                         Modifier
-                                            .blur(videoBlurRadius)
-                                            .drawWithContent {
-                                                drawContent()
-                                                drawRect(Color.Black.copy(alpha = 0.40f))
-                                            }
-                                    } else Modifier
+                                    },
                                 ),
+                        )
+                    }
+                    if (videoScrimAlpha > 0.01f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = videoScrimAlpha }
+                                .background(Color.Black),
                         )
                     }
                     Box(
@@ -8495,21 +8659,28 @@ private fun Composer(
                                 .size(38.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            androidx.compose.animation.AnimatedVisibility(
-                                visible = isNotBlank,
-                                enter = scaleIn(
-                                    initialScale = 0.55f,
-                                    animationSpec = tween(160, easing = TelegramSendBezierEasing),
-                                ) + fadeIn(tween(120)),
-                                exit = scaleOut(
-                                    targetScale = 0.55f,
-                                    animationSpec = tween(120, easing = FastOutSlowInEasing),
-                                ) + fadeOut(tween(100)),
-                            ) {
-                                val sendHaptics = rememberVistaHaptics()
+                            val morphProgressState = animateFloatAsState(
+                                targetValue = if (isNotBlank) 1f else 0f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioLowBouncy,
+                                    stiffness = Spring.StiffnessMediumLow,
+                                ),
+                                label = "composer-send-morph",
+                            )
+                            val sendHaptics = rememberVistaHaptics()
+                            if (isNotBlank) {
                                 Box(
                                     modifier = Modifier
                                         .size(38.dp)
+                                        .graphicsLayer {
+                                            val p = morphProgressState.value.coerceIn(0f, 1.15f)
+                                            val s = 0.72f + p * 0.28f
+                                            scaleX = s
+                                            scaleY = s
+                                            rotationZ = -25f * (1f - p.coerceIn(0f, 1f))
+                                            alpha = p.coerceIn(0f, 1f)
+                                        }
+                                        .vistaPressScale(pressedScale = 0.92f)
                                         .clip(CircleShape)
                                         .background(MaterialTheme.colorScheme.primary)
                                         .clickable(
@@ -8539,18 +8710,41 @@ private fun Composer(
                     androidx.compose.animation.AnimatedVisibility(
                         visible = isBlank,
                         enter = scaleIn(
-                            initialScale = 0.75f,
-                            animationSpec = tween(150, easing = TelegramSendBezierEasing),
+                            initialScale = 0.72f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioLowBouncy,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
                         ) + fadeIn(tween(120)),
-                        exit = androidx.compose.animation.ExitTransition.None,
+                        exit = scaleOut(
+                            targetScale = 0.72f,
+                            animationSpec = tween(100),
+                        ) + fadeOut(tween(90)),
                     ) {
-                        VoiceRecorderDock(
-                            modifier = Modifier.fillMaxWidth(),
-                            onSendVoice = onSendVoice,
-                            onPermissionRequired = onPermissionRequired,
-                            hasRecordPermission = hasRecordPermission,
-                            onActiveStateChange = { isVoiceActive = it },
+                        val micMorphState = animateFloatAsState(
+                            targetValue = if (isBlank) 1f else 0f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioLowBouncy,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                            label = "composer-mic-morph",
                         )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer {
+                                    val p = micMorphState.value.coerceIn(0f, 1f)
+                                    rotationZ = -25f * (1f - p)
+                                },
+                        ) {
+                            VoiceRecorderDock(
+                                modifier = Modifier.fillMaxWidth(),
+                                onSendVoice = onSendVoice,
+                                onPermissionRequired = onPermissionRequired,
+                                hasRecordPermission = hasRecordPermission,
+                                onActiveStateChange = { isVoiceActive = it },
+                            )
+                        }
                     }
                 }
             }
@@ -10155,5 +10349,44 @@ private fun RequestTerminalLockedBar(lockReason: String) {
             )
         }
     }
+}
+
+/**
+ * Isolated IME inset holder driven by Compose's native [WindowInsets] state (`ime`,
+ * `navigationBars`, `imeAnimationTarget`) read ONLY inside `snapshotFlow`.
+ *
+ * - Never overwrites Compose's `InsetsListener` on `LocalView.current`, keeping edge-to-edge and
+ *   system bar insets intact across navigation and dispose.
+ * - [imeBottomPxState] / [navBottomPxState] update on animation frames and are read ONLY in
+ *   graphicsLayer/draw lambdas or snapshotFlow so MessageDetailScreen root never recomposes.
+ * - [settledImeBottomPxState] / [settledNavBottomPxState] update only when settled (including
+ *   after predictive back cancel on API 35–36), keeping LazyColumn contentPadding fixed during
+ *   intermediate IME frames.
+ */
+private class ChatImeInsetsState {
+    val imeBottomPxState = mutableFloatStateOf(0f)
+    val navBottomPxState = mutableFloatStateOf(0f)
+    val settledImeBottomPxState = mutableFloatStateOf(0f)
+    val settledNavBottomPxState = mutableFloatStateOf(0f)
+    val isImeAnimatingState = mutableStateOf(false)
+    val isImeVisibleState = mutableStateOf(false)
+
+    fun onAnimationFrame(imePx: Float, navPx: Float) {
+        isImeAnimatingState.value = true
+        imeBottomPxState.floatValue = imePx
+        navBottomPxState.floatValue = navPx
+    }
+
+    fun onApplySettledInsets(imePx: Float, navPx: Float) {
+        isImeAnimatingState.value = false
+        imeBottomPxState.floatValue = imePx
+        navBottomPxState.floatValue = navPx
+        settledImeBottomPxState.floatValue = imePx
+        settledNavBottomPxState.floatValue = navPx
+        isImeVisibleState.value = imePx > navPx
+    }
+
+    fun settledBottomImeExtraPx(baseSlotPx: Float): Float =
+        (settledImeBottomPxState.floatValue - baseSlotPx).coerceAtLeast(0f)
 }
 

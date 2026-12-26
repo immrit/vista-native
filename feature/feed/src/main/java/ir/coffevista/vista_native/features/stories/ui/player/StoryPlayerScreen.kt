@@ -8,6 +8,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -133,9 +134,16 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import ir.coffevista.vista_native.features.feed.ui.components.FeedVideoPlaybackCoordinator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
@@ -143,6 +151,7 @@ import ir.coffevista.vista_native.core.common.toPersianDigits
 import ir.coffevista.vista_native.core.common.toSafeUserError
 import ir.coffevista.vista_native.core.designsystem.component.VistaReportReasonDialog
 import ir.coffevista.vista_native.core.designsystem.component.VistaVerificationBadge
+import ir.coffevista.vista_native.core.designsystem.motion.vistaPressScale
 import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
 import ir.coffevista.vista_native.features.stories.data.StorySecurityGuard
 import ir.coffevista.vista_native.features.stories.domain.HighlightDto
@@ -268,7 +277,7 @@ fun StoryPlayerScreen(
     var showNewHighlightDialog by remember { mutableStateOf(false) }
     var newHighlightTitle by remember { mutableStateOf("") }
     var userHighlights by remember { mutableStateOf<List<HighlightDto>>(emptyList()) }
-    var currentProgress by remember(activeStory.id) { mutableFloatStateOf(0f) }
+    val currentProgressState = remember(activeStory.id) { mutableFloatStateOf(0f) }
     var showViewersSheet by remember { mutableStateOf(false) }
     var showQuestionAnswersSheet by remember { mutableStateOf(false) }
     var questionAnswers by remember { mutableStateOf<List<StoryQuestionAnswerDto>>(emptyList()) }
@@ -370,45 +379,81 @@ fun StoryPlayerScreen(
         activeStory.interactiveElements.any { it.type == "music" }
     }
 
-    // Prefetch next story image for instant zero-spinner switching
-    LaunchedEffect(activeUser.id, currentStoryIndex, pagerState.currentPage) {
-        val nextStory = activeUser.stories.getOrNull(currentStoryIndex + 1)
-            ?: orderedUsers.getOrNull(pagerState.currentPage + 1)?.stories?.firstOrNull()
-        val nextUrl = StorySecurityGuard.normalizeSafeHttpUrl(nextStory?.mediaUrl)
-        if (nextUrl != null && nextStory?.mediaType != StoryMediaType.Video) {
-            context.imageLoader.enqueue(
-                ImageRequest.Builder(context)
-                    .data(nextUrl)
-                    .build(),
-            )
+    val mediaCacheDataSourceFactory = remember(context) {
+        FeedVideoPlaybackCoordinator.buildCacheDataSourceFactory(context)
+    }
+
+    // Smart preload: warm next story (and next user's first story) — images via Coil and
+    // videos via Media3 CacheWriter into the shared 250MB SimpleCache for instant switching.
+    val preloadedVideoUrls = remember { mutableSetOf<String>() }
+    LaunchedEffect(activeUser.id, currentStoryIndex, pagerState.currentPage, orderedUsers) {
+        val candidates = buildList {
+            activeUser.stories.getOrNull(currentStoryIndex + 1)?.let(::add)
+            val nextUserFirst = orderedUsers.getOrNull(pagerState.currentPage + 1)?.stories?.firstOrNull()
+            if (nextUserFirst != null && none { it.id == nextUserFirst.id }) {
+                add(nextUserFirst)
+            }
+        }
+        for (candidate in candidates) {
+            val thumbUrl = StorySecurityGuard.normalizeSafeHttpUrl(candidate.thumbnailUrl)
+            if (thumbUrl != null) {
+                context.imageLoader.enqueue(
+                    ImageRequest.Builder(context).data(thumbUrl).build(),
+                )
+            }
+            val url = StorySecurityGuard.normalizeSafeHttpUrl(candidate.mediaUrl) ?: continue
+            if (candidate.mediaType != StoryMediaType.Video) {
+                context.imageLoader.enqueue(
+                    ImageRequest.Builder(context).data(url).build(),
+                )
+            } else if (preloadedVideoUrls.add(url)) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val cacheDs = (mediaCacheDataSourceFactory as? CacheDataSource.Factory)
+                            ?.createDataSource() ?: return@runCatching
+                        val dataSpec = DataSpec.Builder()
+                            .setUri(Uri.parse(url))
+                            .setPosition(0L)
+                            .setLength(STORY_VIDEO_PRELOAD_BYTES)
+                            .build()
+                        val writer = CacheWriter(cacheDs, dataSpec, null, null)
+                        writer.cache()
+                    }.onFailure {
+                        preloadedVideoUrls.remove(url)
+                    }
+                }
+            }
         }
     }
 
-    // Video Player with proper error handling & aligned FIT scaling
+    // Video Player backed by shared Media3 SimpleCache, proper error handling & FIT scaling
     val exoPlayer = remember(activeStory.id, videoRetryKey, safeMediaUrl) {
         if (activeStory.mediaType == StoryMediaType.Video && safeMediaUrl != null) {
             videoFailed = false
-            ExoPlayer.Builder(context).build().apply {
-                setMediaItem(MediaItem.fromUri(Uri.parse(safeMediaUrl)))
-                videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
-                volume = if (isMuted || hasMusic) 0f else 1f
-                addListener(object : Player.Listener {
-                    override fun onPlaybackStateChanged(state: Int) {
-                        isBuffering = state == Player.STATE_BUFFERING
-                    }
+            ExoPlayer.Builder(context)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(mediaCacheDataSourceFactory))
+                .build()
+                .apply {
+                    setMediaItem(MediaItem.fromUri(Uri.parse(safeMediaUrl)))
+                    videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+                    volume = if (isMuted || hasMusic) 0f else 1f
+                    addListener(object : Player.Listener {
+                        override fun onPlaybackStateChanged(state: Int) {
+                            isBuffering = state == Player.STATE_BUFFERING
+                        }
 
-                    override fun onPlayerError(error: PlaybackException) {
-                        isBuffering = false
-                        videoFailed = true
-                    }
-                })
-                prepare()
-                playWhenReady = true
-            }
+                        override fun onPlayerError(error: PlaybackException) {
+                            isBuffering = false
+                            videoFailed = true
+                        }
+                    })
+                    prepare()
+                    playWhenReady = isAppInForeground
+                }
         } else null
     }
 
-    // Music Audio Player with safe URL validation & error fallback
+    // Music Audio Player backed by shared Media3 SimpleCache with safe URL validation & error fallback
     val musicPlayer = remember(activeStory.id, safeMusicUrl) {
         if (safeMusicUrl != null) {
             val baseItem = MediaItem.fromUri(Uri.parse(safeMusicUrl))
@@ -426,18 +471,21 @@ fun StoryPlayerScreen(
             } else {
                 baseItem
             }
-            ExoPlayer.Builder(context).build().apply {
-                setMediaItem(clippedItem)
-                volume = if (isMuted) 0f else 1f
-                repeatMode = Player.REPEAT_MODE_ONE
-                addListener(object : Player.Listener {
-                    override fun onPlayerError(error: PlaybackException) {
-                        // Silently degrade music track without blocking visual story playback
-                    }
-                })
-                prepare()
-                playWhenReady = true
-            }
+            ExoPlayer.Builder(context)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(mediaCacheDataSourceFactory))
+                .build()
+                .apply {
+                    setMediaItem(clippedItem)
+                    volume = if (isMuted) 0f else 1f
+                    repeatMode = Player.REPEAT_MODE_ONE
+                    addListener(object : Player.Listener {
+                        override fun onPlayerError(error: PlaybackException) {
+                            // Silently degrade music track without blocking visual story playback
+                        }
+                    })
+                    prepare()
+                    playWhenReady = isAppInForeground
+                }
         } else null
     }
 
@@ -446,10 +494,29 @@ fun StoryPlayerScreen(
         musicPlayer?.volume = if (isMuted) 0f else 1f
     }
 
-    DisposableEffect(exoPlayer, musicPlayer) {
+    // Synchronous pause on backgrounding & clean stop/release on dispose so audio/decoders never leak
+    DisposableEffect(lifecycleOwner, exoPlayer, musicPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                runCatching { exoPlayer?.pause() }
+                runCatching { musicPlayer?.pause() }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
-            exoPlayer?.release()
-            musicPlayer?.release()
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            runCatching {
+                exoPlayer?.volume = 0f
+                exoPlayer?.stop()
+                exoPlayer?.clearMediaItems()
+                exoPlayer?.release()
+            }
+            runCatching {
+                musicPlayer?.volume = 0f
+                musicPlayer?.stop()
+                musicPlayer?.clearMediaItems()
+                musicPlayer?.release()
+            }
         }
     }
 
@@ -462,13 +529,13 @@ fun StoryPlayerScreen(
         val currentList = orderedUsers.getOrNull(pagerState.currentPage)?.stories.orEmpty()
         if (currentStoryIndex < currentList.lastIndex) {
             storyIndicesByUser[activeUser.id] = currentStoryIndex + 1
-            currentProgress = 0f
+            currentProgressState.floatValue = 0f
         } else if (pagerState.currentPage < orderedUsers.lastIndex) {
             val targetPage = pagerState.currentPage + 1
             coroutineScope.launch {
                 pagerState.animateScrollToPage(targetPage)
             }
-            currentProgress = 0f
+            currentProgressState.floatValue = 0f
         } else {
             onClose()
         }
@@ -477,7 +544,7 @@ fun StoryPlayerScreen(
     fun goToPreviousStory() {
         if (currentStoryIndex > 0) {
             storyIndicesByUser[activeUser.id] = currentStoryIndex - 1
-            currentProgress = 0f
+            currentProgressState.floatValue = 0f
         } else if (pagerState.currentPage > 0) {
             val prevPage = pagerState.currentPage - 1
             val prevUser = orderedUsers.getOrNull(prevPage)
@@ -487,9 +554,9 @@ fun StoryPlayerScreen(
             coroutineScope.launch {
                 pagerState.animateScrollToPage(prevPage)
             }
-            currentProgress = 0f
+            currentProgressState.floatValue = 0f
         } else {
-            currentProgress = 0f
+            currentProgressState.floatValue = 0f
         }
     }
 
@@ -551,9 +618,9 @@ fun StoryPlayerScreen(
             while (isActive && !isPlaybackPaused && !videoFailed) {
                 if (exoPlayer.playbackState == Player.STATE_READY && exoPlayer.duration > 0L) {
                     val duration = exoPlayer.duration.coerceAtLeast(1L)
-                    currentProgress = (exoPlayer.currentPosition.toFloat() / duration).coerceIn(0f, 1f)
+                    currentProgressState.floatValue = (exoPlayer.currentPosition.toFloat() / duration).coerceIn(0f, 1f)
                 }
-                if (exoPlayer.playbackState == Player.STATE_ENDED || currentProgress >= 1f) {
+                if (exoPlayer.playbackState == Player.STATE_ENDED || currentProgressState.floatValue >= 1f) {
                     updatedGoToNext()
                     break
                 }
@@ -571,19 +638,38 @@ fun StoryPlayerScreen(
 
             val totalDurationMs = if (hasMusic) 10_000L else 5_000L
             val stepMs = 30L
-            var elapsed = (currentProgress * totalDurationMs).toLong()
+            var elapsed = (currentProgressState.floatValue * totalDurationMs).toLong()
 
             while (isActive && !isPlaybackPaused && elapsed < totalDurationMs) {
                 delay(stepMs)
                 elapsed += stepMs
-                currentProgress = (elapsed.toFloat() / totalDurationMs).coerceIn(0f, 1f)
+                currentProgressState.floatValue = (elapsed.toFloat() / totalDurationMs).coerceIn(0f, 1f)
             }
 
-            if (currentProgress >= 1f && !isPlaybackPaused) {
+            if (currentProgressState.floatValue >= 1f && !isPlaybackPaused) {
                 updatedGoToNext()
             }
         }
     }
+
+    val holdScaleState = animateFloatAsState(
+        targetValue = if (isHoldPaused) 0.985f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "story-hold-scale",
+    )
+    var likeBounceTarget by remember { mutableFloatStateOf(1f) }
+    val likePopScaleState = animateFloatAsState(
+        targetValue = likeBounceTarget,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioLowBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        finishedListener = { likeBounceTarget = 1f },
+        label = "story-like-pop",
+    )
 
     val dragBackdropAlpha = (1f - (dragOffsetY.coerceAtLeast(0f) / 480f)).coerceIn(0.3f, 1f)
     val dynamicCornerRadius = ((dragOffsetY.coerceAtLeast(0f) / 14f).coerceIn(0f, 28f)).dp
@@ -633,7 +719,7 @@ fun StoryPlayerScreen(
                         .fillMaxSize()
                         .graphicsLayer {
                             translationY = dragOffsetY
-                            val s = (1f - (dragOffsetY.absoluteValue / 1400f)).coerceIn(0.75f, 1f)
+                            val s = (1f - (dragOffsetY.absoluteValue / 1400f)).coerceIn(0.75f, 1f) * holdScaleState.value
                             scaleX = s
                             scaleY = s
                         },
@@ -915,7 +1001,7 @@ fun StoryPlayerScreen(
                         StoryProgressBar(
                             totalCount = activeUser.stories.size,
                             currentIndex = currentStoryIndex,
-                            currentProgress = currentProgress,
+                            progressProvider = { currentProgressState.floatValue },
                             activeColor = if (isCloseFriendsStory) Color(0xFF2ECC71) else Color.White,
                         )
 
@@ -1280,7 +1366,9 @@ fun StoryPlayerScreen(
                                                 }
                                                 triggerReactionBurst(reaction.emoji, reaction.apiValue)
                                             },
-                                            modifier = Modifier.size(40.dp),
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .vistaPressScale(pressedScale = 0.88f),
                                         ) {
                                             Text(reaction.emoji, fontSize = 23.sp)
                                         }
@@ -1398,6 +1486,7 @@ fun StoryPlayerScreen(
                                 Box(
                                     modifier = Modifier
                                         .size(48.dp)
+                                        .vistaPressScale(pressedScale = 0.90f)
                                         .clip(CircleShape)
                                         .background(Color(0x88141722))
                                         .border(0.8.dp, Color.White.copy(alpha = 0.28f), CircleShape)
@@ -1412,6 +1501,7 @@ fun StoryPlayerScreen(
                                                     val next = !previous
                                                     likedByStoryId[activeStory.id] = next
                                                     if (next) {
+                                                        likeBounceTarget = 1.24f
                                                         floatingReaction = "❤️"
                                                         floatingReactionBurstKey++
                                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1440,7 +1530,13 @@ fun StoryPlayerScreen(
                                         imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                                         contentDescription = "لایک",
                                         tint = if (isLiked) VistaBrandColors.Coral else Color.White,
-                                        modifier = Modifier.size(23.dp),
+                                        modifier = Modifier
+                                            .size(23.dp)
+                                            .graphicsLayer {
+                                                val s = likePopScaleState.value
+                                                scaleX = s
+                                                scaleY = s
+                                            },
                                     )
                                 }
                             }
@@ -1832,11 +1928,11 @@ fun StoryPlayerScreen(
                                     if (success) {
                                         if (hadMultipleStories) {
                                             storyIndicesByUser[ownerId] = prevIndex.coerceAtLeast(0)
-                                            currentProgress = 0f
+                                            currentProgressState.floatValue = 0f
                                         } else if (orderedUsers.size <= 1) {
                                             onClose()
                                         } else {
-                                            currentProgress = 0f
+                                            currentProgressState.floatValue = 0f
                                         }
                                         replyFeedbackIsError = false
                                         replyFeedbackMessage = "استوری حذف شد"
@@ -1902,6 +1998,8 @@ private fun formatStoryTimeAgo(createdAt: String?): String {
 }
 
 private data class StoryQuickReaction(val apiValue: String, val emoji: String)
+
+private const val STORY_VIDEO_PRELOAD_BYTES = 1_572_864L
 
 private val STORY_QUICK_REACTIONS = listOf(
     StoryQuickReaction("heart", "❤️"),

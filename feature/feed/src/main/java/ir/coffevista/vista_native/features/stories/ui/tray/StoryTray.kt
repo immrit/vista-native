@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import ir.coffevista.vista_native.core.designsystem.motion.vistaPressScale
 import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
 import ir.coffevista.vista_native.features.feed.ui.VerifiedMark
 import ir.coffevista.vista_native.features.stories.data.StoryRepository
@@ -154,6 +155,7 @@ private fun YourStoryItem(
         modifier = Modifier
             .width(86.dp)
             .padding(horizontal = 6.dp, vertical = 8.dp)
+            .vistaPressScale(pressedScale = 0.92f, enabled = !isUploading)
             .clickable(enabled = !isUploading, onClick = if (hasActiveStories) onOpenOwnStories else onAddStory),
     ) {
         Box(
@@ -312,6 +314,7 @@ private fun StoryUserItem(
         modifier = Modifier
             .width(86.dp)
             .padding(horizontal = 6.dp, vertical = 8.dp)
+            .vistaPressScale(pressedScale = 0.92f)
             .clickable(onClick = onClick),
     ) {
         Box(

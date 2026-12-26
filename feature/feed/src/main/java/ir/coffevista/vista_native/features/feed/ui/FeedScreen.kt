@@ -36,6 +36,7 @@ import ir.coffevista.vista_native.core.designsystem.component.rememberVistaShimm
 import ir.coffevista.vista_native.core.designsystem.icon.VistaIcons
 import ir.coffevista.vista_native.core.designsystem.tokens.VistaRadii
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import ir.coffevista.vista_native.core.designsystem.component.VistaViuStateIllustration
@@ -48,6 +49,8 @@ import androidx.compose.runtime.collectAsState
 import ir.coffevista.vista_native.core.designsystem.component.VistaGlassCircleAction
 import ir.coffevista.vista_native.core.designsystem.component.VistaSwitch
 import ir.coffevista.vista_native.core.designsystem.component.rememberVistaScreenColors
+import ir.coffevista.vista_native.core.designsystem.glass.LocalVistaGlassSourceRegistrar
+import ir.coffevista.vista_native.core.designsystem.glass.VISTA_GLASS_ROUTE_FEED_ROOT
 import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassScrollSync
 import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassTokens
 import ir.coffevista.vista_native.core.designsystem.glass.rememberVistaGlassState
@@ -230,6 +233,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.request.ImageRequest
 import ir.coffevista.vista_native.core.designsystem.R as DesignSystemR
 import ir.coffevista.vista_native.features.feed.data.FeedKind
 import ir.coffevista.vista_native.features.feed.data.FeedPost
@@ -692,45 +697,61 @@ internal fun FeedScreenContent(
     LaunchedEffect(activeTab.id, listState) {
         var previousIndex = listState.firstVisibleItemIndex
         var previousOffset = listState.firstVisibleItemScrollOffset
+        var previousScrolledPastTop = previousIndex > 1
         snapshotFlow {
-            Triple(
-                listState.firstVisibleItemIndex,
-                listState.firstVisibleItemScrollOffset,
-                listState.isScrollInProgress,
-            )
-        }.collect { (index, offset, isScrolling) ->
-            onScrolledPastTopChanged(index > 1)
-            if (index == 0 && offset == 0) {
-                idleJob?.cancel()
-                updateBarsVisibility(true)
-            } else if (isScrolling) {
-                val delta = if (index != previousIndex) {
-                    (index - previousIndex) * 1000 + (offset - previousOffset)
-                } else {
-                    offset - previousOffset
+            val idx = listState.firstVisibleItemIndex
+            val off = listState.firstVisibleItemScrollOffset
+            val scrollingFlag = if (listState.isScrollInProgress) (1L shl 62) else 0L
+            scrollingFlag or ((idx.toLong() and 0x3FFF_FFFFL) shl 32) or (off.toLong() and 0xFFFF_FFFFL)
+        }
+            .distinctUntilChanged()
+            .collect { packed ->
+                val isScrolling = (packed and (1L shl 62)) != 0L
+                val index = ((packed ushr 32) and 0x3FFF_FFFFL).toInt()
+                val offset = (packed and 0xFFFF_FFFFL).toInt()
+                val scrolledPastTop = index > 1
+                if (scrolledPastTop != previousScrolledPastTop) {
+                    previousScrolledPastTop = scrolledPastTop
+                    onScrolledPastTopChanged(scrolledPastTop)
                 }
-
-                if (delta > 4) {
-                    idleJob?.cancel()
-                    updateBarsVisibility(false)
-                    idleJob = coroutineScope.launch {
-                        delay(1200)
-                        updateBarsVisibility(true)
-                    }
-                } else if (delta < -4) {
+                if (index == 0 && offset == 0) {
                     idleJob?.cancel()
                     updateBarsVisibility(true)
+                } else if (isScrolling) {
+                    val delta = if (index != previousIndex) {
+                        (index - previousIndex) * 1000 + (offset - previousOffset)
+                    } else {
+                        offset - previousOffset
+                    }
+
+                    if (delta > 4) {
+                        idleJob?.cancel()
+                        updateBarsVisibility(false)
+                        idleJob = coroutineScope.launch {
+                            delay(1200)
+                            updateBarsVisibility(true)
+                        }
+                    } else if (delta < -4) {
+                        idleJob?.cancel()
+                        updateBarsVisibility(true)
+                    }
                 }
+                previousIndex = index
+                previousOffset = offset
             }
-            previousIndex = index
-            previousOffset = offset
-        }
     }
 
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val miniPlayerExtra = LocalMiniPlayerSlot.current.extraHeight
     val topHeaderHeight = statusBarTop + 54.dp + 50.dp + miniPlayerExtra
     val feedGlassState = rememberVistaGlassState()
+    val shellGlassRegistrar = LocalVistaGlassSourceRegistrar.current
+    DisposableEffect(shellGlassRegistrar, feedGlassState) {
+        shellGlassRegistrar?.register(VISTA_GLASS_ROUTE_FEED_ROOT, feedGlassState)
+        onDispose {
+            shellGlassRegistrar?.unregister(VISTA_GLASS_ROUTE_FEED_ROOT, feedGlassState)
+        }
+    }
     VistaGlassScrollSync(feedGlassState, listState)
     val screenColors = rememberVistaScreenColors(useGroupedCanvas = false)
     val isDarkFeed = screenColors.isDark
@@ -1608,6 +1629,19 @@ private fun CustomizeFeedTopicsBottomSheet(
     }
 }
 
+private const val FEED_PREFETCH_AHEAD_COUNT = 6
+private const val FEED_PREFETCH_CACHE_CAP = 250
+private val NON_POST_ITEM_KEYS = setOf(
+    "story-tray",
+    "offline-banner",
+    "post-upload-banner",
+    "empty",
+    "append-loading",
+    "append-error",
+    "end-reached",
+)
+private val HASHTAG_MENTION_REGEX = Regex("""(?<![^\s\n])@([\u0600-\u06FF\w_]+)|#([\u0600-\u06FF\w_]+)""")
+
 private fun feedTopicIcon(iconKey: String, kind: String): androidx.compose.ui.graphics.vector.ImageVector? =
     when (iconKey.trim().lowercase()) {
         "sparkles", "ai", "vista_ai" -> VistaIcons.VistaAi
@@ -1705,8 +1739,46 @@ internal fun FeedContent(
 
     var activeMusicPostId by remember { mutableStateOf<String?>(null) }
     val globalAudioState by VistaAudioPlayer.state.collectAsState()
+    val postsById = remember(state.posts) { state.posts.associateBy(FeedPost::id) }
 
-    LaunchedEffect(listState, state.posts, autoplayPostMusic, globalAudioState.isPlaying) {
+    // Smart Coil prefetching: warm upcoming media & avatars ahead of fast scrolling.
+    val prefetchedUrls = remember { HashSet<String>() }
+    val imageLoader = remember(context) { context.imageLoader }
+    LaunchedEffect(listState, state.posts) {
+        if (state.posts.isEmpty()) return@LaunchedEffect
+        snapshotFlow {
+            listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+        }
+            .distinctUntilChanged()
+            .collect { lastVisibleIdx ->
+                if (prefetchedUrls.size > FEED_PREFETCH_CACHE_CAP) {
+                    prefetchedUrls.clear()
+                }
+                val startIdx = (lastVisibleIdx - 1).coerceAtLeast(0)
+                val endIdx = (lastVisibleIdx + FEED_PREFETCH_AHEAD_COUNT).coerceAtMost(state.posts.lastIndex)
+                for (i in startIdx..endIdx) {
+                    val post = state.posts[i]
+                    val mediaUrl = post.videoThumbnailUrl ?: post.primaryImageUrl
+                    if (!mediaUrl.isNullOrBlank() && prefetchedUrls.add(mediaUrl)) {
+                        imageLoader.enqueue(
+                            ImageRequest.Builder(context)
+                                .data(mediaUrl)
+                                .build(),
+                        )
+                    }
+                    val avatarUrl = post.authorAvatarUrl
+                    if (!avatarUrl.isNullOrBlank() && prefetchedUrls.add(avatarUrl)) {
+                        imageLoader.enqueue(
+                            ImageRequest.Builder(context)
+                                .data(avatarUrl)
+                                .build(),
+                        )
+                    }
+                }
+            }
+    }
+
+    LaunchedEffect(listState, postsById, autoplayPostMusic, globalAudioState.isPlaying) {
         if (!autoplayPostMusic || globalAudioState.isPlaying) {
             activeMusicPostId = null
             if (backgroundMusicPlayer.isPlaying) {
@@ -1718,24 +1790,23 @@ internal fun FeedContent(
             val layoutInfo = listState.layoutInfo
             val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
             val visibleItems = layoutInfo.visibleItemsInfo
-            visibleItems
-                .filter {
-                    it.key is String &&
-                        it.key != "story-tray" &&
-                        it.key != "offline-banner" &&
-                        it.key != "post-upload-banner" &&
-                        it.key != "empty" &&
-                        it.key != "append-loading" &&
-                        it.key != "append-error"
+            var bestKey: String? = null
+            var bestDist = Int.MAX_VALUE
+            for (i in visibleItems.indices) {
+                val item = visibleItems[i]
+                val key = item.key as? String ?: continue
+                if (key in NON_POST_ITEM_KEYS) continue
+                val dist = kotlin.math.abs((item.offset + item.size / 2) - viewportCenter)
+                if (dist < bestDist) {
+                    bestDist = dist
+                    bestKey = key
                 }
-                .minByOrNull { item ->
-                    val itemCenter = item.offset + item.size / 2
-                    kotlin.math.abs(itemCenter - viewportCenter)
-                }?.key as? String
+            }
+            bestKey
         }
             .distinctUntilChanged()
             .collect { centerPostId ->
-                val post = state.posts.firstOrNull { it.id == centerPostId }
+                val post = centerPostId?.let(postsById::get)
                 val musicUrl = post?.musicUrl?.trim()
                 if (!musicUrl.isNullOrBlank() && isBackgroundMusicPost(musicUrl)) {
                     if (activeMusicPostId != centerPostId) {
@@ -1782,31 +1853,30 @@ internal fun FeedContent(
             val viewportStart = layoutInfo.viewportStartOffset
             val viewportEnd = layoutInfo.viewportEndOffset
             val visibleItems = layoutInfo.visibleItemsInfo
-
-            visibleItems.mapNotNull { itemInfo ->
-                val postId = itemInfo.key as? String ?: return@mapNotNull null
-                if (
-                    postId == "story-tray" ||
-                    postId == "offline-banner" ||
-                    postId == "post-upload-banner" ||
-                    postId == "empty" ||
-                    postId == "append-loading" ||
-                    postId == "append-error"
-                ) {
-                    return@mapNotNull null
+            buildSet(visibleItems.size) {
+                for (i in visibleItems.indices) {
+                    val itemInfo = visibleItems[i]
+                    val postId = itemInfo.key as? String ?: continue
+                    if (postId in NON_POST_ITEM_KEYS) continue
+                    val itemTop = itemInfo.offset
+                    val itemBottom = itemTop + itemInfo.size
+                    val visibleTop = maxOf(viewportStart, itemTop)
+                    val visibleBottom = minOf(viewportEnd, itemBottom)
+                    val visibleHeight = (visibleBottom - visibleTop).coerceAtLeast(0)
+                    val fraction = if (itemInfo.size > 0) visibleHeight.toFloat() / itemInfo.size else 0f
+                    if (fraction >= 0.60f) add(postId)
                 }
-                val itemTop = itemInfo.offset
-                val itemBottom = itemTop + itemInfo.size
-                val visibleTop = maxOf(viewportStart, itemTop)
-                val visibleBottom = minOf(viewportEnd, itemBottom)
-                val visibleHeight = (visibleBottom - visibleTop).coerceAtLeast(0)
-                val fraction = if (itemInfo.size > 0) visibleHeight.toFloat() / itemInfo.size else 0f
-                if (fraction >= 0.60f) postId else null
-            }.toSet()
-        }.collect { currentlyVisibleIds ->
+            }
+        }
+            .distinctUntilChanged()
+            .collect { currentlyVisibleIds ->
             val now = System.currentTimeMillis()
 
-            val leftIds = postVisibilityStartTimes.keys - currentlyVisibleIds
+            val leftIds = if (postVisibilityStartTimes.isEmpty()) {
+                emptyList()
+            } else {
+                postVisibilityStartTimes.keys.filter { it !in currentlyVisibleIds }
+            }
             for (leftId in leftIds) {
                 activeJobs[leftId]?.cancel()
                 activeJobs.remove(leftId)
@@ -2323,7 +2393,7 @@ private fun PostMedia(
     val ratio = parseAspectRatio(post.aspectRatio)
     var heartBurstKey by remember(post.id) { mutableStateOf(0) }
     var showHeartBurst by remember(post.id) { mutableStateOf(false) }
-    var mediaBounds by remember(post.id) { mutableStateOf<Rect?>(null) }
+    val mediaCoordinatesHolder = remember(post.id) { arrayOfNulls<LayoutCoordinates>(1) }
     val pagerState = if (post.imageUrls.size > 1) {
         rememberPagerState(pageCount = { post.imageUrls.size })
     } else {
@@ -2347,7 +2417,7 @@ private fun PostMedia(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .onGloballyPositioned { mediaBounds = it.boundsInRoot() }
+            .onGloballyPositioned { mediaCoordinatesHolder[0] = it }
             .clip(RoundedCornerShape(VistaRadii.Large))
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .pointerInput(post.id) {
@@ -2366,7 +2436,8 @@ private fun PostMedia(
                             if (images.isNotEmpty()) {
                                 val page = latestPagerState?.currentPage ?: 0
                                 if (currentMediaWithBounds != null) {
-                                    currentMediaWithBounds(images, page, mediaBounds)
+                                    val bounds = mediaCoordinatesHolder[0]?.takeIf { it.isAttached }?.boundsInRoot()
+                                    currentMediaWithBounds(images, page, bounds)
                                     return@detectTapGestures
                                 } else if (currentMediaClick != null) {
                                     currentMediaClick(images, page)
@@ -2439,10 +2510,10 @@ private fun PostMedia(
             visible = showHeartBurst,
             modifier = Modifier.align(Alignment.Center),
             enter = fadeIn(animationSpec = tween(100)) + scaleIn(
-                initialScale = 0.78f,
+                initialScale = 0.72f,
                 animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = 480f,
+                    dampingRatio = Spring.DampingRatioLowBouncy,
+                    stiffness = Spring.StiffnessMedium,
                 ),
             ),
             exit = fadeOut(animationSpec = tween(280)) +
@@ -2482,11 +2553,10 @@ internal fun HashtagMentionCaption(
         color = MaterialTheme.vistaColors.viuBlue,
         fontWeight = FontWeight.Bold,
     )
-    val annotated = remember(text) {
+    val annotated = remember(text, entityStyle) {
         buildAnnotatedString {
-            val pattern = Regex("""(?<![^\s\n])@([\u0600-\u06FF\w_]+)|#([\u0600-\u06FF\w_]+)""")
             var cursor = 0
-            pattern.findAll(text).forEach { match ->
+            HASHTAG_MENTION_REGEX.findAll(text).forEach { match ->
                 if (match.range.first > cursor) {
                     append(text.substring(cursor, match.range.first))
                 }
@@ -2604,11 +2674,11 @@ private fun PostActionRow(
     var confirmDelete by remember { mutableStateOf(false) }
 
     var likeScale by remember { mutableStateOf(1f) }
-    val animatedLikeScale by animateFloatAsState(
+    val animatedLikeScaleState = animateFloatAsState(
         targetValue = likeScale,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = 480f,
+            dampingRatio = Spring.DampingRatioLowBouncy,
+            stiffness = Spring.StiffnessMedium,
         ),
         finishedListener = { likeScale = 1f },
         label = "likeScale",
@@ -2626,11 +2696,11 @@ private fun PostActionRow(
     }
 
     var bookmarkScale by remember { mutableStateOf(1f) }
-    val animatedBookmarkScale by animateFloatAsState(
+    val animatedBookmarkScaleState = animateFloatAsState(
         targetValue = bookmarkScale,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = 480f,
+            dampingRatio = Spring.DampingRatioLowBouncy,
+            stiffness = Spring.StiffnessMedium,
         ),
         finishedListener = { bookmarkScale = 1f },
         label = "bookmarkScale",
@@ -2666,7 +2736,11 @@ private fun PostActionRow(
                 rippleProgress = likeRippleAnim.value,
                 modifier = Modifier
                     .size(20.dp)
-                    .graphicsLayer(scaleX = animatedLikeScale, scaleY = animatedLikeScale),
+                    .graphicsLayer {
+                        val s = animatedLikeScaleState.value
+                        scaleX = s
+                        scaleY = s
+                    },
             )
         }
         if (!post.hideLikeCount) {
@@ -2715,11 +2789,12 @@ private fun PostActionRow(
         Box(
             modifier = Modifier
                 .size(40.dp)
+                .vistaPressScale(pressedScale = 0.92f)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = ripple(bounded = false, radius = 22.dp),
                     onClick = {
-                        bookmarkScale = 1.16f
+                        bookmarkScale = 1.22f
                         vistaHaptics.confirm()
                         onSaveClick()
                     },
@@ -2731,13 +2806,18 @@ private fun PostActionRow(
                 inactiveColor = actionTint,
                 modifier = Modifier
                     .size(19.dp)
-                    .graphicsLayer(scaleX = animatedBookmarkScale, scaleY = animatedBookmarkScale),
+                    .graphicsLayer {
+                        val s = animatedBookmarkScaleState.value
+                        scaleX = s
+                        scaleY = s
+                    },
             )
         }
         Spacer(Modifier.width(4.dp))
         Box(
             modifier = Modifier
                 .size(40.dp)
+                .vistaPressScale(pressedScale = 0.92f)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = ripple(bounded = false, radius = 22.dp),
@@ -2782,6 +2862,7 @@ private fun PostActionRow(
             Box(
                 modifier = Modifier
                     .size(40.dp)
+                    .vistaPressScale(pressedScale = 0.92f)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = ripple(bounded = false, radius = 22.dp),
@@ -2799,7 +2880,7 @@ private fun PostActionRow(
                     modifier = Modifier.size(20.dp),
                 )
             }
-            val feedPostMenuItems = buildList {
+            val feedPostMenuItems = if (!menuExpanded) emptyList() else buildList {
                 add(
                     VistaActionItem(
                         label = "از ویستا AI بپرس",

@@ -30,6 +30,8 @@ class NetworkSecurityPolicyTest {
         assertFalse(policy.shouldRetry("GET", 1, IOException("network")))
         assertFalse(policy.shouldRetry("POST", 0, IOException("network")))
         assertFalse(policy.shouldRetry("GET", 0, SSLHandshakeException("tls")))
+        assertFalse(policy.shouldRetry("GET", 0, java.net.SocketTimeoutException("timeout")))
+        assertFalse(policy.shouldRetry("GET", 0, java.io.InterruptedIOException("callTimeout")))
     }
 
     @Test

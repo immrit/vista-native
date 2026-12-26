@@ -106,6 +106,12 @@ class VistaGlassState internal constructor(val layer: GraphicsLayer) {
         internal set
     var invalidationTick by mutableIntStateOf(0)
         internal set
+    @Volatile
+    internal var isRecordingSource: Boolean = false
+    @Volatile
+    internal var hasRecordedSource: Boolean = false
+    @Volatile
+    internal var isDisposed: Boolean = false
     private var dirty: Boolean = false
     private var frameCallbackScheduled: Boolean = false
     private val frameCallback = Choreographer.FrameCallback {
@@ -135,6 +141,8 @@ class VistaGlassState internal constructor(val layer: GraphicsLayer) {
     }
 
     internal fun dispose() {
+        isDisposed = true
+        hasRecordedSource = false
         if (frameCallbackScheduled) {
             Choreographer.getInstance().removeFrameCallback(frameCallback)
             frameCallbackScheduled = false
@@ -173,6 +181,9 @@ fun rememberVistaGlassState(): VistaGlassState {
 
 /** Shared route key for registering ConversationListScreen's content-only glass source with VistaShell. */
 const val VISTA_GLASS_ROUTE_CHAT_ROOT = "chat_root"
+
+/** Shared route key for registering FeedScreen's content-only glass source with VistaShell. */
+const val VISTA_GLASS_ROUTE_FEED_ROOT = "feed_root"
 
 /**
  * Lets a screen that owns a content-only [vistaGlassSource] (excluding its TopAppBar glass pills)
@@ -289,18 +300,28 @@ fun Modifier.vistaGlassSource(state: VistaGlassState): Modifier =
         }
         .drawWithContent {
             val layer = state.layer
-            if (Trace.isEnabled()) {
-                Trace.beginSection("vistaGlassSource")
-                try {
+            state.isDisposed = false
+            state.isRecordingSource = true
+            val wasRecorded = state.hasRecordedSource
+            try {
+                if (Trace.isEnabled()) {
+                    Trace.beginSection("vistaGlassSource")
+                    try {
+                        layer.record { this@drawWithContent.drawContent() }
+                    } finally {
+                        Trace.endSection()
+                    }
+                } else {
                     layer.record { this@drawWithContent.drawContent() }
-                    drawLayer(layer)
-                } finally {
-                    Trace.endSection()
                 }
-            } else {
-                layer.record { this@drawWithContent.drawContent() }
-                drawLayer(layer)
+                state.hasRecordedSource = true
+                if (!wasRecorded) {
+                    state.invalidate()
+                }
+            } finally {
+                state.isRecordingSource = false
             }
+            drawLayer(layer)
         }
 
 /**
@@ -542,7 +563,7 @@ fun Modifier.vistaGlass(
                 }
 
                 clipPath(path) {
-                    if (canBlur) {
+                    if (canBlur && state.hasRecordedSource && !state.isDisposed && !state.isRecordingSource) {
                         val delta = (origin + translationOffsetProvider()) - state.sourceOrigin
                         if (lastRecordedTick != tick || lastRecordedDelta != delta) {
                             lastRecordedTick = tick
@@ -611,8 +632,11 @@ fun Modifier.vistaGlassHalo(
 ): Modifier {
     val blurSupported = rememberVistaGlassBlurSupported()
     val blurLayer = rememberGraphicsLayer()
-    val maskLayer = rememberGraphicsLayer().apply {
-        compositingStrategy = CompositingStrategy.Offscreen
+    val rawMaskLayer = rememberGraphicsLayer()
+    val maskLayer = remember(rawMaskLayer) {
+        rawMaskLayer.apply {
+            compositingStrategy = CompositingStrategy.Offscreen
+        }
     }
     var origin by remember { mutableStateOf(Offset.Zero) }
     val density = LocalDensity.current
@@ -750,7 +774,7 @@ fun Modifier.vistaGlassHalo(
 
             onDrawBehind {
                 val tick = state.invalidationTick
-                if (canBlur) {
+                if (canBlur && state.hasRecordedSource && !state.isDisposed && !state.isRecordingSource) {
                     val delta = (origin + translationOffsetProvider()) - state.sourceOrigin
                     if (lastRecordedTick != tick || lastRecordedDelta != delta) {
                         lastRecordedTick = tick

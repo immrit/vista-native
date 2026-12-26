@@ -95,6 +95,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -492,7 +493,11 @@ internal fun StoryCameraStudio(
             .background(Color.Black),
     ) {
         val containerHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
-        val progress = sheetProgress.value.coerceIn(0f, 1f)
+        // Gate subtree visibility via derivedStateOf so continuous swipe-up frames never recompose
+        // the camera TextureView or HUD; continuous motion runs strictly in graphicsLayer/offset.
+        val showCameraHud by remember { derivedStateOf { sheetProgress.value < 0.85f } }
+        val showGallerySheet by remember { derivedStateOf { sheetProgress.value > 0.005f } }
+        val showDimOverlay by remember { derivedStateOf { sheetProgress.value > 0.01f } }
 
         // =========================================================================
         // 1. LIVE 9:16 CAMERA2 HARDWARE STAGE
@@ -501,7 +506,8 @@ internal fun StoryCameraStudio(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val s = entryScale.value * (1f - 0.07f * progress)
+                    val p = sheetProgress.value.coerceIn(0f, 1f)
+                    val s = entryScale.value * (1f - 0.07f * p)
                     scaleX = s
                     scaleY = s
                 },
@@ -746,11 +752,14 @@ internal fun StoryCameraStudio(
                 }
 
                 // Dim overlay as Gallery Sheet rises
-                if (progress > 0.01f) {
+                if (showDimOverlay) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.68f * progress)),
+                            .graphicsLayer {
+                                alpha = 0.68f * sheetProgress.value.coerceIn(0f, 1f)
+                            }
+                            .background(Color.Black),
                     )
                 }
             }
@@ -759,13 +768,14 @@ internal fun StoryCameraStudio(
         // =========================================================================
         // 2. MINIMALIST CAMERA HUD (Fades cleanly as Gallery Sheet opens)
         // =========================================================================
-        if (progress < 0.85f) {
-            val hudAlpha = (1f - progress * 1.4f).coerceIn(0f, 1f)
+        if (showCameraHud) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = hudAlpha },
+                        .graphicsLayer {
+                            alpha = (1f - sheetProgress.value.coerceIn(0f, 1f) * 1.4f).coerceIn(0f, 1f)
+                        },
                 ) {
                     // Top Camera Bar: Close | Timer (if recording) | Flash + Flip
                     Row(
@@ -1104,15 +1114,17 @@ internal fun StoryCameraStudio(
         // =========================================================================
         // 3. CONTINUOUS SWIPE-UP GALLERY SHEET
         // =========================================================================
-        if (progress > 0.005f) {
-            val sheetOffsetPx = ((1f - progress) * containerHeightPx).roundToInt()
+        if (showGallerySheet) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .fillMaxHeight(0.94f)
                         .align(Alignment.BottomCenter)
-                        .offset { IntOffset(0, sheetOffsetPx) }
+                        .offset {
+                            val p = sheetProgress.value.coerceIn(0f, 1f)
+                            IntOffset(0, ((1f - p) * containerHeightPx).roundToInt())
+                        }
                         .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
                         .background(Color(0xF5111218))
                         .border(

@@ -130,6 +130,7 @@ import ir.coffevista.vista_native.core.designsystem.component.VistaSurface
 import ir.coffevista.vista_native.core.designsystem.component.VistaTextField
 import ir.coffevista.vista_native.core.designsystem.glass.LocalVistaGlassSourceRegistrar
 import ir.coffevista.vista_native.core.designsystem.glass.VISTA_GLASS_ROUTE_CHAT_ROOT
+import ir.coffevista.vista_native.core.designsystem.glass.VISTA_GLASS_ROUTE_FEED_ROOT
 import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassSourceRegistrar
 import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassState
 import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassTokens
@@ -426,12 +427,27 @@ fun VistaShell(
     val homeTabClickFlow = remember { kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
     val glassState = rememberVistaGlassState()
     val glassSourceRegistrar = remember { VistaGlassSourceRegistrar() }
-    val activeChildGlassState = if (currentRoute == ShellRoutes.ChatRoot) {
-        glassSourceRegistrar.stateFor(VISTA_GLASS_ROUTE_CHAT_ROOT)
-    } else {
-        null
+    val activeChildGlassState = when (currentRoute) {
+        ShellRoutes.ChatRoot -> glassSourceRegistrar.stateFor(VISTA_GLASS_ROUTE_CHAT_ROOT)
+        ShellRoutes.FeedRoot -> glassSourceRegistrar.stateFor(VISTA_GLASS_ROUTE_FEED_ROOT)
+        else -> null
     }
-    val bottomIslandGlassState = activeChildGlassState ?: glassState
+    // Keep the last active glass source while VistaBottomIsland animates out on push transitions
+    // so it never flips onto an unrecorded/stale shell GraphicsLayer mid-exit (which caused a
+    // libhwui RenderNode::prepareTreeImpl cycle on Android 13 when pushing from Feed/Chat).
+    val routeOwnsOwnGlassSource = currentRoute == ShellRoutes.ChatRoot ||
+        currentRoute == ShellRoutes.FeedRoot
+    val lastBottomIslandGlassState = remember { mutableStateOf(glassState) }
+    val bottomIslandGlassState = if (showBottomIsland) {
+        activeChildGlassState ?: glassState
+    } else {
+        lastBottomIslandGlassState.value
+    }
+    SideEffect {
+        if (showBottomIsland) {
+            lastBottomIslandGlassState.value = bottomIslandGlassState
+        }
+    }
 
     CompositionLocalProvider(
         LocalBottomBarVisibility provides { isBottomIslandVisible = it },
@@ -475,6 +491,7 @@ fun VistaShell(
         val useGlassBackdrop = selectedTab != ShellTab.Ai &&
             showBottomIsland &&
             isBottomIslandVisible &&
+            !routeOwnsOwnGlassSource &&
             activeChildGlassState == null
         val suppressCompletedStoryWave = isInChatScreen || currentRoute == ShellRoutes.StoryPlayerRoute
         @OptIn(ExperimentalSharedTransitionApi::class)
@@ -1370,6 +1387,9 @@ fun VistaShell(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth(),
         ) {
+            val islandGlassReady = showBottomIsland && (
+                !routeOwnsOwnGlassSource || activeChildGlassState != null
+                )
             AnimatedVisibility(
                 visible = islandVisible,
                 enter = slideInVertically(
@@ -1391,7 +1411,7 @@ fun VistaShell(
                     navigationSlots = navigationSlots,
                     showNavigationLabels = showNavigationLabels,
                     hasBottomBarBelow = hasUpdateBar,
-                    useBackdropBlur = selectedTab != ShellTab.Ai,
+                    useBackdropBlur = selectedTab != ShellTab.Ai && (islandGlassReady || !showBottomIsland),
                     onSelect = { tab, routeOverride, label ->
                         val customRoute = routeOverride.trim()
                         val defaultRoutes = when (tab) {
@@ -1619,14 +1639,16 @@ private fun VistaBottomIsland(
             val tabCount = visibleEntries.size.coerceAtLeast(1)
             val activeColor = MaterialTheme.colorScheme.primary
             val inactiveColor = if (isLight) Color(0xFF656C76) else Color(0xFF8A919C)
-            val animatedIndex by animateFloatAsState(
+            val animatedIndexState = animateFloatAsState(
                 targetValue = selectedIndex.toFloat(),
                 animationSpec = spring(
-                    dampingRatio = 0.78f,
-                    stiffness = 420f,
+                    dampingRatio = Spring.DampingRatioLowBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
                 ),
                 label = "nav_sliding_pill_index",
             )
+            val isRtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+            val rtlSign = if (isRtl) -1f else 1f
             val tabSpacing = 3.dp
             BoxWithConstraints(
                 modifier = Modifier
@@ -1635,12 +1657,16 @@ private fun VistaBottomIsland(
                 contentAlignment = Alignment.CenterStart,
             ) {
                 val slotWidth = ((maxWidth - tabSpacing * (tabCount - 1)) / tabCount).coerceAtLeast(0.dp)
-                val slotStep = slotWidth + tabSpacing
+                val slotStepPx = with(density) { (slotWidth + tabSpacing).toPx() }
+                // Pure graphicsLayer translationX with explicit RTL sign — zero layout invalidation
+                // and zero vistaGlassSource rebuild when switching tabs.
                 Box(
                     modifier = Modifier
-                        .offset(x = slotStep * animatedIndex)
                         .width(slotWidth)
                         .height(50.dp)
+                        .graphicsLayer {
+                            translationX = rtlSign * slotStepPx * animatedIndexState.value
+                        }
                         .clip(RoundedCornerShape(VistaRadii.XXLarge))
                         .background(
                             activeColor.copy(alpha = if (isLight) 0.10f else 0.17f),
@@ -1668,11 +1694,11 @@ private fun VistaBottomIsland(
                                 val selected = tab == selectedTab
                                 val tabInteractionSource = remember { MutableInteractionSource() }
                                 val isTabPressed by tabInteractionSource.collectIsPressedAsState()
-                                val tabScale by animateFloatAsState(
-                                    targetValue = if (isTabPressed) 0.94f else 1.0f,
+                                val tabScaleState = animateFloatAsState(
+                                    targetValue = if (isTabPressed) 0.90f else 1.0f,
                                     animationSpec = spring(
-                                        dampingRatio = 0.72f,
-                                        stiffness = 580f,
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMedium,
                                     ),
                                     label = "tab_press_scale_${tab.name}",
                                 )
@@ -1687,8 +1713,9 @@ private fun VistaBottomIsland(
                                         .height(50.dp)
                                         .testTag("shell-tab-${tab.name.lowercase()}")
                                         .graphicsLayer {
-                                            scaleX = tabScale
-                                            scaleY = tabScale
+                                            val s = tabScaleState.value
+                                            scaleX = s
+                                            scaleY = s
                                         }
                                         .clip(RoundedCornerShape(VistaRadii.XXLarge))
                                         .clickable(
@@ -1729,11 +1756,11 @@ private fun VistaBottomIsland(
                                 val slotBadgeText = slot.badgeText.trim()
                                 val tabInteractionSource = remember { MutableInteractionSource() }
                                 val isTabPressed by tabInteractionSource.collectIsPressedAsState()
-                                val tabScale by animateFloatAsState(
-                                    targetValue = if (isTabPressed) 0.94f else 1.0f,
+                                val tabScaleState = animateFloatAsState(
+                                    targetValue = if (isTabPressed) 0.90f else 1.0f,
                                     animationSpec = spring(
-                                        dampingRatio = 0.72f,
-                                        stiffness = 580f,
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMedium,
                                     ),
                                     label = "tab_press_scale_${slot.key}",
                                 )
@@ -1743,8 +1770,9 @@ private fun VistaBottomIsland(
                                         .height(50.dp)
                                         .testTag("shell-tab-${slot.key.lowercase()}")
                                         .graphicsLayer {
-                                            scaleX = tabScale
-                                            scaleY = tabScale
+                                            val s = tabScaleState.value
+                                            scaleX = s
+                                            scaleY = s
                                         }
                                         .clip(RoundedCornerShape(VistaRadii.XXLarge))
                                         .clickable(

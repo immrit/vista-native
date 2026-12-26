@@ -5,16 +5,24 @@ import ir.coffevista.vista_native.core.database.feed.FeedPageStateEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -39,29 +47,41 @@ class OfflineFirstFeedRepository @Inject constructor(
     private val sentViewEvents = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
     private val telemetryEpoch = java.util.concurrent.atomic.AtomicLong(0L)
     private val repositoryScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val telemetryFlushTrigger = Channel<Unit>(Channel.CONFLATED)
+    private val flushMutex = Mutex()
 
     init {
+        // Event-driven debounced flush: zero CPU/wakeups while idle, coalesces bursts within 2s.
         repositoryScope.launch {
-            while (isActive) {
-                delay(2000L)
+            for (@Suppress("UNUSED_VARIABLE") signal in telemetryFlushTrigger) {
+                delay(TELEMETRY_FLUSH_DELAY_MS)
                 flushPendingEvents()
             }
         }
     }
 
-    internal suspend fun flushPendingEvents() {
+    internal suspend fun flushPendingEvents() = flushMutex.withLock {
         val epoch = telemetryEpoch.get()
         if (pendingEvents.isNotEmpty()) {
             val snapshot = ArrayList(pendingEvents.values)
             pendingEvents.clear()
-            for (event in snapshot) {
-                if (telemetryEpoch.get() != epoch) return
-                runCatching { feedApi.trackFeedEvent(event) }
+            // Backend /v1/feed/event has no batch endpoint; send with bounded concurrency (3).
+            val semaphore = Semaphore(TELEMETRY_MAX_CONCURRENCY)
+            coroutineScope {
+                snapshot.map { event ->
+                    async {
+                        if (telemetryEpoch.get() != epoch) return@async
+                        semaphore.withPermit {
+                            if (telemetryEpoch.get() != epoch) return@withPermit
+                            runCatching { feedApi.trackFeedEvent(event) }
+                        }
+                    }
+                }.awaitAll()
             }
         }
-        if (pendingBehaviorEvents.isNotEmpty()) {
-            val batch = mutableListOf<BehaviorEventDto>()
-            while (batch.size < 25) {
+        while (pendingBehaviorEvents.isNotEmpty() && telemetryEpoch.get() == epoch) {
+            val batch = ArrayList<BehaviorEventDto>(BEHAVIOR_BATCH_SIZE)
+            while (batch.size < BEHAVIOR_BATCH_SIZE) {
                 val item = pendingBehaviorEvents.poll() ?: break
                 batch += item
             }
@@ -91,14 +111,20 @@ class OfflineFirstFeedRepository @Inject constructor(
         )
     }
 
-    override fun getPostById(accountId: String, postId: String): Flow<FeedPost?> = combine(
-        feedDao.observePostById(accountId, postId),
-        feedDao.observePostById(storageKey(accountId, FeedKind.Following), postId),
-        feedDao.observePostById(detailStorageKey(accountId), postId),
-        feedDao.observePostByIdInAccount(accountId, "$accountId$NAMESPACE_SEPARATOR", postId),
-    ) { explore, following, detail, anyInAccount ->
-        (detail ?: explore ?: following ?: anyInAccount)?.asExternalModel()
-    }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override fun getPostById(accountId: String, postId: String): Flow<FeedPost?> =
+        feedDao.observePostById(detailStorageKey(accountId), postId)
+            .distinctUntilChanged()
+            .flatMapLatest { detail ->
+                if (detail != null) {
+                    flowOf(detail)
+                } else {
+                    feedDao.observePostByIdInAccount(accountId, "$accountId$NAMESPACE_SEPARATOR", postId)
+                        .distinctUntilChanged()
+                }
+            }
+            .map { entity -> entity?.asExternalModel() }
+            .distinctUntilChanged()
 
     override suspend fun refreshFeed(
         accountId: String,
@@ -589,11 +615,13 @@ class OfflineFirstFeedRepository @Inject constructor(
             watchPct = watchPct?.coerceIn(0f, 1f),
             sourceSurface = sourceSurface?.trim()?.takeIf(String::isNotEmpty),
         )
+        telemetryFlushTrigger.trySend(Unit)
     }
 
     override suspend fun trackBehaviorEvent(event: BehaviorEventDto) {
         if (event.eventType.isBlank()) return
         pendingBehaviorEvents.offer(event)
+        telemetryFlushTrigger.trySend(Unit)
     }
 
     override suspend fun markPostNotInterestedLocal(postId: String) {
@@ -776,6 +804,9 @@ class OfflineFirstFeedRepository @Inject constructor(
 
     private companion object {
         const val NAMESPACE_SEPARATOR = "\u001F"
+        const val TELEMETRY_FLUSH_DELAY_MS = 2_000L
+        const val TELEMETRY_MAX_CONCURRENCY = 3
+        const val BEHAVIOR_BATCH_SIZE = 25
         val ALLOWED_FEED_EVENTS = setOf(
             "view", "dwell", "open", "like", "comment", "save", "share", "skip", "not_interested",
         )

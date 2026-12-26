@@ -15,6 +15,7 @@ internal data class MessageRenderItem(
     val primary: Message get() = messages.first()
     val oldest: Message get() = messages.last()
     val isAlbum: Boolean get() = messages.size > 1
+    val messageKeys: List<String> = messages.map(Message::stableKey)
     val stableKey: String = if (isAlbum) {
         "album:" + messages.joinToString("|") { it.stableKey }
     } else {
@@ -67,6 +68,29 @@ internal fun renderItemIndexForMessage(
             message.clientId == messageKey
     }
 }
+internal fun visibleMessageDateEpochMillis(
+    renderItems: List<MessageRenderItem>,
+    visibleItemsInfo: List<androidx.compose.foundation.lazy.LazyListItemInfo>,
+    fallbackFirstVisibleItemIndex: Int,
+): Long? {
+    if (renderItems.isEmpty()) return null
+    var topItemIndex = -1
+    for (i in visibleItemsInfo.indices) {
+        val idx = visibleItemsInfo[i].index
+        if (idx in renderItems.indices && idx > topItemIndex) {
+            topItemIndex = idx
+        }
+    }
+    if (topItemIndex < 0) {
+        if (fallbackFirstVisibleItemIndex in renderItems.indices) {
+            topItemIndex = fallbackFirstVisibleItemIndex
+        } else {
+            return null
+        }
+    }
+    return renderItems[topItemIndex].oldest.createdAtEpochMillis
+}
+
 internal fun visibleMessageDateEpochMillis(
     renderItems: List<MessageRenderItem>,
     visibleIndices: List<Int>,

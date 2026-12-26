@@ -44,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -80,7 +81,10 @@ internal fun StoryDrawingEditorOverlay(
 ) {
     var strokes by remember { mutableStateOf(initialStrokes) }
     var redoStrokes by remember { mutableStateOf(listOf<StoryStroke>()) }
-    var activePoints by remember { mutableStateOf(listOf<Pair<Float, Float>>()) }
+    // Append-only scratch buffer + version counter read ONLY inside Canvas DrawScope to avoid
+    // O(N^2) list copying and full overlay recomposition on every finger move.
+    val activePointsBuffer = remember { ArrayList<Pair<Float, Float>>(256) }
+    val activePointVersion = remember { mutableIntStateOf(0) }
     var selectedBrush by remember { mutableStateOf(StoryBrush.Pen) }
     var selectedColor by remember { mutableStateOf(Color.White) }
     var selectedWidth by remember { mutableFloatStateOf(8f) }
@@ -102,15 +106,13 @@ internal fun StoryDrawingEditorOverlay(
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.18f)),
     ) {
-        val activeStroke = remember(activePoints, selectedBrush, selectedColor, selectedWidth) {
-            if (activePoints.isNotEmpty()) {
-                StoryStroke(
-                    brush = selectedBrush,
-                    argb = selectedColor.toArgb(),
-                    width = selectedWidth,
-                    points = activePoints,
-                )
-            } else null
+        val activeStrokeSpec = remember(selectedBrush, selectedColor, selectedWidth) {
+            StoryStroke(
+                brush = selectedBrush,
+                argb = selectedColor.toArgb(),
+                width = selectedWidth,
+                points = emptyList(),
+            )
         }
 
         // Exact 9:16 LTR stage so live strokes match canvas & 1080x1920 export 1:1
@@ -120,38 +122,45 @@ internal fun StoryDrawingEditorOverlay(
 
             StoryDrawingLayer(
                 strokes = strokes,
-                activeStroke = activeStroke,
+                activeStroke = activeStrokeSpec,
+                activePointsProvider = { activePointsBuffer },
+                activeVersionProvider = { activePointVersion.intValue },
                 modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(selectedBrush, selectedColor, selectedWidth, isEyedropperActive, widthPx, heightPx) {
                         if (isEyedropperActive) return@pointerInput
                         detectDragGestures(
                             onDragStart = { offset ->
-                                activePoints = listOf(
+                                activePointsBuffer.clear()
+                                activePointsBuffer.add(
                                     (offset.x / widthPx).coerceIn(0f, 1f) to (offset.y / heightPx).coerceIn(0f, 1f),
                                 )
+                                activePointVersion.intValue++
                             },
                             onDrag = { change, _ ->
                                 change.consume()
-                                activePoints = activePoints + (
+                                activePointsBuffer.add(
                                     (change.position.x / widthPx).coerceIn(0f, 1f) to
-                                        (change.position.y / heightPx).coerceIn(0f, 1f)
+                                        (change.position.y / heightPx).coerceIn(0f, 1f),
                                 )
+                                activePointVersion.intValue++
                             },
                             onDragEnd = {
-                                if (activePoints.isNotEmpty()) {
+                                if (activePointsBuffer.isNotEmpty()) {
                                     strokes = strokes + StoryStroke(
                                         brush = selectedBrush,
                                         argb = selectedColor.toArgb(),
                                         width = selectedWidth,
-                                        points = activePoints,
+                                        points = ArrayList(activePointsBuffer),
                                     )
                                     redoStrokes = emptyList()
-                                    activePoints = emptyList()
+                                    activePointsBuffer.clear()
+                                    activePointVersion.intValue++
                                 }
                             },
                             onDragCancel = {
-                                activePoints = emptyList()
+                                activePointsBuffer.clear()
+                                activePointVersion.intValue++
                             },
                         )
                     },

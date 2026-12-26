@@ -408,8 +408,9 @@ fun StoryEditorScreen(
     val transientTransforms = remember { mutableStateMapOf<String, StoryTransform>() }
     val elementSizes = remember { mutableStateMapOf<String, IntSize>() }
 
-    // Animated trash scale/alpha progress (1.0 -> 0.30x scale interpolation on trash hover)
-    val trashHoverProgress by animateFloatAsState(
+    // Animated trash scale/alpha progress (1.0 -> 0.30x scale interpolation on trash hover).
+    // Kept as State<Float> so value is read strictly inside graphicsLayer lambdas (zero recompose during drag).
+    val trashHoverProgressState = animateFloatAsState(
         targetValue = if (isHoveredTrash) 1f else 0f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -461,12 +462,12 @@ fun StoryEditorScreen(
                                 ),
                         )
 
-                        // LAYER 1: Transformable Primary Media Layer (Pinch/Pan/Rotate support)
-                        val activeMediaTransform = transientTransforms[PRIMARY_MEDIA_GESTURE_ID] ?: uiState.mediaTransform
+                        // LAYER 1: Transformable Primary Media Layer (Pinch/Pan/Rotate in graphicsLayer phase)
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
+                                    val activeMediaTransform = transientTransforms[PRIMARY_MEDIA_GESTURE_ID] ?: uiState.mediaTransform
                                     translationX = (activeMediaTransform.cx - 0.5f) * stage.width
                                     translationY = (activeMediaTransform.cy - 0.5f) * stage.height
                                     scaleX = activeMediaTransform.scale
@@ -502,30 +503,34 @@ fun StoryEditorScreen(
                         val snapEngine = remember(stage) { StorySnapEngine(stage) }
                         val trashZone = remember(stage) { StoryTrashZone(stage) }
 
-                        // LAYERS 2 & 3: Freehand Drawing Layer + Z-Ordered Interactive Entities
+                        // LAYERS 2 & 3: Freehand Drawing Layer + Z-Ordered Interactive Entities.
+                        // State reads happen strictly inside ElementVisualState lambdas (graphicsLayer phase)
+                        // so dragging/scaling/rotating NEVER recomposes the stage or sibling elements.
                         StoryElementLayers(
                             elements = uiState.elements,
                             stage = stage,
                             selectedElementId = if (activeDraggingId == null) selectedElementId else null,
                             visualFor = { el ->
-                                val active = transientTransforms[el.id]
-                                val baseTransform = active ?: el.resolvedTransform()
-                                val isBeingDragged = el.id == activeDraggingId
-                                val effectiveTransform = if (isBeingDragged && trashHoverProgress > 0.001f) {
-                                    trashZone.applyMagneticPull(baseTransform, trashHoverProgress)
-                                } else {
-                                    baseTransform
-                                }
+                                val fallback = el.resolvedTransform()
                                 ElementVisualState(
-                                    transform = { effectiveTransform },
+                                    transform = {
+                                        val baseTransform = transientTransforms[el.id] ?: fallback
+                                        val isBeingDragged = el.id == activeDraggingId
+                                        val pullProgress = trashHoverProgressState.value
+                                        if (isBeingDragged && pullProgress > 0.001f) {
+                                            trashZone.applyMagneticPull(baseTransform, pullProgress)
+                                        } else {
+                                            baseTransform
+                                        }
+                                    },
                                     extraScale = {
-                                        if (isBeingDragged) {
-                                            StoryTrashZone.interpolateScaleMultiplier(trashHoverProgress)
+                                        if (el.id == activeDraggingId) {
+                                            StoryTrashZone.interpolateScaleMultiplier(trashHoverProgressState.value)
                                         } else 1f
                                     },
                                     alpha = {
-                                        if (isBeingDragged) {
-                                            StoryTrashZone.interpolateAlpha(trashHoverProgress)
+                                        if (el.id == activeDraggingId) {
+                                            StoryTrashZone.interpolateAlpha(trashHoverProgressState.value)
                                         } else 1f
                                     },
                                 )
