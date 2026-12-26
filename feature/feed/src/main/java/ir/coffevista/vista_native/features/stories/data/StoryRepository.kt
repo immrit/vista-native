@@ -44,13 +44,45 @@ class StoryRepository internal constructor(
     val activeStoryUsers: StateFlow<List<StoryUser>> = _activeStoryUsers.asStateFlow()
     @Volatile
     private var activeCacheOwnerUserId: String? = null
+    @Volatile
+    private var isPlayerOverlayActive: Boolean = false
+    @Volatile
+    private var hasPendingViewedReorder: Boolean = false
+    @Volatile
+    private var lastKnownCurrentUserId: String = ""
+
+    fun setPlayerOverlayActive(active: Boolean) {
+        isPlayerOverlayActive = active
+    }
+
+    /**
+     * Applies any viewed-to-end reordering deferred while the story player overlay was open.
+     * Safe to invoke immediately after the dismiss animation completes.
+     */
+    fun commitPendingViewedReorder(currentUserId: String = lastKnownCurrentUserId) {
+        val ownerId = currentUserId.ifBlank { lastKnownCurrentUserId }
+        if (ownerId.isNotBlank()) {
+            lastKnownCurrentUserId = ownerId
+        }
+        if (!hasPendingViewedReorder) return
+        hasPendingViewedReorder = false
+        _activeStoryUsers.update { users ->
+            normalizeAndSortStoryUsers(users, ownerId)
+        }
+    }
 
     fun clearSessionCache() {
         activeCacheOwnerUserId = null
+        isPlayerOverlayActive = false
+        hasPendingViewedReorder = false
+        lastKnownCurrentUserId = ""
         _activeStoryUsers.value = emptyList()
     }
 
     suspend fun refreshActiveStories(currentUserId: String = ""): Result<List<StoryUser>> = withContext(ioDispatcher) {
+        if (currentUserId.isNotBlank()) {
+            lastKnownCurrentUserId = currentUserId
+        }
         if (currentUserId.isNotBlank() &&
             activeCacheOwnerUserId != null &&
             activeCacheOwnerUserId != currentUserId
@@ -63,7 +95,16 @@ class StoryRepository internal constructor(
             if (currentUserId.isNotBlank()) {
                 activeCacheOwnerUserId = currentUserId
             }
-            _activeStoryUsers.value = normalized
+            if (isPlayerOverlayActive && _activeStoryUsers.value.isNotEmpty()) {
+                val previousOrder = _activeStoryUsers.value.map { it.id }
+                val byId = normalized.associateBy { it.id }
+                val mergedInOrder = previousOrder.mapNotNull { byId[it] } +
+                    normalized.filter { it.id !in previousOrder }
+                hasPendingViewedReorder = true
+                _activeStoryUsers.value = mergedInOrder
+            } else {
+                _activeStoryUsers.value = normalized
+            }
             Result.success(normalized)
         } catch (e: Exception) {
             Result.failure(e)
@@ -154,21 +195,37 @@ class StoryRepository internal constructor(
     }
 
     fun markStoryAsViewed(storyId: String, currentUserId: String = "") {
+        val ownerId = currentUserId.ifBlank { lastKnownCurrentUserId }
+        if (ownerId.isNotBlank()) {
+            lastKnownCurrentUserId = ownerId
+        }
         var isOwnStory = false
-        // 1. Update state immediately in-memory for zero latency
+        var markedAny = false
+        // 1. Update state immediately in-memory for zero latency; defer queue reordering while overlay is open
         _activeStoryUsers.update { users ->
-            users.map { user ->
+            val updated = users.map { user ->
+                var userChanged = false
                 val updatedStories = user.stories.map { story ->
                     if (story.id == storyId) {
-                        if (currentUserId.isNotBlank() && (story.userId == currentUserId || user.id == currentUserId)) {
+                        if (ownerId.isNotBlank() && (story.userId == ownerId || user.id == ownerId)) {
                             isOwnStory = true
+                        }
+                        if (!story.isViewed) {
+                            userChanged = true
+                            markedAny = true
                         }
                         story.copy(isViewed = true)
                     } else {
                         story
                     }
                 }
-                user.copy(stories = updatedStories)
+                if (userChanged) user.copy(stories = updatedStories) else user
+            }
+            if (isPlayerOverlayActive) {
+                if (markedAny) hasPendingViewedReorder = true
+                updated
+            } else {
+                normalizeAndSortStoryUsers(updated, ownerId)
             }
         }
         if (isOwnStory) return
@@ -392,21 +449,68 @@ class StoryRepository internal constructor(
         getStoryViewsPage(storyId, limit, offset).map { it.toDomainViews() }
 
     companion object {
+        private fun parseEpochMillis(iso: String?): Long =
+            iso?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0L
+
         fun sortStoriesChronologically(stories: List<Story>): List<Story> =
             stories.sortedWith(
-                compareBy<Story> { story ->
-                    runCatching { Instant.parse(story.createdAt).toEpochMilli() }.getOrDefault(0L)
-                }.thenBy { it.id },
+                compareBy<Story> { story -> parseEpochMillis(story.createdAt) }
+                    .thenBy { it.id },
             )
+
+        private fun mergeStoriesById(stories: List<Story>): List<Story> {
+            val byId = LinkedHashMap<String, Story>(stories.size)
+            for (incoming in stories) {
+                val existing = byId[incoming.id]
+                if (existing == null) {
+                    byId[incoming.id] = incoming
+                } else {
+                    val existingTs = parseEpochMillis(existing.createdAt)
+                    val incomingTs = parseEpochMillis(incoming.createdAt)
+                    val winner = if (incomingTs >= existingTs) incoming else existing
+                    byId[incoming.id] = winner.copy(isViewed = existing.isViewed || incoming.isViewed)
+                }
+            }
+            return byId.values.toList()
+        }
 
         fun normalizeAndSortStoryUsers(
             users: List<StoryUser>,
             currentUserId: String = "",
             now: Instant = Instant.now(),
-        ): List<StoryUser> =
-            users
+        ): List<StoryUser> {
+            val mergedUsers = LinkedHashMap<String, StoryUser>(users.size)
+            for (rawUser in users) {
+                val resolvedId = rawUser.id.ifBlank { rawUser.userId }
+                if (resolvedId.isBlank()) continue
+                val existing = mergedUsers[resolvedId]
+                if (existing == null) {
+                    mergedUsers[resolvedId] = rawUser.copy(rawId = resolvedId, rawUserId = resolvedId)
+                } else {
+                    val combinedStories = existing.stories + rawUser.stories
+                    val latestAt = listOfNotNull(existing.lastStoryAt, rawUser.lastStoryAt)
+                        .maxByOrNull { parseEpochMillis(it) }
+                    mergedUsers[resolvedId] = existing.copy(
+                        rawId = resolvedId,
+                        rawUserId = resolvedId,
+                        username = existing.username.ifBlank { rawUser.username },
+                        fullName = existing.fullName?.takeIf { it.isNotBlank() } ?: rawUser.fullName,
+                        avatarUrl = existing.avatarUrl?.takeIf { it.isNotBlank() } ?: rawUser.avatarUrl,
+                        isVerified = existing.isVerified || rawUser.isVerified,
+                        isPremium = existing.isPremium || rawUser.isPremium,
+                        verificationTypeRaw = existing.verificationTypeRaw ?: rawUser.verificationTypeRaw,
+                        role = existing.role ?: rawUser.role,
+                        accountType = existing.accountType ?: rawUser.accountType,
+                        lastStoryAt = latestAt,
+                        stories = combinedStories,
+                    )
+                }
+            }
+
+            return mergedUsers.values
                 .mapNotNull { user ->
-                    val activeStories = user.stories.filter { story ->
+                    val dedupedStories = mergeStoriesById(user.stories)
+                    val activeStories = dedupedStories.filter { story ->
                         story.expiresAt.isBlank() ||
                             runCatching { Instant.parse(story.expiresAt).isAfter(now) }.getOrDefault(true)
                     }
@@ -419,11 +523,12 @@ class StoryRepository internal constructor(
                     }
                         .thenByDescending { it.hasUnseenStories }
                         .thenByDescending { user ->
-                            runCatching {
-                                user.lastStoryAt?.let(Instant::parse)?.toEpochMilli()
-                                    ?: user.stories.maxOfOrNull { Instant.parse(it.createdAt).toEpochMilli() }
-                            }.getOrNull() ?: 0L
+                            maxOf(
+                                parseEpochMillis(user.lastStoryAt),
+                                user.stories.maxOfOrNull { parseEpochMillis(it.createdAt) } ?: 0L,
+                            )
                         },
                 )
+        }
     }
 }

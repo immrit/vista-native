@@ -174,7 +174,27 @@ fun VistaShell(
     val isInChatScreen = currentRoute == ShellRoutes.ChatDetailRoute ||
         currentRoute == ShellRoutes.ChatNewMessage
     val showUpdateBar = updateBarState != null && !isInChatScreen
-    VistaShellSystemBars(forceDarkNavBar = showUpdateBar)
+    var activeStoryOverlayUserId by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeStoryOverlayIndex by rememberSaveable { mutableStateOf<Int?>(null) }
+    val isStoryOverlayOpen = activeStoryOverlayUserId != null || activeStoryOverlayIndex != null
+    LaunchedEffect(isStoryOverlayOpen) {
+        content.onStoryOverlayActiveChanged(isStoryOverlayOpen)
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            if (isStoryOverlayOpen) {
+                content.onStoryOverlayActiveChanged(false)
+            }
+        }
+    }
+    BackHandler(enabled = isStoryOverlayOpen) {
+        activeStoryOverlayUserId = null
+        activeStoryOverlayIndex = null
+    }
+    VistaShellSystemBars(
+        forceDarkNavBar = showUpdateBar || isStoryOverlayOpen,
+        forceDarkStatusBar = isStoryOverlayOpen,
+    )
     val selectedTab = backStackEntry?.destination?.toShellTab() ?: ShellTab.Feed
     val atRoot = backStackEntry?.destination?.isTabRoot() != false
     val showBottomIsland = atRoot ||
@@ -493,7 +513,7 @@ fun VistaShell(
             isBottomIslandVisible &&
             !routeOwnsOwnGlassSource &&
             activeChildGlassState == null
-        val suppressCompletedStoryWave = isInChatScreen || currentRoute == ShellRoutes.StoryPlayerRoute
+        val suppressCompletedStoryWave = isInChatScreen || currentRoute == ShellRoutes.StoryPlayerRoute || isStoryOverlayOpen
         @OptIn(ExperimentalSharedTransitionApi::class)
         StoryPublishLiquidWaveHost(
             modifier = modifier.fillMaxSize(),
@@ -573,7 +593,10 @@ fun VistaShell(
                                 navController.navigate(ShellRoutes.AddPost)
                             },
                             onOpenStoryPlayer = { userIndex ->
-                                navController.navigate(ShellRoutes.storyPlayer(userIndex))
+                                activeStoryOverlayIndex = userIndex
+                            },
+                            onOpenStoryUser = { userId ->
+                                activeStoryOverlayUserId = userId
                             },
                             onCreateStory = { uri ->
                                 navController.navigate(ShellRoutes.storyCreate(uri?.toString()))
@@ -1361,7 +1384,7 @@ fun VistaShell(
         }
         val imeDensity = LocalDensity.current
         val isImeOpen = WindowInsets.ime.getBottom(imeDensity) > WindowInsets.navigationBars.getBottom(imeDensity)
-        val islandVisible = showBottomIsland && isBottomIslandVisible && !(selectedTab == ShellTab.Ai && isImeOpen)
+        val islandVisible = showBottomIsland && isBottomIslandVisible && !isStoryOverlayOpen && !(selectedTab == ShellTab.Ai && isImeOpen)
         val hasUpdateBar = showUpdateBar
         val snackbarBottomPadding by animateDpAsState(
             targetValue = when {
@@ -1478,12 +1501,69 @@ fun VistaShell(
         }
         }
         }
+        if (isStoryOverlayOpen) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Transparent),
+            ) {
+                val closeOverlay: () -> Unit = {
+                    activeStoryOverlayUserId = null
+                    activeStoryOverlayIndex = null
+                }
+                val openProfileFromOverlay: (String) -> Unit = { userId ->
+                    closeOverlay()
+                    if (userId == context.userId) selectTab(ShellTab.Profile)
+                    else navController.navigate(ShellRoutes.userProfile(userId))
+                }
+                val openLinkFromOverlay: (String) -> Unit = { url ->
+                    closeOverlay()
+                    if (!internalLinkNavigator.openUrl(url)) {
+                        runCatching { uriHandler.openUri(url) }
+                    }
+                }
+                val openHashtagFromOverlay: (String) -> Unit = { tag ->
+                    closeOverlay()
+                    navController.navigate(ShellRoutes.hashtag(tag))
+                }
+                val openLocationFromOverlay: (String, Double?, Double?) -> Unit = { name, lat, lon ->
+                    closeOverlay()
+                    navController.navigate(ShellRoutes.location(name, lat, lon))
+                }
+
+                val overlayUserId = activeStoryOverlayUserId
+                val overlayUserIndex = activeStoryOverlayIndex
+                val overlayComposable = content.storyPlayerOverlay
+                if (overlayUserId != null && overlayComposable != null) {
+                    overlayComposable(
+                        overlayUserId,
+                        closeOverlay,
+                        openProfileFromOverlay,
+                        openLinkFromOverlay,
+                        openHashtagFromOverlay,
+                        openLocationFromOverlay,
+                    )
+                } else if (overlayUserIndex != null) {
+                    content.storyPlayer(
+                        overlayUserIndex,
+                        closeOverlay,
+                        openProfileFromOverlay,
+                        openLinkFromOverlay,
+                        openHashtagFromOverlay,
+                        openLocationFromOverlay,
+                    )
+                }
+            }
+        }
     }
 }
 }
 
 @Composable
-private fun VistaShellSystemBars(forceDarkNavBar: Boolean = false) {
+private fun VistaShellSystemBars(
+    forceDarkNavBar: Boolean = false,
+    forceDarkStatusBar: Boolean = false,
+) {
     val view = LocalView.current
     val shellBackground = MaterialTheme.colorScheme.background
     val lightBars = MaterialTheme.colorScheme.background.luminance() > 0.5f
@@ -1501,7 +1581,7 @@ private fun VistaShellSystemBars(forceDarkNavBar: Boolean = false) {
                 window.isNavigationBarContrastEnforced = false
             }
             WindowCompat.getInsetsController(window, view).apply {
-                isAppearanceLightStatusBars = lightBars
+                isAppearanceLightStatusBars = if (forceDarkStatusBar) false else lightBars
                 isAppearanceLightNavigationBars = if (forceDarkNavBar) false else lightBars
             }
         }

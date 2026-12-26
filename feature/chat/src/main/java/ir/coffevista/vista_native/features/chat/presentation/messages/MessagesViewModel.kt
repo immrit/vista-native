@@ -49,10 +49,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.launchIn
@@ -148,7 +150,8 @@ class MessagesViewModel @Inject constructor(
     private var readAcknowledgement: Job? = null
     private var duelPreviewPollingJob: Job? = null
     private var isConversationVisible = false
-    private var lastReadAttemptedMessageId: String? = null
+    private var lastReadAttemptedUnreadSignature: String? = null
+    private var lastMsgReadArmedConvSnapshot: Pair<String, Long>? = null
     private var lastTypingAt = 0L
     private var lastRealtimeState = repository.realtimeState.value
     private var loadedGroupId: String? = null
@@ -158,6 +161,8 @@ class MessagesViewModel @Inject constructor(
     private var autoDeleteEnabledAtEpochMillis: Long = 0L
     private val messageReadOrShownTimestamps = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val optimisticPendingMessages = java.util.concurrent.ConcurrentHashMap<String, Message>()
+    private val lastRefreshedAtByConversation = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val messageWindowLimit = MutableStateFlow(INITIAL_MESSAGE_WINDOW)
     private val failedContractActions = java.util.concurrent.ConcurrentHashMap<String, Pair<MicroContractPayload, String>>()
     private val inFlightDuelPreviews = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val autoDownloadAttemptedKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -225,7 +230,8 @@ class MessagesViewModel @Inject constructor(
         transferProgressObserver?.cancel()
         readAcknowledgement?.cancel()
         duelPreviewPollingJob?.cancel()
-        lastReadAttemptedMessageId = null
+        lastReadAttemptedUnreadSignature = null
+        lastMsgReadArmedConvSnapshot = null
         autoDeleteJobs.values.forEach { it.cancel() }
         autoDeleteJobs.clear()
         autoDeleteEnabledAtEpochMillis = 0L
@@ -258,6 +264,10 @@ class MessagesViewModel @Inject constructor(
             (prevState.currentUserId.isNotBlank() && prevState.currentUserId == activeSession.userId)
         val nextUserId = activeSession?.userId ?: if (sameAccount) prevState.currentUserId else ""
         val nextDisplayName = activeSession?.displayName ?: if (sameAccount) prevState.currentUserDisplayName else ""
+        if (!sameAccount) {
+            lastRefreshedAtByConversation.clear()
+        }
+        messageWindowLimit.value = INITIAL_MESSAGE_WINDOW
         mutableState.value = MessagesUiState(
             conversationId = conversationId,
             connectionState = repository.realtimeState.value,
@@ -270,8 +280,11 @@ class MessagesViewModel @Inject constructor(
         if (forwardTargetsRefCount > 0) {
             ensureForwardTargetsObserver(conversationId)
         }
+        @OptIn(ExperimentalCoroutinesApi::class)
         observer = viewModelScope.launch {
-            repository.observeMessages(conversationId).collectLatest { messages ->
+            messageWindowLimit
+                .flatMapLatest { limit -> repository.observeMessages(conversationId, limit) }
+                .collectLatest { messages ->
                 val persistedClientIds = messages.map { it.clientId }.toSet()
                 persistedClientIds.forEach { optimisticPendingMessages.remove(it) }
                 val remainingPending = optimisticPendingMessages.values
@@ -335,6 +348,14 @@ class MessagesViewModel @Inject constructor(
                     loadPresence(peerId)
                     loadPartnerProfile(peerId)
                 }
+                when {
+                    conversation == null -> Unit
+                    conversation.unreadCount == 0 -> {
+                        lastReadAttemptedUnreadSignature = null
+                        lastMsgReadArmedConvSnapshot = null
+                    }
+                    conversation.unreadCount > 0 -> acknowledgeVisibleUnread()
+                }
             }
         }
         sharedMediaObserver = repository.observeSharedMedia(conversationId)
@@ -362,7 +383,10 @@ class MessagesViewModel @Inject constructor(
         transferProgressObserver = repository.observeTransferProgress(conversationId)
             .onEach { progressMap -> mutableTransferProgress.value = progressMap }
             .launchIn(viewModelScope)
-        refresh()
+        val lastRefresh = lastRefreshedAtByConversation[conversationId] ?: 0L
+        if (System.currentTimeMillis() - lastRefresh >= REFRESH_TTL_MILLIS) {
+            refresh()
+        }
         loadPinnedMessages()
         viewModelScope.launch {
             if (isConversationVisible) {
@@ -417,7 +441,8 @@ class MessagesViewModel @Inject constructor(
             startDuelPreviewPolling(conversationId)
         } else {
             duelPreviewPollingJob?.cancel()
-            lastReadAttemptedMessageId = null
+            lastReadAttemptedUnreadSignature = null
+            lastMsgReadArmedConvSnapshot = null
         }
         if (!visibilityChanged) return
         viewModelScope.launch { repository.setConversationActive(conversationId, visible) }
@@ -436,15 +461,78 @@ class MessagesViewModel @Inject constructor(
         val current = mutableState.value
         val conversationId = current.conversationId ?: return
         if (!isConversationVisible || readAcknowledgement?.isActive == true) return
-        val newestUnread = current.messages.firstOrNull { !it.isMine && it.status != MessageStatus.READ } ?: return
-        if (newestUnread.clientId == lastReadAttemptedMessageId) return
-        lastReadAttemptedMessageId = newestUnread.clientId
+        val signature = computeUnreadSignature(
+            conversationId = conversationId,
+            messages = current.messages,
+            conversation = current.conversation,
+            armedMsgSnapshot = lastMsgReadArmedConvSnapshot,
+        ) ?: return
+        if (signature == lastReadAttemptedUnreadSignature) return
+        val newestUnread = current.messages.firstOrNull { !it.isMine && it.status != MessageStatus.READ }
+        val convTimestamp = current.conversation?.lastMessageAtEpochMillis ?: 0L
+        lastReadAttemptedUnreadSignature = signature
+        if (signature.startsWith("msg:") && newestUnread != null) {
+            lastMsgReadArmedConvSnapshot = conversationId to maxOf(convTimestamp, newestUnread.createdAtEpochMillis)
+        }
         readAcknowledgement = viewModelScope.launch {
-            repository.markRead(conversationId)
-        }.also { job ->
-            job.invokeOnCompletion {
-                viewModelScope.launch { acknowledgeVisibleUnread() }
+            val result = repository.markRead(conversationId)
+            if (result is ChatResult.Failure) {
+                lastMsgReadArmedConvSnapshot = null
             }
+        }.also { job ->
+            job.invokeOnCompletion { cause ->
+                if (cause != null) {
+                    lastMsgReadArmedConvSnapshot = null
+                    return@invokeOnCompletion
+                }
+                if (!isConversationVisible) return@invokeOnCompletion
+                viewModelScope.launch {
+                    val latest = mutableState.value
+                    val latestConvId = latest.conversationId ?: return@launch
+                    val nextSignature = computeUnreadSignature(
+                        conversationId = latestConvId,
+                        messages = latest.messages,
+                        conversation = latest.conversation,
+                        armedMsgSnapshot = lastMsgReadArmedConvSnapshot,
+                    )
+                    if (nextSignature != null && nextSignature != signature) {
+                        acknowledgeVisibleUnread()
+                    }
+                }
+            }
+        }
+    }
+
+    internal companion object {
+        private const val TYPING_THROTTLE_MILLIS = 2_000L
+        private const val GROUP_USER_SEARCH_DEBOUNCE_MILLIS = 500L
+        private const val INITIAL_MESSAGE_WINDOW = 80
+        private const val MESSAGE_WINDOW_STEP = 50
+        private const val MAX_MESSAGE_WINDOW = 1000
+        private const val REFRESH_TTL_MILLIS = 15_000L
+
+        fun computeUnreadSignature(
+            conversationId: String,
+            messages: List<Message>,
+            conversation: Conversation?,
+            armedMsgSnapshot: Pair<String, Long>?,
+        ): String? {
+            val newestUnread = messages.firstOrNull { !it.isMine && it.status != MessageStatus.READ }
+            if (newestUnread != null) {
+                return "msg:$conversationId:${newestUnread.clientId}"
+            }
+            val unreadCount = conversation?.unreadCount ?: 0
+            if (unreadCount > 0) {
+                val convTimestamp = conversation?.lastMessageAtEpochMillis ?: 0L
+                if (armedMsgSnapshot != null &&
+                    armedMsgSnapshot.first == conversationId &&
+                    convTimestamp <= armedMsgSnapshot.second
+                ) {
+                    return null
+                }
+                return "conv:$conversationId:$unreadCount:$convTimestamp"
+            }
+            return null
         }
     }
 
@@ -502,8 +590,11 @@ class MessagesViewModel @Inject constructor(
         viewModelScope.launch {
             mutableState.update { it.copy(isRefreshing = true, error = null) }
             when (val result = repository.refreshMessages(conversationId)) {
-                is ChatResult.Success -> mutableState.update {
-                    it.copy(isRefreshing = false, isInitialLoading = false, hasMore = result.value.hasMore)
+                is ChatResult.Success -> {
+                    lastRefreshedAtByConversation[conversationId] = System.currentTimeMillis()
+                    mutableState.update {
+                        it.copy(isRefreshing = false, isInitialLoading = false, hasMore = result.value.hasMore)
+                    }
                 }
                 is ChatResult.Failure -> mutableState.update {
                     it.copy(isRefreshing = false, isInitialLoading = false)
@@ -630,7 +721,13 @@ class MessagesViewModel @Inject constructor(
     fun loadOlder() {
         val current = mutableState.value
         val conversationId = current.conversationId ?: return
-        if (current.isAppending || !current.hasMore) return
+        val canExpandLocalWindow = messageWindowLimit.value < MAX_MESSAGE_WINDOW &&
+            current.messages.size >= messageWindowLimit.value
+        if (current.isAppending || (!current.hasMore && !canExpandLocalWindow)) return
+        if (messageWindowLimit.value < MAX_MESSAGE_WINDOW) {
+            messageWindowLimit.value = (messageWindowLimit.value + MESSAGE_WINDOW_STEP).coerceAtMost(MAX_MESSAGE_WINDOW)
+        }
+        if (!current.hasMore) return
         viewModelScope.launch {
             mutableState.update { it.copy(isAppending = true) }
             when (val result = repository.loadOlderMessages(conversationId)) {
@@ -1622,11 +1719,6 @@ class MessagesViewModel @Inject constructor(
             viewModelScope.launch { repository.setConversationActive(conversationId, false) }
         }
         super.onCleared()
-    }
-
-    private companion object {
-        const val TYPING_THROTTLE_MILLIS = 2_000L
-        const val GROUP_USER_SEARCH_DEBOUNCE_MILLIS = 500L
     }
 }
 

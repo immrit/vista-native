@@ -63,6 +63,7 @@ object ChatDataModule {
                 ChatDatabase.MIGRATION_5_6,
                 ChatDatabase.MIGRATION_6_7,
                 ChatDatabase.MIGRATION_7_8,
+                ChatDatabase.MIGRATION_8_9,
             )
             .fallbackToDestructiveMigration()
             .fallbackToDestructiveMigrationOnDowngrade()

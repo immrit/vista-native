@@ -29,13 +29,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -43,6 +38,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassDialog
+import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassPillButton
+import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassTextField
 import ir.coffevista.vista_native.core.designsystem.navigation.LocalVistaInternalLinkNavigator
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,7 +53,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
 import ir.coffevista.vista_native.features.stories.data.StorySecurityGuard
 import ir.coffevista.vista_native.features.stories.domain.StoryElement
@@ -267,17 +264,12 @@ private fun ExternalLinkConfirmationDialog(
     onConfirmOpen: () -> Unit,
 ) {
     val host = remember(url) { StorySecurityGuard.extractDisplayHost(url) }
-    Dialog(onDismissRequest = onDismiss) {
+    VistaGlassDialog(
+        onDismiss = onDismiss,
+        isLiveMediaBackdrop = true,
+    ) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(Color(0xF5121417))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(26.dp))
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -349,30 +341,20 @@ private fun ExternalLinkConfirmationDialog(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = onDismiss) {
-                        Text("انصراف", color = Color.White.copy(alpha = 0.72f))
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Button(
+                    VistaGlassPillButton(
+                        text = "انصراف",
+                        onClick = onDismiss,
+                    )
+                    VistaGlassPillButton(
+                        text = "باز کردن پیوند",
+                        selected = true,
+                        accentColor = Color(0xFF2481CC),
+                        icon = Icons.AutoMirrored.Filled.OpenInNew,
                         onClick = onConfirmOpen,
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF2481CC),
-                            contentColor = Color.White,
-                        ),
-                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
-                    ) {
-                        Text("باز کردن پیوند", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        Spacer(Modifier.width(6.dp))
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp),
-                        )
-                    }
+                    )
                 }
             }
         }
@@ -386,65 +368,40 @@ private fun QuestionAnswerDialog(
     onSubmit: (String) -> Unit,
 ) {
     var answer by remember { mutableStateOf("") }
-    Dialog(onDismissRequest = onDismiss) {
+    VistaGlassDialog(
+        onDismiss = onDismiss,
+        isLiveMediaBackdrop = true,
+    ) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(Color(0xF5121417))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(26.dp))
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     text = prompt,
                     color = Color.White,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                 )
-                OutlinedTextField(
+                VistaGlassTextField(
                     value = answer,
                     onValueChange = { answer = it.take(300) },
-                    placeholder = {
-                        Text(
-                            text = "پاسخ خود را بنویسید…",
-                            color = Color.White.copy(alpha = 0.48f),
-                            fontSize = 13.sp,
-                        )
-                    },
-                    shape = RoundedCornerShape(15.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = Color.White.copy(alpha = 0.08f),
-                        unfocusedContainerColor = Color.White.copy(alpha = 0.05f),
-                        focusedBorderColor = VistaBrandColors.ViuBlueDeep,
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = "پاسخ خود را بنویسید…",
+                    accentColor = VistaBrandColors.ViuBlue,
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = onDismiss) {
-                        Text("انصراف", color = Color.White.copy(alpha = 0.72f))
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Button(
-                        onClick = { if (answer.isNotBlank()) onSubmit(answer.trim()) },
+                    VistaGlassPillButton(
+                        text = "انصراف",
+                        onClick = onDismiss,
+                    )
+                    VistaGlassPillButton(
+                        text = "ارسال پاسخ",
+                        selected = answer.isNotBlank(),
                         enabled = answer.isNotBlank(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = VistaBrandColors.ViuBlueDeep,
-                            contentColor = Color.White,
-                        ),
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-                    ) {
-                        Text("ارسال پاسخ", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    }
+                        accentColor = VistaBrandColors.ViuBlueDeep,
+                        onClick = { if (answer.isNotBlank()) onSubmit(answer.trim()) },
+                    )
                 }
             }
         }

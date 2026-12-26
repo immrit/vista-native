@@ -10,6 +10,11 @@ import ir.coffevista.vista_native.features.chat.presentation.components.isEligib
 import androidx.compose.ui.geometry.Rect
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -294,5 +299,252 @@ class OfflineFirstChatRepositoryTest {
                 flownMessageKeys = emptySet(),
             ),
         )
+    }
+
+    @Test
+    fun `applyMessageSummaryToConversation snaps clock skew and updates status by message id`() {
+        val optimistic = ConversationEntity(
+            accountId = "me",
+            id = "conv-1",
+            type = "PRIVATE",
+            title = "Vista AI",
+            avatarUrl = null,
+            peerId = "ai",
+            lastMessageCiphertext = byteArrayOf(1),
+            lastMessageAtEpochMillis = 10_000L, // client clock ahead
+            unreadCount = 0,
+            isArchived = false,
+            isPinned = false,
+            isMuted = false,
+            requestStatus = "accepted",
+            lastSyncedAtEpochMillis = 10_000L,
+            lastMessageId = "opt-1",
+            lastMessageType = "text",
+            lastMessageIsMine = true,
+            lastMessageStatus = "PENDING",
+        )
+        val acked = MessageEntity(
+            accountId = "me",
+            conversationId = "conv-1",
+            clientId = "opt-1",
+            serverId = "srv-1",
+            senderId = "me",
+            contentCiphertext = byteArrayOf(2),
+            contentKind = "text",
+            createdAtEpochMillis = 8_000L, // server clock behind client clock
+            editedAtEpochMillis = null,
+            deletedAtEpochMillis = null,
+            status = "SENT",
+            replyToMessageId = null,
+            replyToContentCiphertext = null,
+            isMine = true,
+            lastMutationAtEpochMillis = 10_100L,
+        )
+
+        val updated = applyMessageSummaryToConversation(
+            current = optimistic,
+            base = optimistic,
+            fallbackConversation = optimistic,
+            finalMessage = acked,
+            previewCiphertext = byteArrayOf(2),
+            incrementUnread = false,
+            mutationAtEpochMillis = 10_100L,
+            allowUnarchive = true,
+            replacedClientId = "opt-1",
+            isLatestInConversation = true,
+        )
+        assertEquals("SENT", updated.lastMessageStatus)
+        assertEquals("srv-1", updated.lastMessageId)
+        assertEquals(8_000L, updated.lastMessageAtEpochMillis)
+        assertTrue(updated.lastMessageCiphertext.contentEquals(byteArrayOf(2)))
+
+        // Pre-migration bridge: lastMessageId == null && isLatestInConversation == true
+        val preMigration = optimistic.copy(lastMessageId = null)
+        val bridged = applyMessageSummaryToConversation(
+            current = preMigration,
+            base = preMigration,
+            fallbackConversation = preMigration,
+            finalMessage = acked.copy(clientId = "srv-1"),
+            previewCiphertext = byteArrayOf(3),
+            incrementUnread = false,
+            mutationAtEpochMillis = 10_200L,
+            allowUnarchive = true,
+            replacedClientId = "opt-1",
+            isLatestInConversation = true,
+        )
+        assertEquals("SENT", bridged.lastMessageStatus)
+        assertEquals("srv-1", bridged.lastMessageId)
+        assertEquals(8_000L, bridged.lastMessageAtEpochMillis)
+
+        // Older acked message with isLatestInConversation == false must NOT regress summary
+        val notLatest = applyMessageSummaryToConversation(
+            current = preMigration,
+            base = preMigration,
+            fallbackConversation = preMigration,
+            finalMessage = acked.copy(clientId = "old-1", serverId = "old-srv-1", createdAtEpochMillis = 4_000L),
+            previewCiphertext = byteArrayOf(4),
+            incrementUnread = false,
+            mutationAtEpochMillis = 10_300L,
+            allowUnarchive = true,
+            replacedClientId = "old-opt-1",
+            isLatestInConversation = false,
+        )
+        assertEquals("PENDING", notLatest.lastMessageStatus)
+        assertEquals(10_000L, notLatest.lastMessageAtEpochMillis)
+        assertTrue(notLatest.lastMessageCiphertext.contentEquals(byteArrayOf(1)))
+
+        // Deleted and handshake frames matching lastMessageId must never overwrite preview
+        val deleted = acked.copy(deletedAtEpochMillis = 10_500L)
+        val afterDeleted = applyMessageSummaryToConversation(
+            current = updated,
+            base = updated,
+            fallbackConversation = updated,
+            finalMessage = deleted,
+            previewCiphertext = byteArrayOf(9),
+            incrementUnread = false,
+            mutationAtEpochMillis = 10_500L,
+            allowUnarchive = true,
+        )
+        assertEquals("SENT", afterDeleted.lastMessageStatus)
+        assertEquals("srv-1", afterDeleted.lastMessageId)
+        assertTrue(afterDeleted.lastMessageCiphertext.contentEquals(byteArrayOf(2)))
+
+        val handshake = acked.copy(messageType = "exchange_key")
+        val afterHandshake = applyMessageSummaryToConversation(
+            current = updated,
+            base = updated,
+            fallbackConversation = updated,
+            finalMessage = handshake,
+            previewCiphertext = byteArrayOf(8),
+            incrementUnread = false,
+            mutationAtEpochMillis = 10_600L,
+            allowUnarchive = true,
+        )
+        assertEquals("srv-1", afterHandshake.lastMessageId)
+        assertTrue(afterHandshake.lastMessageCiphertext.contentEquals(byteArrayOf(2)))
+    }
+
+    @Test
+    fun `mergeRemoteConversationSummary gates pending retention on hasLocalPendingOperation`() {
+        val localPending = ConversationEntity(
+            accountId = "me",
+            id = "conv-1",
+            type = "PRIVATE",
+            title = "Vista AI",
+            avatarUrl = null,
+            peerId = "ai",
+            lastMessageCiphertext = byteArrayOf(1),
+            lastMessageAtEpochMillis = 10_000L,
+            unreadCount = 0,
+            isArchived = false,
+            isPinned = false,
+            isMuted = false,
+            requestStatus = "accepted",
+            lastSyncedAtEpochMillis = 10_000L,
+            lastMessageId = "opt-1",
+            lastMessageType = "text",
+            lastMessageIsMine = true,
+            lastMessageStatus = "PENDING",
+        )
+        val remoteSent = localPending.copy(
+            lastMessageId = null,
+            lastMessageCiphertext = byteArrayOf(2),
+            lastMessageAtEpochMillis = 8_000L,
+            lastMessageStatus = "SENT",
+        )
+        val remoteDto = ConversationDto(
+            id = "conv-1",
+            peerId = "ai",
+            lastMessageDeliveryStatus = "sent",
+            lastMessageIsSent = true,
+        )
+
+        // No active pending operation: stale PENDING must clear even if existingAt > incomingAt
+        val cleared = mergeRemoteConversationSummary(
+            existing = localPending,
+            incoming = remoteSent,
+            remoteDto = remoteDto,
+            hasLocalPendingOperation = false,
+        )
+        assertEquals("SENT", cleared.lastMessageStatus)
+        assertEquals(8_000L, cleared.lastMessageAtEpochMillis)
+
+        // Active pending operation: keep local PENDING and lastMessageId
+        val retained = mergeRemoteConversationSummary(
+            existing = localPending,
+            incoming = remoteSent,
+            remoteDto = remoteDto,
+            hasLocalPendingOperation = true,
+        )
+        assertEquals("PENDING", retained.lastMessageStatus)
+        assertEquals("opt-1", retained.lastMessageId)
+        assertEquals(10_000L, retained.lastMessageAtEpochMillis)
+
+        // Local READ must not downgrade when server omits delivery metadata despite default lastMessageIsSent=true
+        val localRead = localPending.copy(lastMessageId = "srv-1", lastMessageStatus = "READ")
+        val preservedRead = mergeRemoteConversationSummary(
+            existing = localRead,
+            incoming = localRead.copy(lastMessageId = null, lastMessageStatus = "SENT"),
+            remoteDto = ConversationDto(id = "conv-1", peerId = "ai"),
+            hasLocalPendingOperation = false,
+        )
+        assertEquals("READ", preservedRead.lastMessageStatus)
+        assertEquals("srv-1", preservedRead.lastMessageId)
+    }
+
+    @Test
+    fun `durable operation completes after caller cancellation and catches unexpected failures`() = runTest {
+        val durableScope = CoroutineScope(SupervisorJob() + coroutineContext)
+        try {
+            val gate = CompletableDeferred<Unit>()
+            val completed = CompletableDeferred<String>()
+            val caller = launch {
+                runDurableOperation(durableScope) {
+                    gate.await()
+                    completed.complete("done")
+                    "done"
+                }
+            }
+            testScheduler.runCurrent()
+            caller.cancel()
+            testScheduler.runCurrent()
+            gate.complete(Unit)
+            testScheduler.runCurrent()
+            assertEquals("done", completed.await())
+
+            val failureGate = CompletableDeferred<Unit>()
+            val fallbackInvoked = CompletableDeferred<Throwable>()
+            val failingCaller = launch {
+                runDurableOperation(durableScope) {
+                    executeDurableMutationWithFallback(
+                        onUnexpectedFailure = { err ->
+                            fallbackInvoked.complete(err)
+                            "failed"
+                        },
+                    ) {
+                        failureGate.await()
+                        throw IllegalStateException("keystore error")
+                    }
+                }
+            }
+            testScheduler.runCurrent()
+            failingCaller.cancel()
+            testScheduler.runCurrent()
+            failureGate.complete(Unit)
+            testScheduler.runCurrent()
+            assertEquals("keystore error", fallbackInvoked.await().message)
+        } finally {
+            durableScope.coroutineContext[kotlinx.coroutines.Job]?.children?.forEach { it.join() }
+        }
+    }
+
+    @Test
+    fun `executeMarkReadOptimistically runs local update before remote call`() = runTest {
+        val order = mutableListOf<String>()
+        executeMarkReadOptimistically(
+            markLocalRead = { order += "local" },
+            markRemoteRead = { order += "remote" },
+        )
+        assertEquals(listOf("local", "remote"), order)
     }
 }

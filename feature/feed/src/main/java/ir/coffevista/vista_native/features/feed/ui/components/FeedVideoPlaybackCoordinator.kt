@@ -26,6 +26,12 @@ object FeedVideoPlaybackCoordinator {
     private val _activePlayingVideoUrl = MutableStateFlow<String?>(null)
     val activePlayingVideoUrl: StateFlow<String?> = _activePlayingVideoUrl.asStateFlow()
 
+    private val _isSuspendedForOverlay = MutableStateFlow(false)
+    val isSuspendedForOverlay: StateFlow<Boolean> = _isSuspendedForOverlay.asStateFlow()
+
+    @Volatile
+    private var pausedUrlBeforeOverlay: String? = null
+
     @Volatile
     private var simpleCache: SimpleCache? = null
 
@@ -121,12 +127,37 @@ object FeedVideoPlaybackCoordinator {
     }
 
     fun requestPlay(videoUrl: String) {
+        if (_isSuspendedForOverlay.value) return
         _activePlayingVideoUrl.value = videoUrl
     }
 
     fun release(videoUrl: String) {
         if (_activePlayingVideoUrl.value == videoUrl) {
             _activePlayingVideoUrl.value = null
+        }
+    }
+
+    /**
+     * Releases active feed video hardware `MediaCodec` decoders while a full-screen overlay
+     * (such as `StoryPlayerScreen`) is open so total concurrent decoders never exceed 2.
+     */
+    fun suspendForOverlay() {
+        if (!_isSuspendedForOverlay.value) {
+            pausedUrlBeforeOverlay = _activePlayingVideoUrl.value
+        }
+        _activePlayingVideoUrl.value = null
+        _isSuspendedForOverlay.value = true
+    }
+
+    /**
+     * Resumes feed video playback eligibility once the overlay closes.
+     */
+    fun resumeAfterOverlay() {
+        val restoreUrl = pausedUrlBeforeOverlay
+        pausedUrlBeforeOverlay = null
+        _isSuspendedForOverlay.value = false
+        if (restoreUrl != null) {
+            _activePlayingVideoUrl.value = restoreUrl
         }
     }
 }

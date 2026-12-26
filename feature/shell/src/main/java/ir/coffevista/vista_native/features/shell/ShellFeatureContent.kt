@@ -16,6 +16,7 @@ data class ShellFeedRootActions(
     val onHashtag: (String) -> Unit,
     val onVideoClick: (String) -> Unit,
     val onLocation: (String) -> Unit,
+    val onOpenStoryUser: (String) -> Unit = {},
 )
 
 data class ShellLocationPostsRequest(
@@ -60,6 +61,15 @@ data class ShellFeatureContent(
         onOpenHashtag: (String) -> Unit,
         onOpenLocation: (String, Double?, Double?) -> Unit,
     ) -> Unit),
+    val storyPlayerOverlay: (@Composable (
+        initialUserId: String,
+        onClose: () -> Unit,
+        onOpenProfile: (String) -> Unit,
+        onOpenLink: (String) -> Unit,
+        onOpenHashtag: (String) -> Unit,
+        onOpenLocation: (String, Double?, Double?) -> Unit,
+    ) -> Unit)? = null,
+    val onStoryOverlayActiveChanged: (Boolean) -> Unit = {},
     val storyCreate: (@Composable (initialUri: android.net.Uri?, onClose: () -> Unit, onStoryPublished: () -> Unit) -> Unit),
     val addPost: (@Composable (
         onBack: () -> Unit,

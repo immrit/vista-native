@@ -210,7 +210,7 @@ private val ConversationDto.resolvedLastMessageStatus: MessageStatus
             lastMessageIsRead || lastMessageIsSeen -> MessageStatus.READ
             lastMessageIsDelivered -> MessageStatus.DELIVERED
             lastMessageIsSent -> MessageStatus.SENT
-            else -> MessageStatus.PENDING
+            else -> MessageStatus.SENT
         }
     }
 
@@ -475,6 +475,13 @@ private const val AVATAR_CDN_BASE = "https://s3.coffevista.ir"
 internal suspend fun MessageEntity.toDomain(cipher: ChatContentCipher): Message {
     val plaintext = runCatching {
         cipher.decrypt(accountId, conversationId, clientId, contentCiphertext)
+    }.onFailure { err ->
+        if (contentKind != "deleted" && contentKind != "encrypted_unavailable") {
+            android.util.Log.w(
+                "VistaChatCache",
+                "Local message decrypt failed conv=$conversationId client=$clientId kind=$contentKind err=${err::class.simpleName}",
+            )
+        }
     }.getOrNull()
     val content = when (contentKind) {
         "deleted" -> MessageContent.Deleted

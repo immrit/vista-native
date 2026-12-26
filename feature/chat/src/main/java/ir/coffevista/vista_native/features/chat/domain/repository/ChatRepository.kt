@@ -113,6 +113,7 @@ interface ChatRepository {
         ChatResult.Failure("کلیدهای گفتگو در دسترس نیست", false)
 
     fun observeMessages(conversationId: String): Flow<List<Message>>
+    fun observeMessages(conversationId: String, limit: Int): Flow<List<Message>> = observeMessages(conversationId)
     fun observeConversation(conversationId: String): Flow<Conversation?>
     suspend fun refreshMessages(conversationId: String): ChatResult<Page<Message>>
     suspend fun loadOlderMessages(conversationId: String): ChatResult<Page<Message>>

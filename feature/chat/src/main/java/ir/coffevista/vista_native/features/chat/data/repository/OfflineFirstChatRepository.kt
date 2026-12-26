@@ -105,7 +105,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -307,11 +310,13 @@ class OfflineFirstChatRepository(
             }
 
             val existingById = dao.conversations(account.accountId).associateBy { it.id }
+            val pendingConvIds = activeLocalPendingConversationIds(account.accountId)
             val mergedRows = rowsById.values.map { incoming ->
                 mergeRemoteConversationSummary(
                     existing = existingById[incoming.id],
                     incoming = incoming,
                     remoteDto = remoteDtosById[incoming.id],
+                    hasLocalPendingOperation = incoming.id in pendingConvIds,
                 )
             }
             val deduplicatedEntities = mergedRows
@@ -415,6 +420,7 @@ class OfflineFirstChatRepository(
             val remoteList = api.conversations(SUGGESTED_USERS_CONVERSATION_LIMIT, null).conversations
             val remoteDtosById = remoteList.associateBy { it.id }
             val existingById = dao.conversations(account.accountId).associateBy { it.id }
+            val pendingConvIds = activeLocalPendingConversationIds(account.accountId)
             val rawRows = remoteList
                 .map { it.toEntity(account.accountId, cipher, timestamp) }
                 .let { enrichMissingProfiles(it) }
@@ -423,6 +429,7 @@ class OfflineFirstChatRepository(
                         existing = existingById[incoming.id],
                         incoming = incoming,
                         remoteDto = remoteDtosById[incoming.id],
+                        hasLocalPendingOperation = incoming.id in pendingConvIds,
                     )
                 }
             val deduplicated = rawRows.groupBy { conversationPeerKey(it.type, it.peerId, it.title, it.id) }
@@ -505,7 +512,7 @@ class OfflineFirstChatRepository(
             val entity = enrichMissingProfiles(listOf(base)).single()
             dao.upsertConversations(listOf(entity))
             if (!isSecret && entity.id != normalizedPeerId) {
-                runCatching { dao.migrateMessages(account.accountId, normalizedPeerId, entity.id) }
+                runCatching { migrateMessagesWithReencryption(account.accountId, normalizedPeerId, entity.id) }
             }
             if (isSecret) {
                 runCatching { ensureSecretChatHandshake(entity.id) }
@@ -627,7 +634,7 @@ class OfflineFirstChatRepository(
             val redundantIds = redundant.map { it.id }
             dao.deleteConversations(accountId, redundantIds)
             for (redId in redundantIds) {
-                runCatching { dao.migrateMessages(accountId, redId, best.id) }
+                runCatching { migrateMessagesWithReencryption(accountId, redId, best.id) }
             }
         }
     }
@@ -718,13 +725,16 @@ class OfflineFirstChatRepository(
         }
     }
 
-    override fun observeMessages(conversationId: String): Flow<List<Message>> {
+    override fun observeMessages(conversationId: String): Flow<List<Message>> =
+        observeMessages(conversationId, DEFAULT_MESSAGE_WINDOW)
+
+    override fun observeMessages(conversationId: String, limit: Int): Flow<List<Message>> {
         sessionProvider.synchronize()
         val accountId = requireAccount().accountId
         if (recoveredAccounts.add(accountId)) {
             mediaDownloader.recover(accountId)
         }
-        return dao.observeMessages(accountId, conversationId)
+        return dao.observeMessages(accountId, conversationId, limit.coerceAtLeast(PAGE_SIZE_MESSAGES))
             // Room invalidates this query for every write to the shared message
             // table, including realtime activity in unrelated conversations.
             // Reject identical entity snapshots before the expensive secret-chat
@@ -1553,10 +1563,6 @@ class OfflineFirstChatRepository(
                 } else throw httpEx
             }
             val isSecretConversation = localConv?.type == ConversationType.SECRET.name
-            runCatching {
-                dao.purgeLegacySystemNotices(account.accountId)
-                dao.purgeSecurityNoticesFromNonSecretConversations(account.accountId)
-            }
             // The API may contain historical retired handshake frames in addition to the latest key.
             // Pin only the newest incoming peer key frame so pagination never flips keys back and forth.
             val latestPeerHandshakeId = if (isSecretConversation) {
@@ -1599,32 +1605,20 @@ class OfflineFirstChatRepository(
                 }
                 .map { it.id }
                 .distinct()
-            val batchReactions = if (reactionHydrationIds.isNotEmpty()) {
-                fetchBatchReactionsBestEffort(reactionHydrationIds)
-            } else {
-                null
-            }
             val dtoById = response.messages.associateBy { it.id }
             val hydratedMessages = messages.map { mapped ->
                 val dto = dtoById[mapped.serverId ?: mapped.clientId]
-                val hydrated = when {
-                    dto?.reactions != null -> mapped
-                    batchReactions != null -> mapped.copy(
-                        reactions = batchReactions[dto?.id ?: mapped.serverId ?: mapped.clientId].orEmpty(),
-                    )
-                    else -> mapped
-                }
-                val preserveExistingReactions = dto?.reactions == null && batchReactions == null
-                hydrated to preserveExistingReactions
+                val preserveExistingReactions = dto?.reactions == null
+                mapped to preserveExistingReactions
             }
             check(sessionGeneration.isCurrent(generation)) { "نشست کاربر تغییر کرده است" }
-            hydratedMessages.forEach { (hydrated, preserveExistingReactions) ->
-                mergeAndPersist(
-                    incoming = hydrated,
-                    source = MergeSource.REST,
-                    preserveExistingReactionsWhenEmpty = preserveExistingReactions,
-                )
-            }
+            mergeAndPersistBatch(
+                accountId = account.accountId,
+                conversationId = resolvedConversationId,
+                items = hydratedMessages,
+                source = MergeSource.REST,
+                knownConversation = localConv,
+            )
             if (isSecretConversation) {
                 // An older pagination page may contain a retired key. Restore
                 // the latest persisted frame after the page has been merged.
@@ -1634,6 +1628,42 @@ class OfflineFirstChatRepository(
             dao.upsertRemoteKey(
                 RemoteKeyEntity(account.accountId, scope, response.nextCursor, hasMore, now()),
             )
+            if (reactionHydrationIds.isNotEmpty()) {
+                val hydrationGeneration = generation
+                val preHydrationAt = now()
+                this@OfflineFirstChatRepository.scope.launch(Dispatchers.IO) {
+                    try {
+                        val batchReactions = fetchBatchReactionsBestEffort(reactionHydrationIds) ?: return@launch
+                        if (!sessionGeneration.isCurrent(hydrationGeneration)) return@launch
+                        val mutationAt = now()
+                        val existing = dao.messages(account.accountId, resolvedConversationId)
+                        val byIdentity = HashMap<String, MessageEntity>(existing.size * 2)
+                        existing.forEach { entity ->
+                            byIdentity[entity.clientId] = entity
+                            entity.serverId?.let { byIdentity[it] = entity }
+                        }
+                        batchReactions.forEach { (messageId, reactionsMap) ->
+                            val target = byIdentity[messageId] ?: return@forEach
+                            // Never overwrite a newer realtime reaction that arrived while REST was in flight.
+                            if (target.lastMutationAtEpochMillis > preHydrationAt) return@forEach
+                            val storageString = reactionsMap.toReactionsStorageString()
+                            if (target.reactionsJson != storageString) {
+                                dao.updateMessageReactions(
+                                    accountId = account.accountId,
+                                    conversationId = target.conversationId,
+                                    clientId = target.clientId,
+                                    reactionsJson = storageString,
+                                    mutationAtEpochMillis = mutationAt,
+                                )
+                            }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Throwable) {
+                        // Best-effort reaction hydration must never crash the process scope.
+                    }
+                }
+            }
             Page(hydratedMessages.map { it.first }, PaginationCursor(response.nextCursor), hasMore)
         }
         }
@@ -1774,19 +1804,19 @@ class OfflineFirstChatRepository(
 
     private fun Message.hideOpaqueEncryptedPayload(): Message {
         val safeContent = when (val value = content) {
-            is MessageContent.Text -> if (e2eeService.isEncryptedPayload(value.value)) {
+            is MessageContent.Text -> if (e2eeService.isEncryptedEnvelope(value.value)) {
                 MessageContent.EncryptedUnavailable
             } else {
                 value
             }
-            is MessageContent.Structured -> if (e2eeService.isEncryptedPayload(value.payload)) {
+            is MessageContent.Structured -> if (e2eeService.isEncryptedEnvelope(value.payload)) {
                 MessageContent.EncryptedUnavailable
             } else {
                 value
             }
             else -> value
         }
-        val safeReply = replyToContent?.takeUnless(e2eeService::isEncryptedPayload)
+        val safeReply = replyToContent?.takeUnless(e2eeService::isEncryptedEnvelope)
         return if (safeContent == content && safeReply == replyToContent) {
             this
         } else {
@@ -2389,359 +2419,458 @@ class OfflineFirstChatRepository(
         replyOverride: PendingReplyPayload?,
         messageType: String = "text",
         clientIdOverride: String? = null,
-    ): ChatResult<Message> {
-        sessionProvider.synchronize()
-        val account = sessionProvider.account.value ?: return loggedOut()
-        val normalized = text.trim()
-        if (normalized.isEmpty()) return ChatResult.Failure("پیام خالی است", retryable = false)
-        if (normalized.length > MAX_TEXT_LENGTH) {
-            return ChatResult.Failure("متن پیام بیش از حد مجاز است", retryable = false)
-        }
-        val conversation = dao.conversation(account.accountId, conversationId)
-        val clientId = clientIdOverride ?: newId()
-        val replyPayload = replyOverride ?: replyTo?.let { source ->
-            val rawReplyContent = when (val content = source.content) {
-                is MessageContent.Text -> content.value
-                is MessageContent.Structured -> content.payload
-                MessageContent.Deleted -> "این پیام حذف شده است"
-                MessageContent.EncryptedUnavailable -> return ChatResult.Failure(
-                    "پاسخ به پیام محافظت‌شده در دسترس نیست",
-                    retryable = false,
+    ): ChatResult<Message> = runDurableOperation(scope) {
+        var createdAccountId: String? = null
+        var createdClientId: String? = null
+        var optimisticPersisted = false
+        executeDurableMutationWithFallback(
+            onUnexpectedFailure = { error ->
+                val accId = createdAccountId
+                val cid = createdClientId
+                if (optimisticPersisted && accId != null && cid != null) {
+                    markPendingFailedSafely(accId, conversationId, cid)
+                }
+                ChatResult.Failure(
+                    message = error.toSafeUserError("ارسال پیام انجام نشد"),
+                    retryable = true,
+                )
+            },
+        ) {
+            sessionProvider.synchronize()
+            val account = sessionProvider.account.value ?: return@executeDurableMutationWithFallback loggedOut()
+            val normalized = text.trim()
+            if (normalized.isEmpty()) return@executeDurableMutationWithFallback ChatResult.Failure("پیام خالی است", retryable = false)
+            if (normalized.length > MAX_TEXT_LENGTH) {
+                return@executeDurableMutationWithFallback ChatResult.Failure("متن پیام بیش از حد مجاز است", retryable = false)
+            }
+            val conversation = dao.conversation(account.accountId, conversationId)
+            val clientId = clientIdOverride ?: newId()
+            val replyPayload = replyOverride ?: replyTo?.let { source ->
+                val rawReplyContent = when (val content = source.content) {
+                    is MessageContent.Text -> content.value
+                    is MessageContent.Structured -> content.payload
+                    MessageContent.Deleted -> "این پیام حذف شده است"
+                    MessageContent.EncryptedUnavailable -> return@executeDurableMutationWithFallback ChatResult.Failure(
+                        "پاسخ به پیام محافظت‌شده در دسترس نیست",
+                        retryable = false,
+                    )
+                }
+                val formattedReplyContent = StructuredMessageFormatter.formatStructuredOrJsonPreview(
+                    raw = rawReplyContent,
+                    transportType = source.transportType,
+                    sharedPostWithColon = true,
+                ) ?: rawReplyContent
+                val replyContent = formattedReplyContent.take(MAX_REPLY_PREVIEW_LENGTH)
+                PendingReplyPayload(
+                    messageId = source.serverId ?: source.clientId,
+                    content = replyContent,
+                    senderName = if (source.isMine) "شما" else conversation?.title.orEmpty().ifBlank { "کاربر" },
+                    kind = source.attachment?.kind?.wireName
+                        ?: (source.content as? MessageContent.Structured)?.kind
+                        ?: "text",
                 )
             }
-            val formattedReplyContent = StructuredMessageFormatter.formatStructuredOrJsonPreview(
-                raw = rawReplyContent,
-                transportType = source.transportType,
-                sharedPostWithColon = true,
-            ) ?: rawReplyContent
-            val replyContent = formattedReplyContent.take(MAX_REPLY_PREVIEW_LENGTH)
-            PendingReplyPayload(
-                messageId = source.serverId ?: source.clientId,
-                content = replyContent,
-                senderName = if (source.isMine) "شما" else conversation?.title.orEmpty().ifBlank { "کاربر" },
-                kind = source.attachment?.kind?.wireName
-                    ?: (source.content as? MessageContent.Structured)?.kind
-                    ?: "text",
+            val pendingPayload = PendingTextPayload(
+                text = normalized,
+                reply = replyPayload,
+                messageType = messageType,
             )
-        }
-        val pendingPayload = PendingTextPayload(
-            text = normalized,
-            reply = replyPayload,
-            messageType = messageType,
-        )
-        val optimistic = Message(
-            accountId = account.accountId,
-            conversationId = conversationId,
-            clientId = clientId,
-            serverId = null,
-            senderId = account.accountId,
-            content = if (messageType == "text") MessageContent.Text(normalized)
-            else MessageContent.Structured(messageType, normalized),
-            createdAtEpochMillis = now(),
-            status = MessageStatus.PENDING,
-            replyToMessageId = replyPayload?.messageId,
-            replyToContent = replyPayload?.content,
-            replyToSenderName = replyPayload?.senderName,
-            replyToKind = replyPayload?.kind,
-            isMine = true,
-        )
-        mergeAndPersist(optimistic, MergeSource.OPTIMISTIC)
-        dao.upsertPending(
-            PendingOperationEntity(
+            val optimistic = Message(
                 accountId = account.accountId,
                 conversationId = conversationId,
                 clientId = clientId,
-                type = "SEND_TEXT",
-                payloadCiphertext = cipher.encrypt(
-                    account.accountId,
-                    conversationId,
-                    "$clientId:pending",
-                    pendingJson.encodeToString(PendingTextPayload.serializer(), pendingPayload),
+                serverId = null,
+                senderId = account.accountId,
+                content = if (messageType == "text") MessageContent.Text(normalized)
+                else MessageContent.Structured(messageType, normalized),
+                createdAtEpochMillis = now(),
+                status = MessageStatus.PENDING,
+                replyToMessageId = replyPayload?.messageId,
+                replyToContent = replyPayload?.content,
+                replyToSenderName = replyPayload?.senderName,
+                replyToKind = replyPayload?.kind,
+                isMine = true,
+            )
+            // Persist pending operation BEFORE optimistic message so concurrent
+            // remote merges always observe hasLocalPendingOperation = true.
+            dao.upsertPending(
+                PendingOperationEntity(
+                    accountId = account.accountId,
+                    conversationId = conversationId,
+                    clientId = clientId,
+                    type = "SEND_TEXT",
+                    payloadCiphertext = cipher.encrypt(
+                        account.accountId,
+                        conversationId,
+                        "$clientId:pending",
+                        pendingJson.encodeToString(PendingTextPayload.serializer(), pendingPayload),
+                    ),
+                    attempts = 0,
+                    createdAtEpochMillis = optimistic.createdAtEpochMillis,
                 ),
-                attempts = 0,
-                createdAtEpochMillis = optimistic.createdAtEpochMillis,
-            ),
-        )
-        return sendPending(optimistic, pendingPayload)
+            )
+            try {
+                mergeAndPersist(optimistic, MergeSource.OPTIMISTIC)
+            } catch (error: Throwable) {
+                runCatching { dao.deletePending(account.accountId, clientId) }
+                throw error
+            }
+            createdAccountId = account.accountId
+            createdClientId = clientId
+            optimisticPersisted = true
+            sendPending(optimistic, pendingPayload)
+        }
     }
 
     override suspend fun sendAttachment(
         conversationId: String,
         draft: ChatAttachmentDraft,
-    ): ChatResult<Message> {
-        sessionProvider.synchronize()
-        val account = sessionProvider.account.value ?: return loggedOut()
-        val conversation = resolveAuthoritativeConversation(account.accountId, conversationId)
-            ?: return ChatResult.Failure("اطلاعات گفتگو هنوز همگام‌سازی نشده است؛ لطفاً پس از اتصال دوباره تلاش کنید", retryable = true)
-        val isSecret = conversation.type.equals(ConversationType.SECRET.name, ignoreCase = true)
-        if (draft.uri.isBlank() || draft.fileName.isBlank() || draft.mimeType.isBlank() || draft.sizeBytes <= 0L) {
-            return ChatResult.Failure("فایل انتخاب‌شده معتبر نیست", retryable = false)
-        }
-        val caption = draft.caption.trim().take(MAX_TEXT_LENGTH)
-
-        val plainPrepared = try {
-            mediaUploader.prepare(
-                accountId = account.accountId,
-                conversationId = conversationId,
-                draft = draft.copy(caption = caption),
-                validateContent = true,
-            )
-        } catch (error: Throwable) {
-            return ChatResult.Failure(
-                error.message?.takeIf(String::isNotBlank) ?: "فایل انتخاب‌شده قابل ارسال نیست",
-                retryable = false,
-            )
-        }
-        val clientId = newId()
-        val createdAt = now()
-        val prepared = if (isSecret) {
-            val peerPub = resolvePeerPublicKey(account.accountId, conversationId)
-                ?: run {
-                    ensureSecretChatHandshake(conversationId)
-                    resolvePeerPublicKey(account.accountId, conversationId)
+    ): ChatResult<Message> = runDurableOperation(scope) {
+        var createdAccountId: String? = null
+        var createdClientId: String? = null
+        var optimisticPersisted = false
+        executeDurableMutationWithFallback(
+            onUnexpectedFailure = { error ->
+                val accId = createdAccountId
+                val cid = createdClientId
+                if (optimisticPersisted && accId != null && cid != null) {
+                    markPendingFailedSafely(accId, conversationId, cid, includeTransfer = true)
                 }
-                ?: return ChatResult.Failure("کلید عمومی مخاطب برای ارسال رسانه محرمانه آماده نیست", retryable = false)
-            val myKeyPair = e2eeService.getOrGenerateKeyPair(account.accountId)
-            val sharedSecret = runCatching { e2eeService.computeSharedSecret(myKeyPair.privateKey, peerPub) }.getOrNull()
-                ?: return ChatResult.Failure("خطا در ایجاد کلید مشترک رسانه", retryable = false)
-
-            val pendingDir = java.io.File(context.filesDir, "secret_pending_uploads").apply { mkdirs() }
-            val encFile = java.io.File(pendingDir, "sec_up_${clientId}.bin")
-            val parsedUri = Uri.parse(plainPrepared.draft.uri)
-            val inputStream = if (parsedUri.scheme == "file" || parsedUri.scheme.isNullOrEmpty()) {
-                val f = java.io.File(parsedUri.path ?: plainPrepared.draft.uri)
-                if (f.exists() && f.canRead()) f.inputStream() else context.contentResolver.openInputStream(parsedUri)
-            } else {
-                context.contentResolver.openInputStream(parsedUri)
-            } ?: return ChatResult.Failure("فایل انتخاب‌شده قابل خواندن نیست", retryable = false)
-
-            val tempPlain = java.io.File.createTempFile("raw_chat_", ".tmp", context.cacheDir)
-            try {
-                inputStream.use { input ->
-                    tempPlain.outputStream().use { output -> input.copyTo(output) }
-                }
-                e2eeService.encryptFile(tempPlain, encFile, sharedSecret)
-            } finally {
-                tempPlain.delete()
+                ChatResult.Failure(
+                    message = error.toSafeUserError("ارسال فایل انجام نشد"),
+                    retryable = true,
+                )
+            },
+        ) {
+            sessionProvider.synchronize()
+            val account = sessionProvider.account.value ?: return@executeDurableMutationWithFallback loggedOut()
+            val conversation = resolveAuthoritativeConversation(account.accountId, conversationId)
+                ?: return@executeDurableMutationWithFallback ChatResult.Failure("اطلاعات گفتگو هنوز همگام‌سازی نشده است؛ لطفاً پس از اتصال دوباره تلاش کنید", retryable = true)
+            val isSecret = conversation.type.equals(ConversationType.SECRET.name, ignoreCase = true)
+            if (draft.uri.isBlank() || draft.fileName.isBlank() || draft.mimeType.isBlank() || draft.sizeBytes <= 0L) {
+                return@executeDurableMutationWithFallback ChatResult.Failure("فایل انتخاب‌شده معتبر نیست", retryable = false)
             }
-            val encDraft = plainPrepared.draft.copy(
-                uri = Uri.fromFile(encFile).toString(),
-                sizeBytes = encFile.length(),
-            )
-            try {
+            val caption = draft.caption.trim().take(MAX_TEXT_LENGTH)
+
+            val plainPrepared = try {
                 mediaUploader.prepare(
                     accountId = account.accountId,
                     conversationId = conversationId,
-                    draft = encDraft,
-                    existingObjectKey = plainPrepared.objectKey,
-                    validateContent = false,
+                    draft = draft.copy(caption = caption),
+                    validateContent = true,
                 )
             } catch (error: Throwable) {
-                encFile.delete()
-                return ChatResult.Failure(
+                return@executeDurableMutationWithFallback ChatResult.Failure(
                     error.message?.takeIf(String::isNotBlank) ?: "فایل انتخاب‌شده قابل ارسال نیست",
                     retryable = false,
                 )
             }
-        } else {
-            plainPrepared
-        }
-        val validatedDraft = prepared.draft
-        val displayLocalUri = plainPrepared.draft.uri
-        val optimistic = Message(
-            accountId = account.accountId,
-            conversationId = conversationId,
-            clientId = clientId,
-            serverId = null,
-            senderId = account.accountId,
-            content = MessageContent.Text(if (caption.startsWith("wf:")) "" else caption),
-            createdAtEpochMillis = createdAt,
-            status = MessageStatus.PENDING,
-            attachment = Attachment(
-                kind = validatedDraft.kind,
-                localUri = displayLocalUri,
-                fileName = validatedDraft.fileName,
-                mimeType = validatedDraft.mimeType,
-                sizeBytes = validatedDraft.sizeBytes,
-                durationSeconds = validatedDraft.durationSeconds,
-                audioTitle = validatedDraft.audioTitle,
-                audioArtist = validatedDraft.audioArtist,
-                audioAlbum = validatedDraft.waveform ?: if (validatedDraft.kind == AttachmentKind.VOICE && caption.startsWith("wf:")) caption else null,
-                progress = 0f,
-                mediaGroupId = validatedDraft.mediaGroupId,
-                transferState = TransferState.QUEUED,
-            ),
-            isMine = true,
-        )
-        mergeAndPersist(optimistic, MergeSource.OPTIMISTIC)
-        dao.upsertTransfer(
-            TransferTaskEntity(
+            val clientId = newId()
+            val createdAt = now()
+            val prepared = if (isSecret) {
+                val peerPub = resolvePeerPublicKey(account.accountId, conversationId)
+                    ?: run {
+                        ensureSecretChatHandshake(conversationId)
+                        resolvePeerPublicKey(account.accountId, conversationId)
+                    }
+                    ?: return@executeDurableMutationWithFallback ChatResult.Failure("کلید عمومی مخاطب برای ارسال رسانه محرمانه آماده نیست", retryable = false)
+                val myKeyPair = e2eeService.getOrGenerateKeyPair(account.accountId)
+                val sharedSecret = runCatching { e2eeService.computeSharedSecret(myKeyPair.privateKey, peerPub) }.getOrNull()
+                    ?: return@executeDurableMutationWithFallback ChatResult.Failure("خطا در ایجاد کلید مشترک رسانه", retryable = false)
+
+                val pendingDir = java.io.File(context.filesDir, "secret_pending_uploads").apply { mkdirs() }
+                val encFile = java.io.File(pendingDir, "sec_up_${clientId}.bin")
+                val parsedUri = Uri.parse(plainPrepared.draft.uri)
+                val inputStream = if (parsedUri.scheme == "file" || parsedUri.scheme.isNullOrEmpty()) {
+                    val f = java.io.File(parsedUri.path ?: plainPrepared.draft.uri)
+                    if (f.exists() && f.canRead()) f.inputStream() else context.contentResolver.openInputStream(parsedUri)
+                } else {
+                    context.contentResolver.openInputStream(parsedUri)
+                } ?: return@executeDurableMutationWithFallback ChatResult.Failure("فایل انتخاب‌شده قابل خواندن نیست", retryable = false)
+
+                val tempPlain = java.io.File.createTempFile("raw_chat_", ".tmp", context.cacheDir)
+                try {
+                    inputStream.use { input ->
+                        tempPlain.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    e2eeService.encryptFile(tempPlain, encFile, sharedSecret)
+                } finally {
+                    tempPlain.delete()
+                }
+                val encDraft = plainPrepared.draft.copy(
+                    uri = Uri.fromFile(encFile).toString(),
+                    sizeBytes = encFile.length(),
+                )
+                try {
+                    mediaUploader.prepare(
+                        accountId = account.accountId,
+                        conversationId = conversationId,
+                        draft = encDraft,
+                        existingObjectKey = plainPrepared.objectKey,
+                        validateContent = false,
+                    )
+                } catch (error: Throwable) {
+                    encFile.delete()
+                    return@executeDurableMutationWithFallback ChatResult.Failure(
+                        error.message?.takeIf(String::isNotBlank) ?: "فایل انتخاب‌شده قابل ارسال نیست",
+                        retryable = false,
+                    )
+                }
+            } else {
+                plainPrepared
+            }
+            val validatedDraft = prepared.draft
+            val displayLocalUri = plainPrepared.draft.uri
+            val optimistic = Message(
                 accountId = account.accountId,
                 conversationId = conversationId,
                 clientId = clientId,
-                localUri = validatedDraft.uri,
-                objectKey = prepared.objectKey,
-                mimeType = validatedDraft.mimeType,
-                fileName = validatedDraft.fileName,
-                sizeBytes = validatedDraft.sizeBytes,
-                kind = validatedDraft.kind.name,
-                durationSeconds = validatedDraft.durationSeconds,
-                mediaGroupId = validatedDraft.mediaGroupId,
-                captionCiphertext = cipher.encrypt(
+                serverId = null,
+                senderId = account.accountId,
+                content = MessageContent.Text(if (caption.startsWith("wf:")) "" else caption),
+                createdAtEpochMillis = createdAt,
+                status = MessageStatus.PENDING,
+                attachment = Attachment(
+                    kind = validatedDraft.kind,
+                    localUri = displayLocalUri,
+                    fileName = validatedDraft.fileName,
+                    mimeType = validatedDraft.mimeType,
+                    sizeBytes = validatedDraft.sizeBytes,
+                    durationSeconds = validatedDraft.durationSeconds,
+                    audioTitle = validatedDraft.audioTitle,
+                    audioArtist = validatedDraft.audioArtist,
+                    audioAlbum = validatedDraft.waveform ?: if (validatedDraft.kind == AttachmentKind.VOICE && caption.startsWith("wf:")) caption else null,
+                    progress = 0f,
+                    mediaGroupId = validatedDraft.mediaGroupId,
+                    transferState = TransferState.QUEUED,
+                ),
+                isMine = true,
+            )
+            // Persist transfer row BEFORE optimistic message so concurrent
+            // remote merges always observe activeTransferConversationIds.
+            dao.upsertTransfer(
+                TransferTaskEntity(
+                    accountId = account.accountId,
+                    conversationId = conversationId,
+                    clientId = clientId,
+                    localUri = validatedDraft.uri,
+                    objectKey = prepared.objectKey,
+                    mimeType = validatedDraft.mimeType,
+                    fileName = validatedDraft.fileName,
+                    sizeBytes = validatedDraft.sizeBytes,
+                    kind = validatedDraft.kind.name,
+                    durationSeconds = validatedDraft.durationSeconds,
+                    mediaGroupId = validatedDraft.mediaGroupId,
+                    captionCiphertext = cipher.encrypt(
+                        account.accountId,
+                        conversationId,
+                        "$clientId:transfer-caption",
+                        caption,
+                    ),
+                    progress = 0f,
+                    state = TransferState.QUEUED.name,
+                    attempts = 0,
+                    createdAtEpochMillis = createdAt,
+                ),
+            )
+            try {
+                mergeAndPersist(optimistic, MergeSource.OPTIMISTIC)
+            } catch (error: Throwable) {
+                runCatching { dao.deleteTransfer(account.accountId, clientId) }
+                throw error
+            }
+            createdAccountId = account.accountId
+            createdClientId = clientId
+            optimisticPersisted = true
+            uploadAndSendAttachment(optimistic, prepared)
+        }
+    }
+
+    override suspend fun sendRemoteGif(conversationId: String, url: String): ChatResult<Message> = runDurableOperation(scope) {
+        var createdAccountId: String? = null
+        var createdClientId: String? = null
+        var optimisticPersisted = false
+        executeDurableMutationWithFallback(
+            onUnexpectedFailure = { error ->
+                val accId = createdAccountId
+                val cid = createdClientId
+                if (optimisticPersisted && accId != null && cid != null) {
+                    markPendingFailedSafely(accId, conversationId, cid)
+                }
+                ChatResult.Failure(
+                    message = error.toSafeUserError("ارسال گیف انجام نشد"),
+                    retryable = true,
+                )
+            },
+        ) {
+            sessionProvider.synchronize()
+            val account = sessionProvider.account.value ?: return@executeDurableMutationWithFallback loggedOut()
+            val conversation = resolveAuthoritativeConversation(account.accountId, conversationId)
+                ?: return@executeDurableMutationWithFallback ChatResult.Failure("اطلاعات گفتگو در دسترس نیست؛ لطفاً دوباره تلاش کنید", retryable = true)
+            if (conversation.type.equals(ConversationType.SECRET.name, ignoreCase = true)) {
+                return@executeDurableMutationWithFallback ChatResult.Failure("ارسال گیف در این گفتگوی محافظت‌شده در دسترس نیست", retryable = false)
+            }
+            val normalizedUrl = url.trim()
+            val parsed = runCatching { Uri.parse(normalizedUrl) }.getOrNull()
+            if (parsed?.scheme == "file" || parsed?.scheme == "content") {
+                val f = if (parsed.scheme == "file") java.io.File(parsed.path ?: "") else null
+                val draft = ir.coffevista.vista_native.features.chat.domain.model.ChatAttachmentDraft(
+                    uri = normalizedUrl,
+                    fileName = f?.name ?: "animation.gif",
+                    mimeType = "image/gif",
+                    sizeBytes = f?.length()?.takeIf { it > 0 } ?: 1024L,
+                    kind = AttachmentKind.GIF,
+                )
+                return@executeDurableMutationWithFallback sendAttachment(conversationId, draft)
+            }
+            if (parsed?.scheme != "https" || parsed.host.isNullOrBlank()) {
+                return@executeDurableMutationWithFallback ChatResult.Failure("آدرس گیف معتبر نیست", retryable = false)
+            }
+            val clientId = newId()
+            val optimistic = Message(
+                accountId = account.accountId,
+                conversationId = conversationId,
+                clientId = clientId,
+                serverId = null,
+                senderId = account.accountId,
+                content = MessageContent.Text(""),
+                createdAtEpochMillis = now(),
+                status = MessageStatus.PENDING,
+                attachment = Attachment(
+                    kind = AttachmentKind.GIF,
+                    remoteUrl = normalizedUrl,
+                    fileName = null,
+                    mimeType = "image/gif",
+                    sizeBytes = null,
+                    progress = 1f,
+                    transferState = TransferState.COMPLETE,
+                ),
+                isMine = true,
+            )
+            val payload = PendingGifPayload(normalizedUrl)
+            dao.upsertPending(
+                PendingOperationEntity(
+                    accountId = account.accountId,
+                    conversationId = conversationId,
+                    clientId = clientId,
+                    type = "SEND_GIF",
+                    payloadCiphertext = cipher.encrypt(
+                        account.accountId,
+                        conversationId,
+                        "$clientId:pending",
+                        pendingJson.encodeToString(PendingGifPayload.serializer(), payload),
+                    ),
+                    attempts = 0,
+                    createdAtEpochMillis = optimistic.createdAtEpochMillis,
+                ),
+            )
+            try {
+                mergeAndPersist(optimistic, MergeSource.OPTIMISTIC)
+            } catch (error: Throwable) {
+                runCatching { dao.deletePending(account.accountId, clientId) }
+                throw error
+            }
+            createdAccountId = account.accountId
+            createdClientId = clientId
+            optimisticPersisted = true
+            sendPendingGif(optimistic, payload)
+        }
+    }
+
+    override suspend fun retryMessage(conversationId: String, clientId: String): ChatResult<Message> = runDurableOperation(scope) {
+        var retryAccountId: String? = null
+        var isTransferRetry = false
+        var optimisticPersisted = false
+        executeDurableMutationWithFallback(
+            onUnexpectedFailure = { error ->
+                val accId = retryAccountId
+                if (optimisticPersisted && accId != null) {
+                    markPendingFailedSafely(accId, conversationId, clientId, includeTransfer = isTransferRetry)
+                }
+                ChatResult.Failure(
+                    message = error.toSafeUserError("تلاش مجدد انجام نشد"),
+                    retryable = true,
+                )
+            },
+        ) {
+            sessionProvider.synchronize()
+            val account = sessionProvider.account.value ?: return@executeDurableMutationWithFallback loggedOut()
+            retryAccountId = account.accountId
+            val transfer = dao.transfer(account.accountId, clientId)
+            if (transfer != null) {
+                isTransferRetry = true
+                val caption = cipher.decrypt(
                     account.accountId,
                     conversationId,
                     "$clientId:transfer-caption",
-                    caption,
-                ),
-                progress = 0f,
-                state = TransferState.QUEUED.name,
-                attempts = 0,
-                createdAtEpochMillis = createdAt,
-            ),
-        )
-        return uploadAndSendAttachment(optimistic, prepared)
-    }
-
-    override suspend fun sendRemoteGif(conversationId: String, url: String): ChatResult<Message> {
-        sessionProvider.synchronize()
-        val account = sessionProvider.account.value ?: return loggedOut()
-        val conversation = resolveAuthoritativeConversation(account.accountId, conversationId)
-            ?: return ChatResult.Failure("اطلاعات گفتگو در دسترس نیست؛ لطفاً دوباره تلاش کنید", retryable = true)
-        if (conversation.type.equals(ConversationType.SECRET.name, ignoreCase = true)) {
-            return ChatResult.Failure("ارسال گیف در این گفتگوی محافظت‌شده در دسترس نیست", retryable = false)
-        }
-        val normalizedUrl = url.trim()
-        val parsed = runCatching { Uri.parse(normalizedUrl) }.getOrNull()
-        if (parsed?.scheme == "file" || parsed?.scheme == "content") {
-            val f = if (parsed.scheme == "file") java.io.File(parsed.path ?: "") else null
-            val draft = ir.coffevista.vista_native.features.chat.domain.model.ChatAttachmentDraft(
-                uri = normalizedUrl,
-                fileName = f?.name ?: "animation.gif",
-                mimeType = "image/gif",
-                sizeBytes = f?.length()?.takeIf { it > 0 } ?: 1024L,
-                kind = AttachmentKind.GIF,
-            )
-            return sendAttachment(conversationId, draft)
-        }
-        if (parsed?.scheme != "https" || parsed.host.isNullOrBlank()) {
-            return ChatResult.Failure("آدرس گیف معتبر نیست", retryable = false)
-        }
-        val clientId = newId()
-        val optimistic = Message(
-            accountId = account.accountId,
-            conversationId = conversationId,
-            clientId = clientId,
-            serverId = null,
-            senderId = account.accountId,
-            content = MessageContent.Text(""),
-            createdAtEpochMillis = now(),
-            status = MessageStatus.PENDING,
-            attachment = Attachment(
-                kind = AttachmentKind.GIF,
-                remoteUrl = normalizedUrl,
-                fileName = null,
-                mimeType = "image/gif",
-                sizeBytes = null,
-                progress = 1f,
-                transferState = TransferState.COMPLETE,
-            ),
-            isMine = true,
-        )
-        val payload = PendingGifPayload(normalizedUrl)
-        mergeAndPersist(optimistic, MergeSource.OPTIMISTIC)
-        dao.upsertPending(
-            PendingOperationEntity(
-                accountId = account.accountId,
-                conversationId = conversationId,
-                clientId = clientId,
-                type = "SEND_GIF",
-                payloadCiphertext = cipher.encrypt(
-                    account.accountId,
-                    conversationId,
-                    "$clientId:pending",
-                    pendingJson.encodeToString(PendingGifPayload.serializer(), payload),
-                ),
-                attempts = 0,
-                createdAtEpochMillis = optimistic.createdAtEpochMillis,
-            ),
-        )
-        return sendPendingGif(optimistic, payload)
-    }
-
-    override suspend fun retryMessage(conversationId: String, clientId: String): ChatResult<Message> {
-        sessionProvider.synchronize()
-        val account = sessionProvider.account.value ?: return loggedOut()
-        val transfer = dao.transfer(account.accountId, clientId)
-        if (transfer != null) {
-            val caption = cipher.decrypt(
-                account.accountId,
-                conversationId,
-                "$clientId:transfer-caption",
-                transfer.captionCiphertext,
-            )
+                    transfer.captionCiphertext,
+                )
+                val existing = dao.messageByIdentity(account.accountId, conversationId, clientId, null)
+                    ?.toDomain(cipher)
+                    ?: return@executeDurableMutationWithFallback ChatResult.Failure("فایل محلی یافت نشد", retryable = false)
+                dao.upsertTransfer(transfer.copy(attempts = transfer.attempts + 1, state = TransferState.QUEUED.name))
+                val retrying = existing.copy(
+                    status = MessageStatus.PENDING,
+                    attachment = existing.attachment?.copy(progress = 0f, transferState = TransferState.QUEUED),
+                )
+                mergeAndPersist(retrying, MergeSource.OPTIMISTIC)
+                optimisticPersisted = true
+                val prepared = try {
+                    val isSecretTransfer = dao.conversation(account.accountId, conversationId)
+                        ?.type?.equals(ConversationType.SECRET.name, ignoreCase = true) == true &&
+                        isEncryptedTransferUri(transfer.localUri)
+                    mediaUploader.prepare(
+                        accountId = account.accountId,
+                        conversationId = conversationId,
+                        existingObjectKey = transfer.objectKey,
+                        validateContent = !isSecretTransfer,
+                        draft = ChatAttachmentDraft(
+                            uri = transfer.localUri,
+                            fileName = transfer.fileName,
+                            mimeType = transfer.mimeType,
+                            sizeBytes = transfer.sizeBytes,
+                            kind = runCatching { AttachmentKind.valueOf(transfer.kind) }
+                                .getOrDefault(AttachmentKind.UNKNOWN),
+                            durationSeconds = transfer.durationSeconds,
+                            caption = caption,
+                            mediaGroupId = transfer.mediaGroupId,
+                            waveform = existing.attachment?.audioAlbum,
+                            audioTitle = existing.attachment?.audioTitle,
+                            audioArtist = existing.attachment?.audioArtist,
+                        ),
+                    )
+                } catch (error: Throwable) {
+                    val failed = retrying.copy(
+                        status = MessageStatus.FAILED,
+                        attachment = retrying.attachment?.copy(transferState = TransferState.FAILED),
+                    )
+                    mergeAndPersist(failed, MergeSource.OPTIMISTIC)
+                    dao.updateTransfer(account.accountId, clientId, transfer.progress, TransferState.FAILED.name)
+                    return@executeDurableMutationWithFallback ChatResult.Failure(
+                        error.message?.takeIf(String::isNotBlank) ?: "فایل محلی قابل ارسال نیست",
+                        retryable = false,
+                    )
+                }
+                if (transfer.objectKey != prepared.objectKey) {
+                    dao.upsertTransfer(transfer.copy(objectKey = prepared.objectKey, state = TransferState.QUEUED.name))
+                }
+                return@executeDurableMutationWithFallback uploadAndSendAttachment(retrying, prepared)
+            }
+            val pending = dao.pending(account.accountId, clientId)
+                ?: return@executeDurableMutationWithFallback ChatResult.Failure("پیام قابل تلاش مجدد نیست", retryable = false)
+            val decrypted = cipher.decrypt(account.accountId, conversationId, "$clientId:pending", pending.payloadCiphertext)
             val existing = dao.messageByIdentity(account.accountId, conversationId, clientId, null)
                 ?.toDomain(cipher)
-                ?: return ChatResult.Failure("فایل محلی یافت نشد", retryable = false)
-            dao.upsertTransfer(transfer.copy(attempts = transfer.attempts + 1, state = TransferState.QUEUED.name))
-            val retrying = existing.copy(
-                status = MessageStatus.PENDING,
-                attachment = existing.attachment?.copy(progress = 0f, transferState = TransferState.QUEUED),
-            )
+                ?: return@executeDurableMutationWithFallback ChatResult.Failure("پیام محلی یافت نشد", retryable = false)
+            dao.upsertPending(pending.copy(attempts = pending.attempts + 1))
+            val retrying = existing.copy(status = MessageStatus.PENDING)
             mergeAndPersist(retrying, MergeSource.OPTIMISTIC)
-            val prepared = try {
-                val isSecretTransfer = dao.conversation(account.accountId, conversationId)
-                    ?.type?.equals(ConversationType.SECRET.name, ignoreCase = true) == true &&
-                    isEncryptedTransferUri(transfer.localUri)
-                mediaUploader.prepare(
-                    accountId = account.accountId,
-                    conversationId = conversationId,
-                    existingObjectKey = transfer.objectKey,
-                    validateContent = !isSecretTransfer,
-                    draft = ChatAttachmentDraft(
-                    uri = transfer.localUri,
-                    fileName = transfer.fileName,
-                    mimeType = transfer.mimeType,
-                    sizeBytes = transfer.sizeBytes,
-                    kind = runCatching { AttachmentKind.valueOf(transfer.kind) }
-                        .getOrDefault(AttachmentKind.UNKNOWN),
-                    durationSeconds = transfer.durationSeconds,
-                    caption = caption,
-                    mediaGroupId = transfer.mediaGroupId,
-                    waveform = existing.attachment?.audioAlbum,
-                    audioTitle = existing.attachment?.audioTitle,
-                    audioArtist = existing.attachment?.audioArtist,
-                ),
-                )
-            } catch (error: Throwable) {
-                val failed = retrying.copy(
-                    status = MessageStatus.FAILED,
-                    attachment = retrying.attachment?.copy(transferState = TransferState.FAILED),
-                )
-                mergeAndPersist(failed, MergeSource.OPTIMISTIC)
-                dao.updateTransfer(account.accountId, clientId, transfer.progress, TransferState.FAILED.name)
-                return ChatResult.Failure(
-                    error.message?.takeIf(String::isNotBlank) ?: "فایل محلی قابل ارسال نیست",
-                    retryable = false,
-                )
+            optimisticPersisted = true
+            when (pending.type) {
+                "SEND_TEXT" -> sendPending(retrying, decodePendingTextPayload(decrypted))
+                "SEND_GIF" -> sendPendingGif(retrying, pendingJson.decodeFromString(PendingGifPayload.serializer(), decrypted))
+                else -> ChatResult.Failure("نوع پیام قابل تلاش مجدد نیست", retryable = false)
             }
-            if (transfer.objectKey != prepared.objectKey) {
-                dao.upsertTransfer(transfer.copy(objectKey = prepared.objectKey, state = TransferState.QUEUED.name))
-            }
-            return uploadAndSendAttachment(retrying, prepared)
-        }
-        val pending = dao.pending(account.accountId, clientId)
-            ?: return ChatResult.Failure("پیام قابل تلاش مجدد نیست", retryable = false)
-        val decrypted = cipher.decrypt(account.accountId, conversationId, "$clientId:pending", pending.payloadCiphertext)
-        val existing = dao.messageByIdentity(account.accountId, conversationId, clientId, null)
-            ?.toDomain(cipher)
-            ?: return ChatResult.Failure("پیام محلی یافت نشد", retryable = false)
-        dao.upsertPending(pending.copy(attempts = pending.attempts + 1))
-        val retrying = existing.copy(status = MessageStatus.PENDING)
-        mergeAndPersist(retrying, MergeSource.OPTIMISTIC)
-        return when (pending.type) {
-            "SEND_TEXT" -> sendPending(retrying, decodePendingTextPayload(decrypted))
-            "SEND_GIF" -> sendPendingGif(retrying, pendingJson.decodeFromString(PendingGifPayload.serializer(), decrypted))
-            else -> ChatResult.Failure("نوع پیام قابل تلاش مجدد نیست", retryable = false)
         }
     }
 
@@ -3085,13 +3214,27 @@ class OfflineFirstChatRepository(
     }
     }
 
-    override suspend fun markRead(conversationId: String): ChatResult<Unit> {
-        sessionProvider.synchronize()
-        val account = sessionProvider.account.value ?: return loggedOut()
-        NotificationRuntimeCoordinator.notifyConversationRead(conversationId)
-        return remoteCall {
-            api.markRead(conversationId)
-            dao.markConversationRead(account.accountId, conversationId)
+    override suspend fun markRead(conversationId: String): ChatResult<Unit> = runDurableOperation(scope) {
+        executeDurableMutationWithFallback(
+            onUnexpectedFailure = { error ->
+                ChatResult.Failure(
+                    message = error.toSafeUserError("به‌روزرسانی وضعیت خواندن انجام نشد"),
+                    retryable = true,
+                )
+            },
+        ) {
+            sessionProvider.synchronize()
+            val account = sessionProvider.account.value ?: return@executeDurableMutationWithFallback loggedOut()
+            val targetId = dao.conversation(account.accountId, conversationId)?.id ?: conversationId
+            NotificationRuntimeCoordinator.notifyConversationRead(targetId)
+            var result: ChatResult<Unit> = ChatResult.Success(Unit)
+            executeMarkReadOptimistically(
+                markLocalRead = { dao.markConversationRead(account.accountId, targetId) },
+                markRemoteRead = {
+                    result = remoteCall { api.markRead(conversationId) }
+                },
+            )
+            result
         }
     }
 
@@ -3153,15 +3296,31 @@ class OfflineFirstChatRepository(
         val account = sessionProvider.account.value ?: return loggedOut()
         val normalizedId = conversationId.trim()
         if (normalizedId.isEmpty()) return ChatResult.Failure("گفتگو معتبر نیست", retryable = false)
-        dao.deleteConversationMessages(account.accountId, normalizedId)
-        dao.deleteConversation(account.accountId, normalizedId)
-        return when (val result = remoteCall { api.deleteConversation(normalizedId) }) {
-            is ChatResult.Success -> result
-            is ChatResult.Failure -> {
-                refreshConversations(reset = true)
-                result
+        // Confirm remote deletion (or 404 already deleted) BEFORE wiping local pending/transfer queues.
+        val result = try {
+            api.deleteConversation(normalizedId)
+            ChatResult.Success(Unit)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (httpEx: HttpException) {
+            if (httpEx.code() == 404) {
+                ChatResult.Success(Unit)
+            } else {
+                ChatResult.Failure(
+                    httpEx.toSafeUserError("حذف گفتگو ناموفق بود"),
+                    retryable = httpEx.code() >= 500,
+                )
             }
+        } catch (error: Throwable) {
+            ChatResult.Failure(
+                error.toSafeUserError("حذف گفتگو ناموفق بود"),
+                retryable = true,
+            )
         }
+        if (result is ChatResult.Success) {
+            dao.deleteConversationWithMessages(account.accountId, normalizedId)
+        }
+        return result
     }
 
     override suspend fun acceptMessageRequest(conversationId: String): ChatResult<Unit> {
@@ -3218,53 +3377,63 @@ class OfflineFirstChatRepository(
         }
     }
 
-    override suspend fun editMessage(message: Message, content: String): ChatResult<Unit> {
-        if (message.content is MessageContent.EncryptedUnavailable) {
-            return ChatResult.Failure("ویرایش پیام محافظت‌شده در دسترس نیست", retryable = false)
-        }
-        val normalized = content.trim()
-        if (normalized.isEmpty() || normalized.length > MAX_TEXT_LENGTH) {
-            return ChatResult.Failure("متن ویرایش معتبر نیست", retryable = false)
-        }
-        val messageId = message.serverId ?: return ChatResult.Failure("پیام هنوز ارسال نشده است", retryable = false)
-        sessionProvider.synchronize()
-        val account = sessionProvider.account.value ?: return loggedOut()
-        val conversation = resolveAuthoritativeConversation(account.accountId, message.conversationId)
-            ?: return ChatResult.Failure("اطلاعات گفتگو برای ویرایش امن در دسترس نیست", retryable = true)
-        val isSecret = conversation.type.equals(ConversationType.SECRET.name, ignoreCase = true)
-        val isGroupE2EE = conversation.type.equals(ConversationType.GROUP.name, ignoreCase = true) &&
-            e2eeService.isGroupE2EEActive(message.conversationId)
+    override suspend fun editMessage(message: Message, content: String): ChatResult<Unit> = runDurableOperation(scope) {
+        executeDurableMutationWithFallback(
+            onUnexpectedFailure = { error ->
+                ChatResult.Failure(
+                    message = error.toSafeUserError("ویرایش پیام انجام نشد"),
+                    retryable = true,
+                )
+            },
+        ) {
+            if (message.content is MessageContent.EncryptedUnavailable) {
+                return@executeDurableMutationWithFallback ChatResult.Failure("ویرایش پیام محافظت‌شده در دسترس نیست", retryable = false)
+            }
+            val normalized = content.trim()
+            if (normalized.isEmpty() || normalized.length > MAX_TEXT_LENGTH) {
+                return@executeDurableMutationWithFallback ChatResult.Failure("متن ویرایش معتبر نیست", retryable = false)
+            }
+            val messageId = message.serverId ?: return@executeDurableMutationWithFallback ChatResult.Failure("پیام هنوز ارسال نشده است", retryable = false)
+            sessionProvider.synchronize()
+            val account = sessionProvider.account.value ?: return@executeDurableMutationWithFallback loggedOut()
+            val conversation = resolveAuthoritativeConversation(account.accountId, message.conversationId)
+                ?: return@executeDurableMutationWithFallback ChatResult.Failure("اطلاعات گفتگو برای ویرایش امن در دسترس نیست", retryable = true)
+            val isSecret = conversation.type.equals(ConversationType.SECRET.name, ignoreCase = true)
+            val isGroupE2EE = conversation.type.equals(ConversationType.GROUP.name, ignoreCase = true) &&
+                e2eeService.isGroupE2EEActive(message.conversationId)
 
-        val contentToSend = if (isSecret) {
-            val peerPub = resolvePeerPublicKey(account.accountId, message.conversationId)
-                ?: return ChatResult.Failure("کلید عمومی مخاطب یافت نشد", retryable = false)
-            val localKey = e2eeService.getOrGenerateKeyPair(account.accountId)
-            runCatching { e2eeService.computeSharedSecret(localKey.privateKey, peerPub) }.getOrNull()
-                ?: return ChatResult.Failure("خطا در ایجاد کلید مشترک", retryable = false)
-            e2eeService.encryptMessageV5(
-                plainText = normalized,
-                userId = account.accountId,
-                myPrivateKey = localKey.privateKey,
-                peerPublicKey = peerPub,
-                conversationId = message.conversationId,
-                senderId = account.accountId,
-                messageId = messageId,
-                field = "content",
-            )
-        } else if (isGroupE2EE) {
-            val myGroupKey = e2eeService.getGroupSenderKey(message.conversationId, account.accountId)
-                ?: return ChatResult.Failure("کلید رمزنگاری گروهی برای ویرایش امن آماده نیست", retryable = false)
-            e2eeService.encryptGroupMessage(normalized, myGroupKey)
-        } else {
-            normalized
-        }
+            val contentToSend = if (isSecret) {
+                val peerPub = resolvePeerPublicKey(account.accountId, message.conversationId)
+                    ?: return@executeDurableMutationWithFallback ChatResult.Failure("کلید عمومی مخاطب یافت نشد", retryable = false)
+                val localKey = e2eeService.getOrGenerateKeyPair(account.accountId)
+                runCatching { e2eeService.computeSharedSecret(localKey.privateKey, peerPub) }.getOrNull()
+                    ?: return@executeDurableMutationWithFallback ChatResult.Failure("خطا در ایجاد کلید مشترک", retryable = false)
+                e2eeService.encryptMessageV5(
+                    plainText = normalized,
+                    userId = account.accountId,
+                    myPrivateKey = localKey.privateKey,
+                    peerPublicKey = peerPub,
+                    conversationId = message.conversationId,
+                    senderId = account.accountId,
+                    messageId = messageId,
+                    field = "content",
+                )
+            } else if (isGroupE2EE) {
+                val myGroupKey = e2eeService.getGroupSenderKey(message.conversationId, account.accountId)
+                    ?: return@executeDurableMutationWithFallback ChatResult.Failure("کلید رمزنگاری گروهی برای ویرایش امن آماده نیست", retryable = false)
+                e2eeService.encryptGroupMessage(normalized, myGroupKey)
+            } else {
+                normalized
+            }
 
-        return remoteCall {
-            api.editMessage(messageId, EditMessageRequest(contentToSend))
-            mergeAndPersist(
-                message.copy(content = MessageContent.Text(normalized), editedAtEpochMillis = now()),
-                MergeSource.REST,
-            )
+            remoteCall {
+                api.editMessage(messageId, EditMessageRequest(contentToSend))
+                mergeAndPersist(
+                    message.copy(content = MessageContent.Text(normalized), editedAtEpochMillis = now()),
+                    MergeSource.REST,
+                )
+                refreshConversationPreview(account.accountId, message.conversationId)
+            }
         }
     }
 
@@ -3309,37 +3478,55 @@ class OfflineFirstChatRepository(
         }
     }
 
-    override suspend fun deleteMessage(message: Message, forEveryone: Boolean): ChatResult<Unit> {
-        val messageId = message.serverId ?: message.clientId
-        // Cancel active upload immediately and purge all local rows in a single Room transaction.
-        cancelledTransfers += message.clientId
-        mediaUploader.cancel(message.clientId)
-        dao.deleteMessageLocally(
-            tombstone = TombstoneEntity(message.accountId, message.conversationId, messageId, now()),
-            accountId = message.accountId,
-            conversationId = message.conversationId,
-            messageIdentity = messageId,
-            clientId = message.clientId,
-            serverId = message.serverId,
-        )
-        refreshConversationPreview(message.accountId, message.conversationId)
+    override suspend fun deleteMessage(message: Message, forEveryone: Boolean): ChatResult<Unit> = runDurableOperation(scope) {
+        executeDurableMutationWithFallback(
+            onUnexpectedFailure = { error ->
+                ChatResult.Failure(
+                    message = error.toSafeUserError("حذف پیام انجام نشد"),
+                    retryable = true,
+                )
+            },
+        ) {
+            val messageId = message.serverId ?: message.clientId
+            // Cancel active upload immediately and purge all local rows in a single Room transaction.
+            cancelledTransfers += message.clientId
+            mediaUploader.cancel(message.clientId)
+            dao.deleteMessageLocally(
+                tombstone = TombstoneEntity(message.accountId, message.conversationId, messageId, now()),
+                accountId = message.accountId,
+                conversationId = message.conversationId,
+                messageIdentity = messageId,
+                clientId = message.clientId,
+                serverId = message.serverId,
+            )
+            refreshConversationPreview(message.accountId, message.conversationId)
 
-        return remoteCall {
-            if (message.serverId != null) api.deleteMessage(messageId, forEveryone)
+            remoteCall {
+                if (message.serverId != null) api.deleteMessage(messageId, forEveryone)
+            }
         }
     }
 
     override suspend fun forwardMessage(
         messageId: String,
         targetConversationId: String,
-    ): ChatResult<Message> {
-        sessionProvider.synchronize()
-        val account = sessionProvider.account.value ?: return loggedOut()
-        return remoteCall {
-            val dto = api.forwardMessage(messageId, ForwardMessageRequest(targetConversationId))
-            val message = decryptAndMapMessageDto(dto, account.accountId).copy(isMine = true)
-            mergeAndPersist(message, MergeSource.REST)
-            message
+    ): ChatResult<Message> = runDurableOperation(scope) {
+        executeDurableMutationWithFallback(
+            onUnexpectedFailure = { error ->
+                ChatResult.Failure(
+                    message = error.toSafeUserError("بازارسال پیام انجام نشد"),
+                    retryable = true,
+                )
+            },
+        ) {
+            sessionProvider.synchronize()
+            val account = sessionProvider.account.value ?: return@executeDurableMutationWithFallback loggedOut()
+            remoteCall {
+                val dto = api.forwardMessage(messageId, ForwardMessageRequest(targetConversationId))
+                val message = decryptAndMapMessageDto(dto, account.accountId).copy(isMine = true)
+                mergeAndPersist(message, MergeSource.REST)
+                message
+            }
         }
     }
 
@@ -3519,10 +3706,12 @@ class OfflineFirstChatRepository(
                                 event.conversation.isVerified != null
                             if (incomingHasVerification) incomingEntity.isVerified else existing.isVerified
                         }
+                        val pendingConvIds = activeLocalPendingConversationIds(account.accountId)
                         mergeRemoteConversationSummary(
                             existing = existing,
                             incoming = incomingEntity,
                             remoteDto = event.conversation,
+                            hasLocalPendingOperation = existing.id in pendingConvIds || targetId in pendingConvIds,
                         ).copy(
                             unreadCount = if (event.conversation.unreadCount > 0) incomingEntity.unreadCount else existing.unreadCount,
                             isArchived = if (event.conversation.isArchived) true else existing.isArchived,
@@ -3778,26 +3967,204 @@ class OfflineFirstChatRepository(
         }
     }
 
+    private suspend fun migrateMessagesWithReencryption(
+        accountId: String,
+        sourceConversationId: String,
+        targetConversationId: String,
+    ) {
+        if (sourceConversationId == targetConversationId) return
+        val sourceMessages = dao.messages(accountId, sourceConversationId)
+        if (sourceMessages.isEmpty()) {
+            dao.deleteConversationMessages(accountId, sourceConversationId)
+            return
+        }
+        val migrated = sourceMessages.map { entity ->
+            val decryptedContent = runCatching {
+                cipher.decrypt(accountId, sourceConversationId, entity.clientId, entity.contentCiphertext)
+            }.getOrNull()
+            val reencryptedContent = if (decryptedContent != null) {
+                cipher.encrypt(accountId, targetConversationId, entity.clientId, decryptedContent)
+            } else {
+                entity.contentCiphertext
+            }
+            val reencryptedReply = entity.replyToContentCiphertext?.let { replyBytes ->
+                val decryptedReply = runCatching {
+                    cipher.decrypt(accountId, sourceConversationId, "${entity.clientId}:reply", replyBytes)
+                }.getOrNull()
+                if (decryptedReply != null) {
+                    cipher.encrypt(accountId, targetConversationId, "${entity.clientId}:reply", decryptedReply)
+                } else {
+                    replyBytes
+                }
+            }
+            entity.copy(
+                conversationId = targetConversationId,
+                contentCiphertext = reencryptedContent,
+                replyToContentCiphertext = reencryptedReply,
+            )
+        }
+        dao.migrateMessagesBatch(accountId, sourceConversationId, migrated)
+    }
+
+    private suspend fun mergeAndPersistBatch(
+        accountId: String,
+        conversationId: String,
+        items: List<Pair<Message, Boolean>>,
+        source: MergeSource,
+        knownConversation: ConversationEntity? = null,
+    ) {
+        if (items.isEmpty()) return
+        val existingConv = knownConversation
+            ?: dao.conversation(accountId, conversationId)
+            ?: dao.conversationByType(accountId, conversationId, ConversationType.PRIVATE.name)
+        val canonicalConvId = existingConv?.id ?: conversationId
+        val tombstones = buildSet {
+            addAll(dao.tombstonedMessageIds(accountId, canonicalConvId))
+            if (canonicalConvId != conversationId) {
+                addAll(dao.tombstonedMessageIds(accountId, conversationId))
+            }
+        }
+        val existingEntities = dao.messages(accountId, canonicalConvId)
+        val entityByClientId = HashMap<String, MessageEntity>(existingEntities.size * 2)
+        val entityByServerId = HashMap<String, MessageEntity>(existingEntities.size * 2)
+        existingEntities.forEach { entity ->
+            entityByClientId[entity.clientId] = entity
+            entity.serverId?.let { entityByServerId[it] = entity }
+        }
+        val mutationAt = now()
+        val entitiesToPersist = ArrayList<MessageEntity>(items.size)
+        val replacedClientIds = ArrayList<Pair<String, String>>()
+        var latestMerged: Message? = null
+        var latestMergedEntity: MessageEntity? = null
+        var latestReplacedClientId: String? = null
+
+        for ((rawIncoming, preserveExistingReactions) in items) {
+            val incoming = if (rawIncoming.conversationId != canonicalConvId) {
+                rawIncoming.copy(conversationId = canonicalConvId)
+            } else {
+                rawIncoming
+            }
+            val identities = listOfNotNull(incoming.serverId, incoming.clientId)
+            if (identities.any { it in tombstones }) continue
+            val existingEntity = entityByClientId[incoming.clientId]
+                ?: incoming.serverId?.let { entityByServerId[it] }
+            val existing = existingEntity?.toDomain(cipher)
+            val merged = MessageMergeReducer.merge(
+                existing = existing,
+                incoming = incoming,
+                source = source,
+                preserveExistingReactionsWhenEmpty = preserveExistingReactions,
+            )
+            // Always re-persist if an older local copy could not be decrypted (AAD repair).
+            val wasCorruptedLocally = existing?.content == MessageContent.EncryptedUnavailable &&
+                merged.content != MessageContent.EncryptedUnavailable
+            if (existing == merged && !wasCorruptedLocally) continue
+            val persistedEntity = merged.toEntity(cipher, mutationAt)
+            if (existingEntity != null && existingEntity.clientId != persistedEntity.clientId) {
+                replacedClientIds.add(existingEntity.conversationId to existingEntity.clientId)
+            }
+            entitiesToPersist.add(persistedEntity)
+            entityByClientId[persistedEntity.clientId] = persistedEntity
+            persistedEntity.serverId?.let { entityByServerId[it] = persistedEntity }
+            if (!merged.isSecretHandshakeFrame && merged.deletedAtEpochMillis == null) {
+                val candidateTieKey = persistedEntity.serverId ?: persistedEntity.clientId
+                val currentTieKey = latestMergedEntity?.let { it.serverId ?: it.clientId }.orEmpty()
+                val isNewerOrHigherTie = latestMerged == null ||
+                    merged.createdAtEpochMillis > latestMerged.createdAtEpochMillis ||
+                    (merged.createdAtEpochMillis == latestMerged.createdAtEpochMillis && candidateTieKey > currentTieKey)
+                if (isNewerOrHigherTie) {
+                    latestMerged = merged
+                    latestMergedEntity = persistedEntity
+                    latestReplacedClientId = if (existingEntity != null && existingEntity.clientId != persistedEntity.clientId) {
+                        existingEntity.clientId
+                    } else {
+                        null
+                    }
+                }
+            }
+        }
+        if (entitiesToPersist.isEmpty() && replacedClientIds.isEmpty()) return
+
+        val sampleMessage = latestMerged ?: items.first().first
+        val isSecretChat = existingConv?.type == ConversationType.SECRET.name ||
+            sampleMessage.content is MessageContent.EncryptedUnavailable ||
+            sampleMessage.isSecretHandshakeFrame
+        val isGroupChat = existingConv?.type == ConversationType.GROUP.name ||
+            canonicalConvId.startsWith("group_") ||
+            canonicalConvId.contains("-group-")
+        val resolvedConvType = when {
+            existingConv?.type != null -> existingConv.type
+            isSecretChat -> ConversationType.SECRET.name
+            isGroupChat -> ConversationType.GROUP.name
+            else -> ConversationType.PRIVATE.name
+        }
+        val fallbackPeerId = existingConv?.peerId ?: if (!sampleMessage.isMine && sampleMessage.senderId.isNotBlank()) {
+            sampleMessage.senderId
+        } else {
+            canonicalConvId
+        }
+        val fallback = existingConv ?: ConversationEntity(
+            accountId = accountId,
+            id = canonicalConvId,
+            type = resolvedConvType,
+            title = if (resolvedConvType == ConversationType.GROUP.name) "گروه" else "کاربر",
+            avatarUrl = null,
+            peerId = fallbackPeerId,
+            lastMessageCiphertext = null,
+            lastMessageAtEpochMillis = null,
+            unreadCount = 0,
+            isArchived = false,
+            isPinned = false,
+            isMuted = false,
+            requestStatus = null,
+            lastSyncedAtEpochMillis = mutationAt,
+        )
+        val previewCiphertext = latestMerged?.let { msg ->
+            cipher.encrypt(
+                accountId,
+                canonicalConvId,
+                "conversation-preview",
+                msg.inboxPreviewText(),
+            )
+        }
+        dao.mergeMessagesBatchAndConversation(
+            messages = entitiesToPersist,
+            replacedClientIds = replacedClientIds,
+            fallbackConversation = fallback,
+            latestPreviewCiphertext = previewCiphertext,
+            latestMessage = latestMergedEntity,
+            mutationAtEpochMillis = mutationAt,
+            latestReplacedClientId = latestReplacedClientId,
+        )
+    }
+
     private suspend fun mergeAndPersist(
         incoming: Message,
         source: MergeSource,
         preserveExistingReactionsWhenEmpty: Boolean = false,
     ) {
-        val identities = listOfNotNull(incoming.serverId, incoming.clientId).distinct()
+        val rawExistingConv = dao.conversation(incoming.accountId, incoming.conversationId)
+        val preCanonicalConvId = rawExistingConv?.id ?: incoming.conversationId
+        val normalizedIncoming = if (incoming.conversationId != preCanonicalConvId) {
+            incoming.copy(conversationId = preCanonicalConvId)
+        } else {
+            incoming
+        }
+        val identities = listOfNotNull(normalizedIncoming.serverId, normalizedIncoming.clientId).distinct()
         if (identities.any { identity ->
-                dao.isTombstoned(incoming.accountId, incoming.conversationId, identity)
+                dao.isTombstoned(normalizedIncoming.accountId, normalizedIncoming.conversationId, identity)
             }
         ) return
         val existingEntity = dao.messageByIdentity(
-            incoming.accountId,
-            incoming.conversationId,
-            incoming.clientId,
-            incoming.serverId,
+            normalizedIncoming.accountId,
+            normalizedIncoming.conversationId,
+            normalizedIncoming.clientId,
+            normalizedIncoming.serverId,
         )
         val existing = existingEntity?.toDomain(cipher)
         val merged = MessageMergeReducer.merge(
             existing = existing,
-            incoming = incoming,
+            incoming = normalizedIncoming,
             source = source,
             preserveExistingReactionsWhenEmpty = preserveExistingReactionsWhenEmpty,
         )
@@ -3810,13 +4177,14 @@ class OfflineFirstChatRepository(
             return
         }
         val preview = merged.inboxPreviewText()
-        val existingConv = dao.conversation(merged.accountId, merged.conversationId)
+        val existingConv = rawExistingConv ?: dao.conversation(merged.accountId, merged.conversationId)
         val fallbackPeerId = if (!merged.isMine && merged.senderId.isNotBlank()) {
             merged.senderId
         } else {
             existingConv?.peerId ?: merged.conversationId
         }
-        val peerConv = if (!fallbackPeerId.isNullOrBlank()) {
+        // Only scan all conversations when the target conversation row is missing locally.
+        val peerConv = if (existingConv == null && !fallbackPeerId.isNullOrBlank()) {
             dao.conversations(merged.accountId).firstOrNull {
                 it.peerId?.trim()?.lowercase() == fallbackPeerId.trim().lowercase() && it.title != "کاربر" && it.title.isNotBlank()
             }
@@ -3833,24 +4201,31 @@ class OfflineFirstChatRepository(
             isGroupChat -> ConversationType.GROUP.name
             else -> ConversationType.PRIVATE.name
         }
-        val fallbackTitle = existingConv?.title?.takeIf { it != "کاربر" && it != "user" && it.isNotBlank() }
+        val finalConv = existingConv ?: dao.conversationByType(merged.accountId, merged.conversationId, resolvedConvType)
+        val canonicalConvId = finalConv?.id ?: merged.conversationId
+        val canonicalMessage = if (merged.conversationId != canonicalConvId) {
+            merged.copy(conversationId = canonicalConvId)
+        } else {
+            merged
+        }
+        val fallbackTitle = finalConv?.title?.takeIf { it != "کاربر" && it != "user" && it.isNotBlank() }
             ?: peerConv?.title?.takeIf { it != "کاربر" && it != "user" && it.isNotBlank() }
             ?: if (resolvedConvType == ConversationType.GROUP.name) "گروه" else "کاربر"
-        val fallbackAvatar = existingConv?.avatarUrl ?: peerConv?.avatarUrl
+        val fallbackAvatar = finalConv?.avatarUrl ?: peerConv?.avatarUrl
         val fallbackVerified = if (resolvedConvType == ConversationType.GROUP.name) {
             false
         } else {
-            existingConv?.isVerified ?: peerConv?.isVerified ?: false
+            finalConv?.isVerified ?: peerConv?.isVerified ?: false
         }
         val fallbackVerificationType = if (fallbackVerified) {
-            existingConv?.verificationType ?: peerConv?.verificationType
+            finalConv?.verificationType ?: peerConv?.verificationType
         } else null
         val fallbackRole = if (fallbackVerified) {
-            existingConv?.role ?: peerConv?.role
+            finalConv?.role ?: peerConv?.role
         } else null
         val fallback = ConversationEntity(
-            accountId = merged.accountId,
-            id = merged.conversationId,
+            accountId = canonicalMessage.accountId,
+            id = canonicalConvId,
             type = resolvedConvType,
             title = fallbackTitle,
             avatarUrl = fallbackAvatar,
@@ -3868,38 +4243,40 @@ class OfflineFirstChatRepository(
             role = fallbackRole,
         )
         dao.mergeMessageAndConversation(
-            message = merged.toEntity(cipher, mutationAt),
+            message = canonicalMessage.toEntity(cipher, mutationAt),
             replacedClientId = existingEntity?.clientId,
             fallbackConversation = fallback,
             previewCiphertext = cipher.encrypt(
-                merged.accountId,
-                merged.conversationId,
+                canonicalMessage.accountId,
+                canonicalConvId,
                 "conversation-preview",
                 preview,
             ),
-            incrementUnread = existingEntity == null && !merged.isMine &&
+            incrementUnread = existingEntity == null && !canonicalMessage.isMine &&
                 (source == MergeSource.REALTIME || source == MergeSource.NOTIFICATION),
             mutationAtEpochMillis = mutationAt,
             allowUnarchive = source == MergeSource.OPTIMISTIC ||
                 source == MergeSource.REALTIME ||
                 source == MergeSource.NOTIFICATION,
         )
-        val conversationAfterMerge = dao.conversation(merged.accountId, merged.conversationId)
-        if (existingEntity == null && source == MergeSource.REALTIME && !merged.isMine) {
-            if (NotificationRuntimeCoordinator.isConversationActivelyViewed(merged.conversationId)) {
-                NotificationRuntimeCoordinator.notifyConversationRead(merged.conversationId)
+        val conversationAfterMerge = dao.conversation(canonicalMessage.accountId, canonicalConvId)
+        if (existingEntity == null && source == MergeSource.REALTIME && !canonicalMessage.isMine) {
+            if (NotificationRuntimeCoordinator.isConversationActivelyViewed(canonicalConvId)) {
+                NotificationRuntimeCoordinator.notifyConversationRead(canonicalConvId)
             } else if (conversationAfterMerge?.isMuted != true) {
-                NotificationRuntimeCoordinator.requestInAppChatChime(merged.conversationId)
+                NotificationRuntimeCoordinator.requestInAppChatChime(canonicalConvId)
             }
         }
         if (source != MergeSource.OPTIMISTIC && (conversationAfterMerge?.title == "کاربر" || conversationAfterMerge?.avatarUrl.isNullOrBlank())) {
-            val remoteDto = runCatching { api.conversation(merged.conversationId) }.getOrNull()
-            val refreshed = remoteDto?.toEntity(merged.accountId, cipher, now())
+            val remoteDto = runCatching { api.conversation(canonicalConvId) }.getOrNull()
+            val refreshed = remoteDto?.toEntity(canonicalMessage.accountId, cipher, now())
             if (refreshed != null) {
+                val pendingConvIds = activeLocalPendingConversationIds(canonicalMessage.accountId)
                 val safeRefreshed = mergeRemoteConversationSummary(
                     existing = conversationAfterMerge,
                     incoming = refreshed,
                     remoteDto = remoteDto,
+                    hasLocalPendingOperation = canonicalConvId in pendingConvIds || refreshed.id in pendingConvIds,
                 )
                 dao.upsertConversations(enrichMissingProfiles(listOf(safeRefreshed)))
             } else if (conversationAfterMerge != null) {
@@ -4069,7 +4446,7 @@ class OfflineFirstChatRepository(
                 val resolvedAvatar = existingEntity?.avatarUrl
                 val finalId = if (conversationType == ConversationType.PRIVATE.name && existingEntity != null && existingEntity.type == ConversationType.SECRET.name) {
                     val newId = "private_$conversationId"
-                    dao.migrateMessages(accountId, conversationId, newId)
+                    migrateMessagesWithReencryption(accountId, conversationId, newId)
                     newId
                 } else {
                     conversationId
@@ -4337,22 +4714,36 @@ class OfflineFirstChatRepository(
         )
     }
 
+    private suspend fun activeLocalPendingConversationIds(accountId: String): Set<String> =
+        (dao.pendingConversationIds(accountId) + dao.activeTransferConversationIds(accountId)).toSet()
+
+    private suspend fun markPendingFailedSafely(
+        accountId: String,
+        conversationId: String,
+        clientId: String,
+        includeTransfer: Boolean = false,
+    ) {
+        runCatching {
+            val targetId = dao.conversation(accountId, conversationId)?.id ?: conversationId
+            dao.markMessageFailed(accountId, targetId, clientId)
+            dao.markConversationLastMessageFailed(accountId, targetId, clientId)
+            if (includeTransfer) {
+                dao.markTransferFailed(accountId, clientId)
+                dao.markMessageTransferFailed(accountId, clientId)
+            }
+        }
+    }
+
     private suspend fun refreshConversationPreview(accountId: String, conversationId: String) {
         val conversation = dao.conversation(accountId, conversationId) ?: return
-        val latest = dao.messages(accountId, conversationId).firstOrNull {
-            it.deletedAtEpochMillis == null &&
-                it.messageType != "exchange_key" &&
-                it.messageType != "exchange_key_reply" &&
-                it.messageType != "security_notice" &&
-                it.messageType != "system_notice" &&
-                it.senderId != "system"
-        }
+        val latest = dao.latestSummaryMessage(accountId, conversation.id)
         val latestDomain = latest?.toDomain(cipher)
         dao.upsertConversations(
             listOf(
                 conversation.copy(
+                    lastMessageId = latest?.let { it.serverId ?: it.clientId },
                     lastMessageCiphertext = latestDomain?.inboxPreviewText()?.let { preview ->
-                        cipher.encrypt(accountId, conversationId, "conversation-preview", preview)
+                        cipher.encrypt(accountId, conversation.id, "conversation-preview", preview)
                     },
                     lastMessageAtEpochMillis = latest?.createdAtEpochMillis,
                     lastMessageType = latest?.messageType,
@@ -4531,6 +4922,7 @@ class OfflineFirstChatRepository(
         const val SUGGESTED_USERS_CONVERSATION_LIMIT = 100
         const val MAX_CONVERSATION_PAGES_PER_REFRESH = 2
         const val PAGE_SIZE_MESSAGES = 50
+        const val DEFAULT_MESSAGE_WINDOW = 80
         const val MAX_TEXT_LENGTH = 16_000
         const val MAX_REPLY_PREVIEW_LENGTH = 500
         const val MAX_GROUP_INVITED_MEMBERS = 19
@@ -4774,10 +5166,39 @@ internal fun isOtherParticipantReadReceipt(
     return cleanReader.isNotEmpty() && !cleanReader.equals(cleanAccount, ignoreCase = true)
 }
 
+internal suspend fun <T> runDurableOperation(
+    scope: CoroutineScope,
+    block: suspend () -> T,
+): T = scope.async { block() }.await()
+
+internal suspend fun <T> executeDurableMutationWithFallback(
+    onUnexpectedFailure: suspend (Throwable) -> T,
+    block: suspend () -> T,
+): T = try {
+    block()
+} catch (cancellation: CancellationException) {
+    if (currentCoroutineContext().isActive) {
+        onUnexpectedFailure(cancellation)
+    } else {
+        throw cancellation
+    }
+} catch (error: Throwable) {
+    onUnexpectedFailure(error)
+}
+
+internal suspend fun executeMarkReadOptimistically(
+    markLocalRead: suspend () -> Unit,
+    markRemoteRead: suspend () -> Unit,
+) {
+    markLocalRead()
+    markRemoteRead()
+}
+
 internal fun mergeRemoteConversationSummary(
     existing: ConversationEntity?,
     incoming: ConversationEntity,
     remoteDto: ir.coffevista.vista_native.features.chat.data.remote.ConversationDto?,
+    hasLocalPendingOperation: Boolean = false,
 ): ConversationEntity {
     if (existing == null) return incoming
     val incomingHasSender = remoteDto != null && (
@@ -4792,7 +5213,8 @@ internal fun mergeRemoteConversationSummary(
         )
     val existingAt = existing.lastMessageAtEpochMillis ?: Long.MIN_VALUE
     val incomingAt = incoming.lastMessageAtEpochMillis ?: Long.MIN_VALUE
-    val keepLocalPendingNewer = existing.lastMessageStatus == "PENDING" &&
+    val keepLocalPendingNewer = hasLocalPendingOperation &&
+        existing.lastMessageStatus == "PENDING" &&
         existing.lastMessageAtEpochMillis != null &&
         (incoming.lastMessageAtEpochMillis == null || existingAt > incomingAt)
     val sameLastMessageTimestamp = existing.lastMessageAtEpochMillis != null &&
@@ -4824,9 +5246,14 @@ internal fun mergeRemoteConversationSummary(
     val resolvedStatus = when {
         keepLocalPendingNewer -> existing.lastMessageStatus
         incomingHasDelivery -> incoming.lastMessageStatus
-        sameLastMessageTimestamp -> existing.lastMessageStatus
+        sameLastMessageTimestamp && (existing.lastMessageStatus != "PENDING" || hasLocalPendingOperation) -> existing.lastMessageStatus
         incoming.lastMessageStatus != "PENDING" -> incoming.lastMessageStatus
         else -> existing.lastMessageStatus
+    }
+    val resolvedLastMessageId = if (keepLocalPendingNewer || sameLastMessageTimestamp) {
+        existing.lastMessageId
+    } else {
+        incoming.lastMessageId
     }
 
     return incoming.copy(
@@ -4837,6 +5264,7 @@ internal fun mergeRemoteConversationSummary(
         },
         avatarUrl = incoming.avatarUrl ?: existing.avatarUrl,
         peerId = incoming.peerId ?: existing.peerId,
+        lastMessageId = resolvedLastMessageId,
         lastMessageCiphertext = resolvedLastCiphertext,
         lastMessageAtEpochMillis = resolvedLastAt,
         lastMessageType = resolvedLastType,

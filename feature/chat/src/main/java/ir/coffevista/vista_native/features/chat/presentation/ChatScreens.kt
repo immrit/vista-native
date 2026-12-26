@@ -2076,8 +2076,12 @@ fun MessageDetailScreen(
             }
     }
 
+    var replyingTo by remember { mutableStateOf<Message?>(null) }
+    var replyingAudioPinRange by remember { mutableStateOf<AudioPinRange?>(null) }
+    var editingMessage by remember { mutableStateOf<Message?>(null) }
     val maxPanelHeightDp = (screenHeightDp * 0.55f).coerceAtLeast(220f)
     LaunchedEffect(imeState, isLandscape, screenHeightDp, density) {
+        var wasImeVisible = imeState.isImeVisibleState.value
         snapshotFlow {
             Triple(
                 imeState.isImeAnimatingState.value,
@@ -2096,25 +2100,34 @@ fun MessageDetailScreen(
                     }
                 }
             }
+            if (wasImeVisible && !visible && !emojiPanelVisible) {
+                focusManager.clearFocus(force = true)
+                composerController.clearFocus(cancelPendingOpen = false)
+            }
+            wasImeVisible = visible
         }
     }
 
     val isPanelActive = emojiPanelVisible
-    BackHandler(enabled = !emojiPanelVisible && selectedMessageKeys.isEmpty()) {
+    // Back handlers are dispatched in reverse composition order. Register from
+    // lowest to highest priority so effective precedence is strictly:
+    // Selection > EmojiPanel > Edit/Reply > Exit Chat.
+    BackHandler(enabled = !emojiPanelVisible && selectedMessageKeys.isEmpty() && editingMessage == null && replyingTo == null) {
         safeBack()
+    }
+    BackHandler(enabled = editingMessage != null || replyingTo != null) {
+        editingMessage = null
+        replyingTo = null
+        replyingAudioPinRange = null
+        composerController.closeKeyboard()
     }
     BackHandler(enabled = emojiPanelVisible) {
         emojiPanelVisible = false
         composerController.closeKeyboard()
     }
-    // Back handlers are dispatched in reverse composition order. Register
-    // selection after the composer panel so Back always leaves selection
-    // before it hides any lower-priority composer surface.
     BackHandler(enabled = selectedMessageKeys.isNotEmpty()) {
         dismissMessageInteraction()
     }
-    var replyingTo by remember { mutableStateOf<Message?>(null) }
-    var replyingAudioPinRange by remember { mutableStateOf<AudioPinRange?>(null) }
     var pinPickerMessage by remember { mutableStateOf<Message?>(null) }
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -2163,7 +2176,6 @@ fun MessageDetailScreen(
             onAuthenticated()
         }
     }
-    var editingMessage by remember { mutableStateOf<Message?>(null) }
     var deletingMessage by remember { mutableStateOf<Message?>(null) }
     var deletingMessages by remember { mutableStateOf(emptyList<Message>()) }
     var forwardingMessage by remember { mutableStateOf<Message?>(null) }
@@ -2609,6 +2621,10 @@ fun MessageDetailScreen(
             .background(VistaChatPalette.backdropFallback(isDarkTheme)),
     ) {
         val unreadWindow = remember(state.messages) { unreadMessageWindow(state.messages) }
+        val effectiveTopPaddingPx = with(density) { effectiveTopPadding.toPx() }
+        val dateDividerHeightPx = with(density) {
+            (48.dp + ((configuration.fontScale - 1f).coerceAtLeast(0f) * 16f).dp).toPx()
+        }
         val floatingDateEpochMillis by remember(displayedRenderItems, listState) {
             derivedStateOf {
                 visibleMessageDateEpochMillis(
@@ -2618,20 +2634,53 @@ fun MessageDetailScreen(
                 )
             }
         }
+        val topItemHasInlineDateDivider by remember(
+            displayedRenderItems,
+            listState,
+            searchVisible,
+            effectiveTopPaddingPx,
+            dateDividerHeightPx,
+        ) {
+            derivedStateOf {
+                if (searchVisible || displayedRenderItems.isEmpty()) return@derivedStateOf false
+                val layoutInfo = listState.layoutInfo
+                var topItemInfo: androidx.compose.foundation.lazy.LazyListItemInfo? = null
+                for (i in layoutInfo.visibleItemsInfo.indices) {
+                    val candidate = layoutInfo.visibleItemsInfo[i]
+                    if (candidate.index in displayedRenderItems.indices &&
+                        (topItemInfo == null || candidate.index > topItemInfo.index)
+                    ) {
+                        topItemInfo = candidate
+                    }
+                }
+                val itemInfo = topItemInfo ?: return@derivedStateOf false
+                val renderItem = displayedRenderItems[itemInfo.index]
+                val older = displayedMessages.getOrNull(renderItem.primaryIndex + renderItem.messages.size)
+                val isDateBoundary = older == null ||
+                    !isSameLocalDay(renderItem.oldest.createdAtEpochMillis, older.createdAtEpochMillis)
+                if (!isDateBoundary) return@derivedStateOf false
+                // In reverseLayout = true, item offsets grow upward from the bottom edge
+                // after beforeContentPadding. DateDivider renders at the top edge of the item.
+                val itemTopY = layoutInfo.viewportSize.height -
+                    layoutInfo.beforeContentPadding -
+                    (itemInfo.offset + itemInfo.size)
+                itemTopY + dateDividerHeightPx >= effectiveTopPaddingPx
+            }
+        }
         var floatingDateVisible by remember(state.conversationId) { mutableStateOf(false) }
         LaunchedEffect(
             listState.isScrollInProgress,
             floatingDateEpochMillis,
+            topItemHasInlineDateDivider,
             searchVisible,
         ) {
-            if (searchVisible || floatingDateEpochMillis == null) {
+            if (searchVisible || floatingDateEpochMillis == null || topItemHasInlineDateDivider) {
                 floatingDateVisible = false
-            } else {
+            } else if (listState.isScrollInProgress) {
                 floatingDateVisible = true
-                if (!listState.isScrollInProgress) {
-                    kotlinx.coroutines.delay(2_000)
-                    floatingDateVisible = false
-                }
+            } else if (floatingDateVisible) {
+                kotlinx.coroutines.delay(2_000)
+                floatingDateVisible = false
             }
         }
         Box(modifier = Modifier.fillMaxSize().vistaGlassSource(chatGlassState)) {
@@ -3130,7 +3179,7 @@ fun MessageDetailScreen(
 
         CompositionLocalProvider(LocalVistaGlassState provides chatGlassState) {
                 FloatingMessageDateOverlay(
-                    visible = floatingDateVisible && !searchVisible,
+                    visible = floatingDateVisible && !topItemHasInlineDateDivider && !searchVisible,
                     epochMillis = floatingDateEpochMillis,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -3141,8 +3190,14 @@ fun MessageDetailScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.BottomEnd,
                 ) {
-                    val showScrollToBottom by remember {
-                        derivedStateOf { listState.firstVisibleItemIndex > 2 }
+                    val tallItemOffsetPx = with(density) { 260.dp.roundToPx() }
+                    val secondItemOffsetPx = with(density) { 48.dp.roundToPx() }
+                    val showScrollToBottom by remember(listState, tallItemOffsetPx, secondItemOffsetPx) {
+                        derivedStateOf {
+                            listState.firstVisibleItemIndex > 1 ||
+                                (listState.firstVisibleItemIndex == 1 && listState.firstVisibleItemScrollOffset > secondItemOffsetPx) ||
+                                (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > tallItemOffsetPx)
+                        }
                     }
                     val unreadBelow by remember(displayedRenderItems, unreadWindow.count) {
                         derivedStateOf {
@@ -3530,13 +3585,13 @@ fun MessageDetailScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
                     .onSizeChanged { size ->
                         val h = with(density) { size.height.toDp() }
                         if (h > 0.dp && headerHeightDp != h) {
                             headerHeightDp = h
                         }
-                    },
+                    }
+                    .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top)),
             ) {
                 if (selectedMessageKeys.isNotEmpty()) {
                     val selectedKeySet = remember(selectedMessageKeys) { selectedMessageKeys.toSet() }
@@ -4954,7 +5009,7 @@ private fun MediaAlbumBubble(
                 IconButton(
                     onClick = onToggleSelection,
                     modifier = Modifier
-                        .align(Alignment.CenterStart)
+                        .align(AbsoluteAlignment.CenterLeft)
                         .absoluteOffset(x = if (primary.isMine) (-6).dp else 0.dp)
                         .size(48.dp)
                         .testTag("media-album-selection")
@@ -4995,12 +5050,19 @@ private fun MediaAlbumBubble(
             }
             val isDark = isChatDarkTheme()
             val albumOutgoingBorder = VistaChatPalette.outgoingBubbleBorder(isDark)
+            val selectionRailPadding = if (selectionMode) {
+                if (primary.isMine) 42.dp else 48.dp
+            } else {
+                0.dp
+            }
+            val maxAlbumWidth = (screenWidth * 0.74f - if (selectionMode) 48.dp else 0.dp).coerceAtLeast(140.dp)
             val albumBaseModifier = Modifier
                 .align(
                     if (primary.isMine) AbsoluteAlignment.CenterRight
                     else AbsoluteAlignment.CenterLeft,
                 )
-                .widthIn(min = 140.dp, max = screenWidth * 0.74f)
+                .absolutePadding(left = selectionRailPadding)
+                .widthIn(min = 140.dp, max = maxAlbumWidth)
                 .fillMaxWidth()
                 .shadow(
                     elevation = 1.dp,
@@ -5625,7 +5687,10 @@ private fun MessageBubble(
             val isSingleEmoji = singleEmoji != null
             val isRichCardBubble = !isDeleted &&
                 !isSingleEmoji &&
-                (duelInvite != null || sessionAlert != null || sharedPost != null || microContract != null)
+                (duelInvite != null || sessionAlert != null || sharedPost != null || microContract != null || sprintRoom != null || sprintSummary != null)
+            val previewUrl = remember(text, isDeleted, isRichCardBubble) {
+                if (!isDeleted && !isRichCardBubble && text.isNotBlank()) extractFirstUrl(text) else null
+            }
             val isVisualMediaBubble = !isDeleted &&
                 !isSingleEmoji &&
                 !isRichCardBubble &&
@@ -5654,8 +5719,9 @@ private fun MessageBubble(
                     if (isSingleEmoji || isContractEventFrame) {
                         Modifier.wrapContentSize()
                     } else {
+                        val maxBubbleWidth = (screenWidth * 0.82f - if (selectionMode) 48.dp else 0.dp).coerceAtLeast(140.dp)
                         Modifier
-                            .widthIn(min = 60.dp, max = screenWidth * 0.82f)
+                            .widthIn(min = 60.dp, max = maxBubbleWidth)
                             .shadow(
                                 elevation = 1.dp,
                                 shape = shape,
@@ -5744,7 +5810,7 @@ private fun MessageBubble(
                     IconButton(
                         onClick = onToggleSelection,
                         modifier = Modifier
-                            .align(Alignment.CenterStart)
+                            .align(AbsoluteAlignment.CenterLeft)
                             // Rows have asymmetric physical outer padding. Offset
                             // only the outgoing row so every checkbox occupies the
                             // same fixed left rail without moving either bubble.
@@ -5783,6 +5849,11 @@ private fun MessageBubble(
                 }
                 val bubbleIsDark = isChatDarkTheme()
                 val bubbleOutgoingBorder = VistaChatPalette.outgoingBubbleBorder(bubbleIsDark)
+                val selectionRailPadding = if (selectionMode) {
+                    if (message.isMine) 42.dp else 48.dp
+                } else {
+                    0.dp
+                }
                 Column(
                     modifier = Modifier
                         // This screen is RTL, where logical End resolves to the
@@ -5796,9 +5867,7 @@ private fun MessageBubble(
                                 AbsoluteAlignment.CenterLeft
                             },
                         )
-                        // Selection is rendered in a separate fixed rail below.  Never
-                        // reserve its width inside the bubble: doing that shifts the
-                        // text and makes selected outgoing messages visibly "jump".
+                        .absolutePadding(left = selectionRailPadding)
                         .then(
                             if (isSingleEmoji || isContractEventFrame) {
                                 base
@@ -5923,7 +5992,7 @@ private fun MessageBubble(
 
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .widthIn(min = 120.dp)
                             .then(
                                 if (isVisualMediaBubble || isRichCardBubble) {
                                     Modifier.padding(start = 6.dp, top = 4.dp, end = 6.dp, bottom = 4.dp)
@@ -6291,37 +6360,88 @@ private fun MessageBubble(
                         metaFooter = metaFooter,
                     )
                 } else if (text.isNotBlank()) {
-                    ChatTextBubbleLayout(
-                        text = {
-                            VistaEmojiText(
-                                text = text,
-                                style = TextStyle(
-                                    color = if (message.isMine) Color.White else MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 16.sp,
-                                    lineHeight = 22.sp,
-                                    textDirection = messageTextDir,
-                                ),
-                                emojiSize = 20.dp,
-                                highlightQuery = searchQuery,
-                                highlightColor = if (message.isMine) {
-                                    Color.White.copy(alpha = 0.32f)
-                                } else {
-                                    VistaBrandColors.ViuBlue.copy(alpha = 0.28f)
-                                },
-                            )
-                        },
-                        footer = metaFooter,
-                        modifier = Modifier
-                            .align(AbsoluteAlignment.Right)
-                            .then(
-                                if (isVisualMediaBubble) {
-                                    Modifier.padding(start = 10.dp, end = 10.dp, bottom = 4.dp)
-                                } else {
-                                    Modifier
-                                },
+                    if (previewUrl != null) {
+                        VistaEmojiText(
+                            text = text,
+                            style = TextStyle(
+                                color = if (message.isMine) Color.White else MaterialTheme.colorScheme.onSurface,
+                                fontSize = 16.sp,
+                                lineHeight = 22.sp,
+                                textDirection = messageTextDir,
                             ),
-                        layoutDirection = if (isRtlMessage) LayoutDirection.Rtl else LayoutDirection.Ltr,
-                    )
+                            emojiSize = 20.dp,
+                            highlightQuery = searchQuery,
+                            highlightColor = if (message.isMine) {
+                                Color.White.copy(alpha = 0.32f)
+                            } else {
+                                VistaBrandColors.ViuBlue.copy(alpha = 0.28f)
+                            },
+                            modifier = Modifier
+                                .align(AbsoluteAlignment.Right)
+                                .then(
+                                    if (isVisualMediaBubble) {
+                                        Modifier.padding(start = 10.dp, end = 10.dp)
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                        )
+                        ChatLinkPreviewCard(
+                            url = previewUrl,
+                            isMine = message.isMine,
+                            modifier = Modifier
+                                .padding(top = 4.dp)
+                                .then(
+                                    if (isVisualMediaBubble) Modifier.padding(horizontal = 9.dp)
+                                    else Modifier,
+                                ),
+                        )
+                        Box(
+                            Modifier
+                                .align(AbsoluteAlignment.Right)
+                                .then(
+                                    if (isVisualMediaBubble) {
+                                        Modifier.padding(start = 10.dp, top = 2.dp, end = 10.dp, bottom = 4.dp)
+                                    } else {
+                                        Modifier.padding(top = 2.dp)
+                                    },
+                                ),
+                        ) {
+                            metaFooter()
+                        }
+                    } else {
+                        ChatTextBubbleLayout(
+                            text = {
+                                VistaEmojiText(
+                                    text = text,
+                                    style = TextStyle(
+                                        color = if (message.isMine) Color.White else MaterialTheme.colorScheme.onSurface,
+                                        fontSize = 16.sp,
+                                        lineHeight = 22.sp,
+                                        textDirection = messageTextDir,
+                                    ),
+                                    emojiSize = 20.dp,
+                                    highlightQuery = searchQuery,
+                                    highlightColor = if (message.isMine) {
+                                        Color.White.copy(alpha = 0.32f)
+                                    } else {
+                                        VistaBrandColors.ViuBlue.copy(alpha = 0.28f)
+                                    },
+                                )
+                            },
+                            footer = metaFooter,
+                            modifier = Modifier
+                                .align(AbsoluteAlignment.Right)
+                                .then(
+                                    if (isVisualMediaBubble) {
+                                        Modifier.padding(start = 10.dp, end = 10.dp, bottom = 4.dp)
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                            layoutDirection = if (isRtlMessage) LayoutDirection.Rtl else LayoutDirection.Ltr,
+                        )
+                    }
                 } else if (!drawTimeOverMedia) {
                     Box(
                         Modifier
@@ -6336,22 +6456,6 @@ private fun MessageBubble(
                     ) {
                         metaFooter()
                     }
-                }
-                val previewUrl = remember(text, duelInvite) {
-                    if (!isDeleted && duelInvite == null && text.isNotBlank()) extractFirstUrl(text) else null
-                }
-                if (previewUrl != null) {
-                    Spacer(Modifier.height(6.dp))
-                    ChatLinkPreviewCard(
-                        url = previewUrl,
-                        isMine = message.isMine,
-                        modifier = Modifier
-                            .padding(top = 4.dp)
-                            .then(
-                                if (isVisualMediaBubble || isRichCardBubble) Modifier.padding(horizontal = 9.dp)
-                                else Modifier
-                            ),
-                    )
                 }
                 MessageReactionsRow(
                     reactions = if (isDeleted) emptyMap() else message.reactions,
@@ -8300,18 +8404,28 @@ private fun ChatComposerBar(
     var composerValue by remember(conversationId) {
         mutableStateOf(TextFieldValue("", TextRange.Zero))
     }
+    var previousEditingMessage by remember(conversationId) {
+        mutableStateOf<Message?>(null)
+    }
 
     LaunchedEffect(replyingTo) {
         if (replyingTo == null) {
             onReplyBannerBoundsChanged(null)
+        } else {
+            composerController.openKeyboard()
         }
     }
 
     LaunchedEffect(editingMessage) {
-        if (editingMessage != null) {
-            val text = editingMessage.previewText()
+        val currentEditing = editingMessage
+        if (currentEditing != null) {
+            val text = currentEditing.previewText()
             composerValue = TextFieldValue(text, TextRange(text.length))
+            composerController.openKeyboard()
+        } else if (previousEditingMessage != null) {
+            composerValue = TextFieldValue("", TextRange.Zero)
         }
+        previousEditingMessage = currentEditing
     }
 
     // composerValue is a local delegated state value. Keeping these trivial
@@ -8516,6 +8630,7 @@ private fun Composer(
     val attachmentRotation = remember { Animatable(0f) }
     val composerScope = rememberCoroutineScope()
     var isVoiceActive by remember { mutableStateOf(false) }
+    var isMultiline by remember { mutableStateOf(false) }
     val isDark = isChatDarkTheme()
     val composerGlass = LocalVistaGlassState.current
     val capsuleBg = VistaChatPalette.composerCapsuleTint(isDark)
@@ -8529,13 +8644,13 @@ private fun Composer(
                 .padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 6.dp),
             contentAlignment = Alignment.CenterEnd,
         ) {
-            val isSingleLine = value.text.isBlank() || isVoiceActive
+            val expandForMultiline = isMultiline && !value.text.isBlank() && !isVoiceActive
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(
-                        if (isSingleLine) Modifier.height(46.dp)
-                        else Modifier.defaultMinSize(minHeight = 46.dp)
+                        if (!expandForMultiline) Modifier.height(46.dp)
+                        else Modifier.defaultMinSize(minHeight = 46.dp),
                     )
                     .then(
                         if (composerGlass != null) {
@@ -8569,8 +8684,8 @@ private fun Composer(
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(
-                            if (isSingleLine) Modifier.height(46.dp)
-                            else Modifier.defaultMinSize(minHeight = 46.dp)
+                            if (!expandForMultiline) Modifier.height(46.dp)
+                            else Modifier.defaultMinSize(minHeight = 46.dp),
                         ),
                     contentAlignment = Alignment.CenterEnd,
                 ) {
@@ -8606,7 +8721,10 @@ private fun Composer(
                                 .onGloballyPositioned { coords ->
                                     onInputFieldBoundsChanged(coords.boundsInRoot())
                                 }
-                                .padding(horizontal = 4.dp),
+                                .padding(
+                                    horizontal = 4.dp,
+                                    vertical = if (expandForMultiline) 8.dp else 0.dp,
+                                ),
                             contentAlignment = Alignment.CenterStart,
                         ) {
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -8620,6 +8738,7 @@ private fun Composer(
                                     modifier = Modifier.fillMaxWidth(),
                                     hint = "پیام",
                                     maxLines = 6,
+                                    onMultilineChanged = { isMultiline = it },
                                 )
                             }
                         }
@@ -8668,7 +8787,8 @@ private fun Composer(
                                 label = "composer-send-morph",
                             )
                             val sendHaptics = rememberVistaHaptics()
-                            if (isNotBlank) {
+                            val sendRotationSign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 1f else -1f
+                            if (isNotBlank || morphProgressState.value > 0.02f) {
                                 Box(
                                     modifier = Modifier
                                         .size(38.dp)
@@ -8677,13 +8797,14 @@ private fun Composer(
                                             val s = 0.72f + p * 0.28f
                                             scaleX = s
                                             scaleY = s
-                                            rotationZ = -25f * (1f - p.coerceIn(0f, 1f))
+                                            rotationZ = sendRotationSign * 25f * (1f - p.coerceIn(0f, 1f))
                                             alpha = p.coerceIn(0f, 1f)
                                         }
                                         .vistaPressScale(pressedScale = 0.92f)
                                         .clip(CircleShape)
                                         .background(MaterialTheme.colorScheme.primary)
                                         .clickable(
+                                            enabled = isNotBlank,
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = ripple(bounded = true, color = MaterialTheme.colorScheme.onPrimary),
                                         ) {

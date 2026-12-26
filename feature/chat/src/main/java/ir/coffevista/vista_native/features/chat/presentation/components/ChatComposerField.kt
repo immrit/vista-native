@@ -49,6 +49,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import ir.coffevista.vista_native.core.designsystem.component.BufferedTextTracker
 import ir.coffevista.vista_native.core.designsystem.component.VistaEmojiSpan
+import ir.coffevista.vista_native.features.chat.presentation.isChatDarkTheme
 
 /**
  * کنترلر فیلد ورودی پیام برای شکلک‌ها، صفحه‌کلید و عملکرد سریع
@@ -58,6 +59,7 @@ class ChatComposerController {
     var onDispatchBackspace: (() -> Unit)? = null
     var onRequestKeyboard: (() -> Unit)? = null
     var onHideKeyboard: (() -> Unit)? = null
+    var onClearFocus: ((Boolean) -> Unit)? = null
 
     fun insertEmoji(symbol: String) {
         onInsertEmoji?.invoke(symbol)
@@ -73,6 +75,10 @@ class ChatComposerController {
 
     fun closeKeyboard() {
         onHideKeyboard?.invoke()
+    }
+
+    fun clearFocus(cancelPendingOpen: Boolean = true) {
+        onClearFocus?.invoke(cancelPendingOpen)
     }
 }
 
@@ -90,6 +96,7 @@ fun ChatComposerField(
     focusRequester: FocusRequester? = null,
     hint: String = "پیام",
     maxLines: Int = 6,
+    onMultilineChanged: ((Boolean) -> Unit)? = null,
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     val actualFocusRequester = focusRequester ?: remember { FocusRequester() }
@@ -105,9 +112,28 @@ fun ChatComposerField(
     val latestOnFocusText = rememberUpdatedState(onFocusText)
     val latestIsEmojiPanelOpen = rememberUpdatedState(isEmojiPanelOpen)
     val latestKeyboardController = rememberUpdatedState(keyboardController)
+    val latestOnMultilineChanged = rememberUpdatedState(onMultilineChanged)
     val editTextRef = remember { arrayOfNulls<EditText>(1) }
     val isRequestingKeyboard = remember { booleanArrayOf(false) }
+    val lastReportedMultiline = remember { booleanArrayOf(false) }
+    val pendingKeyboardRunnables = remember { mutableListOf<Runnable>() }
     val textTracker = remember { BufferedTextTracker(value.text) }
+
+    fun notifyMultiline(et: EditText) {
+        val multiline = et.lineCount > 1
+        if (lastReportedMultiline[0] != multiline) {
+            lastReportedMultiline[0] = multiline
+            latestOnMultilineChanged.value?.invoke(multiline)
+        }
+    }
+
+    fun cancelPendingKeyboardRequests(et: EditText?) {
+        if (pendingKeyboardRunnables.isEmpty()) return
+        pendingKeyboardRunnables.forEach { runnable ->
+            et?.removeCallbacks(runnable)
+        }
+        pendingKeyboardRunnables.clear()
+    }
 
     fun focusEditTextAndShowIme(et: EditText) {
         if (editTextRef[0] !== et) return
@@ -192,17 +218,24 @@ fun ChatComposerField(
             if (!isRequestingKeyboard[0]) {
                 isRequestingKeyboard[0] = true
                 try {
+                    val et = editTextRef[0]
+                    // Cancel previously queued runnables so rapid taps cannot stack
+                    // and so stale focus requests cannot fire after cancellation.
+                    cancelPendingKeyboardRequests(et)
                     // Requesting focus here can synchronously trigger .onFocusChanged while
                     // emojiPanelVisible is still true during the IME transition; guard
                     // against re-entry into onFocusText -> openKeyboard().
                     actualFocusRequester.requestFocus()
                     latestKeyboardController.value?.show()
-                    val et = editTextRef[0]
                     if (et != null) {
                         focusEditTextAndShowIme(et)
-                        et.post { focusEditTextAndShowIme(et) }
+                        val immediate = Runnable { focusEditTextAndShowIme(et) }
+                        pendingKeyboardRunnables.add(immediate)
+                        et.post(immediate)
                         for (delayMs in longArrayOf(40L, 100L)) {
-                            et.postDelayed({ focusEditTextAndShowIme(et) }, delayMs)
+                            val delayed = Runnable { focusEditTextAndShowIme(et) }
+                            pendingKeyboardRunnables.add(delayed)
+                            et.postDelayed(delayed, delayMs)
                         }
                     }
                 } finally {
@@ -212,6 +245,7 @@ fun ChatComposerField(
         }
         controller.onHideKeyboard = {
             val et = editTextRef[0]
+            cancelPendingKeyboardRequests(et)
             if (et != null) {
                 val imm = et.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
                 val activity = et.context.findActivity() ?: et.rootView.context.findActivity()
@@ -226,11 +260,20 @@ fun ChatComposerField(
                 latestKeyboardController.value?.hide()
             }
         }
+        controller.onClearFocus = { cancelPendingOpen ->
+            val et = editTextRef[0]
+            if (cancelPendingOpen) {
+                cancelPendingKeyboardRequests(et)
+            }
+            et?.clearFocus()
+        }
         onDispose {
+            cancelPendingKeyboardRequests(editTextRef[0])
             controller.onInsertEmoji = null
             controller.onDispatchBackspace = null
             controller.onRequestKeyboard = null
             controller.onHideKeyboard = null
+            controller.onClearFocus = null
             editTextRef[0] = null
         }
     }
@@ -241,7 +284,7 @@ fun ChatComposerField(
     CompositionLocalProvider(
         LocalLayoutDirection provides if (isRtlParagraph) LayoutDirection.Rtl else LayoutDirection.Ltr,
     ) {
-        val isDark = isSystemInDarkTheme()
+        val isDark = isChatDarkTheme()
         val textColor = (if (isDark) androidx.compose.ui.graphics.Color(0xFFF1F5F9) else androidx.compose.ui.graphics.Color(0xFF1E2732)).toArgb()
         val hintColor = (if (isDark) androidx.compose.ui.graphics.Color(0xFF7D8B99) else androidx.compose.ui.graphics.Color(0xFF8A959E)).toArgb()
         AndroidView(
@@ -272,6 +315,9 @@ fun ChatComposerField(
                         InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
                     setSingleLine(false)
                     setMaxLines(maxLines)
+                    addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                        notifyMultiline(this)
+                    }
                     addTextChangedListener(object : TextWatcher {
                         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                         override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -288,6 +334,7 @@ fun ChatComposerField(
                                     TextRange(selStart, selEnd),
                                 ),
                             )
+                            post { if (editTextRef[0] === this@apply) notifyMultiline(this@apply) }
                         }
                     })
                 }
@@ -333,6 +380,7 @@ fun ChatComposerField(
                     } finally {
                         editText.tag = false
                     }
+                    editText.post { if (editTextRef[0] === editText) notifyMultiline(editText) }
                 } else if (currentEditText == value.text) {
                     val composingStart = BaseInputConnection.getComposingSpanStart(editText.text)
                     if (composingStart < 0) {

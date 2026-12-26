@@ -197,6 +197,18 @@ class ChatMappersTest {
         assertTrue(fallback.isLastMessageFromMe)
         assertEquals(MessageStatus.DELIVERED, fallback.lastMessageStatus)
         assertEquals("image", fallback.lastMessageType)
+
+        val omittedFlags = ConversationDto(
+            id = "delivery-omitted",
+            lastMessageText = "سلام بدون وضعیت",
+            lastMessageType = "text",
+            isLastMessageFromMe = true,
+            lastMessageIsSent = false,
+            lastMessageIsDelivered = false,
+            lastMessageIsRead = false,
+            lastMessageIsSeen = false,
+        ).toEntity("account", cipher, 12)
+        assertEquals(MessageStatus.SENT.name, omittedFlags.lastMessageStatus)
     }
 
     @Test

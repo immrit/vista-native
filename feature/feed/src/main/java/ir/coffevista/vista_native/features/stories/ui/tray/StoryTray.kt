@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -25,6 +26,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,6 +35,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,12 +55,16 @@ fun StoryTray(
     storyUsers: List<StoryUser>,
     currentUserId: String,
     currentUserAvatar: String?,
-    onOpenStoryPlayer: (userIndex: Int) -> Unit,
+    onOpenStoryPlayer: (userIndex: Int) -> Unit = {},
     onCreateStory: () -> Unit,
     modifier: Modifier = Modifier,
     isStoryUploading: Boolean = false,
     storyUploadProgress: Float = 0f,
+    onOpenStoryUser: ((userId: String) -> Unit)? = null,
 ) {
+    val anchorRegistry = LocalStoryRingAnchorRegistry.current
+    val listState = rememberLazyListState()
+
     val brandGradient = remember {
         Brush.linearGradient(
             colors = listOf(VistaBrandColors.Coral, VistaBrandColors.CoralSoft, VistaBrandColors.ViuBlue),
@@ -84,13 +93,44 @@ fun StoryTray(
         else normalizedUsers.filterNot { it.id == currentUserId }
     }
 
+    val activePlayerUserId = anchorRegistry?.activePlayerUserId
+    LaunchedEffect(activePlayerUserId, ownStoryUser?.id, otherUsers) {
+        val targetId = activePlayerUserId ?: return@LaunchedEffect
+        val targetIndex = when {
+            ownStoryUser?.id == targetId -> 0
+            else -> {
+                val idxInOthers = otherUsers.indexOfFirst { it.id == targetId }
+                if (idxInOthers >= 0) idxInOthers + 1 else -1
+            }
+        }
+        if (targetIndex >= 0) {
+            listState.scrollToItem(targetIndex)
+        }
+    }
+
+    fun dispatchOpenUser(userId: String) {
+        if (onOpenStoryUser != null) {
+            onOpenStoryUser(userId)
+        } else {
+            val normalizedIdx = normalizedUsers.indexOfFirst { it.id == userId }
+            if (normalizedIdx >= 0) onOpenStoryPlayer(normalizedIdx)
+        }
+    }
+
     LazyRow(
+        state = listState,
         modifier = modifier,
         contentPadding = PaddingValues(horizontal = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(0.dp),
         verticalAlignment = Alignment.Top,
     ) {
         item(key = "story_tray_your_story") {
+            val ownId = ownStoryUser?.id.orEmpty()
+            DisposableEffect(ownId, anchorRegistry) {
+                onDispose {
+                    if (ownId.isNotBlank()) anchorRegistry?.unregister(ownId)
+                }
+            }
             YourStoryItem(
                 ownStoryUser = ownStoryUser,
                 currentUserAvatar = currentUserAvatar,
@@ -99,11 +139,15 @@ fun StoryTray(
                 primaryGradient = primaryGradient,
                 isUploading = isStoryUploading,
                 uploadProgress = storyUploadProgress,
+                ringModifier = if (ownId.isNotBlank()) {
+                    Modifier.onGloballyPositioned { coords ->
+                        if (coords.isAttached) anchorRegistry?.register(ownId, coords.boundsInWindow())
+                    }
+                } else Modifier,
                 onOpenOwnStories = {
                     val target = ownStoryUser
                     if (target != null) {
-                        val idx = storyUsers.indexOfFirst { it.id == target.id }
-                        if (idx >= 0) onOpenStoryPlayer(idx) else onCreateStory()
+                        dispatchOpenUser(target.id)
                     } else {
                         onCreateStory()
                     }
@@ -116,15 +160,19 @@ fun StoryTray(
             items = otherUsers,
             key = { user -> "story_user_${user.id}" },
         ) { user ->
+            DisposableEffect(user.id, anchorRegistry) {
+                onDispose {
+                    anchorRegistry?.unregister(user.id)
+                }
+            }
             StoryUserItem(
                 user = user,
                 brandGradient = brandGradient,
                 closeFriendsGradient = closeFriendsGradient,
-                onClick = {
-                    storyUsers.indexOfFirst { it.id == user.id }
-                        .takeIf { it >= 0 }
-                        ?.let(onOpenStoryPlayer)
+                ringModifier = Modifier.onGloballyPositioned { coords ->
+                    if (coords.isAttached) anchorRegistry?.register(user.id, coords.boundsInWindow())
                 },
+                onClick = { dispatchOpenUser(user.id) },
             )
         }
     }
@@ -139,6 +187,7 @@ private fun YourStoryItem(
     primaryGradient: Brush,
     isUploading: Boolean = false,
     uploadProgress: Float = 0f,
+    ringModifier: Modifier = Modifier,
     onOpenOwnStories: () -> Unit,
     onAddStory: () -> Unit,
 ) {
@@ -159,7 +208,7 @@ private fun YourStoryItem(
             .clickable(enabled = !isUploading, onClick = if (hasActiveStories) onOpenOwnStories else onAddStory),
     ) {
         Box(
-            modifier = Modifier.size(74.dp),
+            modifier = ringModifier.size(74.dp),
             contentAlignment = Alignment.Center,
         ) {
             if (isUploading) {
@@ -303,6 +352,7 @@ private fun StoryUserItem(
     user: StoryUser,
     brandGradient: Brush,
     closeFriendsGradient: Brush,
+    ringModifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val hasCloseFriendsUnseen = user.stories.any {
@@ -318,7 +368,7 @@ private fun StoryUserItem(
             .clickable(onClick = onClick),
     ) {
         Box(
-            modifier = Modifier.size(74.dp),
+            modifier = ringModifier.size(74.dp),
             contentAlignment = Alignment.Center,
         ) {
             Box(

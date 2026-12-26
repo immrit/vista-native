@@ -1493,7 +1493,11 @@ class ChatScreensTest {
                                 isMine = false,
                             ),
                         ),
-                        downloads = mapOf(
+                        isInitialLoading = false,
+                        hasMore = false,
+                    ),
+                    downloadsFlow = kotlinx.coroutines.flow.MutableStateFlow(
+                        mapOf(
                             "server-doc" to DownloadTask(
                                 accountId = "account",
                                 conversationId = "conversation",
@@ -1507,8 +1511,6 @@ class ChatScreensTest {
                                 attempts = 1,
                             ),
                         ),
-                        isInitialLoading = false,
-                        hasMore = false,
                     ),
                     title = "گفتگو",
                     onBack = {},
@@ -1718,7 +1720,11 @@ class ChatScreensTest {
                     state = MessagesUiState(
                         conversationId = "conversation",
                         messages = listOf(message),
-                        downloads = mapOf(
+                        isInitialLoading = false,
+                        hasMore = false,
+                    ),
+                    downloadsFlow = kotlinx.coroutines.flow.MutableStateFlow(
+                        mapOf(
                             "download-server" to DownloadTask(
                                 accountId = "account",
                                 conversationId = "conversation",
@@ -1732,8 +1738,6 @@ class ChatScreensTest {
                                 attempts = 1,
                             ),
                         ),
-                        isInitialLoading = false,
-                        hasMore = false,
                     ),
                     title = "گفتگو",
                     onBack = {},

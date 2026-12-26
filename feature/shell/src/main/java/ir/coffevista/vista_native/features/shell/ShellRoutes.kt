@@ -7,6 +7,7 @@ object ShellRoutes {
     fun videoTrimmer(uri: String) = "video_trimmer?uri=" + java.net.URLEncoder.encode(uri, "UTF-8")
     const val VideoTrimmerRoute = "video_trimmer?uri={uri}"
     fun storyPlayer(userIndex: Int) = "story_player/$userIndex"
+    fun storyPlayerByUser(userId: String) = "story_player_user/$userId"
     const val StoryPlayerRoute = "story_player/{userIndex}"
     const val StoryCreate = "story_create"
     fun storyCreate(uri: String? = null) =

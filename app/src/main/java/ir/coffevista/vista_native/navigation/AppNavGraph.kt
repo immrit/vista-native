@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -620,6 +621,15 @@ fun VistaApp(
                     }
                 }
 
+                val storyRingAnchorRegistry = remember {
+                    ir.coffevista.vista_native.features.stories.ui.tray.StoryRingAnchorRegistry()
+                }
+                val rootStoryPlayerViewModel = hiltViewModel<StoryPlayerViewModel>()
+                val rootStoryRepo = rootStoryPlayerViewModel.repository
+
+                CompositionLocalProvider(
+                    ir.coffevista.vista_native.features.stories.ui.tray.LocalStoryRingAnchorRegistry provides storyRingAnchorRegistry,
+                ) {
                 VistaShell(
                     context = signedIn.context,
                     deepLinkRequest = shellDeepLinkRequest,
@@ -640,6 +650,16 @@ fun VistaApp(
                     },
                     onExitRequested = onExitRequested,
                     content = ShellFeatureContent(
+                        onStoryOverlayActiveChanged = { active ->
+                            if (active) {
+                                ir.coffevista.vista_native.features.feed.ui.components.FeedVideoPlaybackCoordinator.suspendForOverlay()
+                                rootStoryRepo.setPlayerOverlayActive(true)
+                            } else {
+                                ir.coffevista.vista_native.features.feed.ui.components.FeedVideoPlaybackCoordinator.resumeAfterOverlay()
+                                rootStoryRepo.setPlayerOverlayActive(false)
+                                rootStoryRepo.commitPendingViewedReorder(signedIn.context.userId)
+                            }
+                        },
                         feedRoot = { actions ->
                             var directSharePost by remember { mutableStateOf<FeedPost?>(null) }
                             val feedViewModel: FeedViewModel = hiltViewModel()
@@ -651,6 +671,7 @@ fun VistaApp(
                                 onAuthorClick = actions.onAuthorClick,
                                 onCreatePostClick = actions.onCreatePost,
                                 onOpenStoryPlayer = actions.onOpenStoryPlayer,
+                                onOpenStoryUser = actions.onOpenStoryUser,
                                 onCreateStory = { actions.onCreateStory(null) },
                                 onNotificationClick = actions.onNotifications,
                                 onAppealClick = actions.onAppeal,
@@ -723,6 +744,39 @@ fun VistaApp(
                         storyPlayer = { initialUserIndex, onClose, onOpenProfile, onOpenLink, onOpenHashtag, onOpenLocation ->
                             ir.coffevista.vista_native.features.stories.ui.player.StoryPlayerScreen(
                                 initialUserIndex = initialUserIndex,
+                                onClose = onClose,
+                                onOpenProfile = { target ->
+                                    if (StorySecurityGuard.isValidUuid(target)) {
+                                        onOpenProfile(target)
+                                    } else {
+                                        applicationScope.launch {
+                                            val searchResult = runCatching {
+                                                searchRepository.searchUsers(target.removePrefix("@").trim(), 0)
+                                            }.getOrNull()
+                                            val matchedUser = searchResult?.users?.firstOrNull {
+                                                it.username.equals(target.removePrefix("@").trim(), ignoreCase = true)
+                                            }
+                                            if (matchedUser != null) {
+                                                onOpenProfile(matchedUser.id)
+                                            }
+                                        }
+                                    }
+                                },
+                                onOpenLink = onOpenLink,
+                                onOpenHashtag = { tag ->
+                                    onClose()
+                                    onOpenHashtag(tag)
+                                },
+                                onOpenLocation = { name, lat, lon ->
+                                    onClose()
+                                    onOpenLocation(name, lat, lon)
+                                },
+                            )
+                        },
+                        storyPlayerOverlay = { initialUserId, onClose, onOpenProfile, onOpenLink, onOpenHashtag, onOpenLocation ->
+                            ir.coffevista.vista_native.features.stories.ui.player.StoryPlayerScreen(
+                                initialUserIndex = 0,
+                                initialUserId = initialUserId,
                                 onClose = onClose,
                                 onOpenProfile = { target ->
                                     if (StorySecurityGuard.isValidUuid(target)) {
@@ -1562,6 +1616,7 @@ fun VistaApp(
                         },
                     ),
                 )
+                }
             }
         }
 

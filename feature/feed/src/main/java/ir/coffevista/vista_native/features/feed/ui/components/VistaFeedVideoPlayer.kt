@@ -91,6 +91,7 @@ fun VistaFeedVideoPlayer(
     var retryCount by remember(videoUrl) { mutableIntStateOf(0) }
 
     val activePlayingUrl by FeedVideoPlaybackCoordinator.activePlayingVideoUrl.collectAsStateWithLifecycle()
+    val isSuspendedForOverlay by FeedVideoPlaybackCoordinator.isSuspendedForOverlay.collectAsStateWithLifecycle()
 
     val exoPlayer = remember(videoUrl, dataSaver) {
         val mediaSourceFactory = DefaultMediaSourceFactory(
@@ -157,6 +158,17 @@ fun VistaFeedVideoPlayer(
     LaunchedEffect(activePlayingUrl, exoPlayer) {
         if (activePlayingUrl != null && activePlayingUrl != videoUrl) {
             exoPlayer.pause()
+        }
+    }
+
+    LaunchedEffect(isSuspendedForOverlay, exoPlayer, shouldAutoPlay, hasInitiatedPlayback) {
+        if (isSuspendedForOverlay) {
+            // Stop releases the hardware MediaCodec while preserving the Compose thumbnail overlay
+            exoPlayer.pause()
+            exoPlayer.stop()
+        } else if (shouldAutoPlay && hasInitiatedPlayback) {
+            exoPlayer.prepare()
+            exoPlayer.playWhenReady = true
         }
     }
 

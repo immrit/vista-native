@@ -261,6 +261,72 @@ class MessagesViewModelBindTest {
             assertEquals(0, repo.activeConversationSubscribers)
         }
 
+    @Test
+    fun `acknowledgeVisibleUnread handles conversation unreadCount and suppresses stale msg to conv race`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val repo = BindTestRepository()
+            val convFlow = repo.conversationFlowFor("conv-unread")
+            val msgFlow = repo.messagesFlowFor("conv-unread")
+            val baseConv = Conversation(
+                accountId = "user-a",
+                id = "conv-unread",
+                type = ConversationType.PRIVATE,
+                title = "دوست",
+                avatarUrl = null,
+                peerId = "peer-u",
+                lastMessage = "سلام",
+                lastMessageAtEpochMillis = 100L,
+                unreadCount = 2,
+                isArchived = false,
+                isPinned = false,
+                isMuted = false,
+                requestStatus = null,
+            )
+            // Loaded messages are already READ, yet conversation.unreadCount > 0.
+            convFlow.value = baseConv
+            msgFlow.value = listOf(
+                Message(
+                    accountId = "user-a",
+                    conversationId = "conv-unread",
+                    clientId = "m-1",
+                    serverId = "s-1",
+                    senderId = "peer-u",
+                    content = MessageContent.Text("سلام"),
+                    createdAtEpochMillis = 100L,
+                    status = MessageStatus.READ,
+                    isMine = false,
+                ),
+            )
+            val vm = MessagesViewModel(repository = repo)
+            vm.bind("conv-unread")
+            vm.setConversationVisible("conv-unread", true)
+            advanceUntilIdle()
+            assertEquals(1, repo.markReadCalls)
+
+            // Same unread snapshot must NOT fire duplicate markRead.
+            convFlow.value = baseConv.copy(unreadCount = 2)
+            advanceUntilIdle()
+            assertEquals(1, repo.markReadCalls)
+
+            // Reset to 0 then new unread arrives in same visible session -> re-fires!
+            convFlow.value = baseConv.copy(unreadCount = 0)
+            advanceUntilIdle()
+            convFlow.value = baseConv.copy(unreadCount = 1, lastMessageAtEpochMillis = 200L)
+            advanceUntilIdle()
+            assertEquals(2, repo.markReadCalls)
+
+            // Pure signature check: stale conversation timestamp (T0 < T1) suppressed while msg: snapshot armed
+            assertEquals(
+                null,
+                MessagesViewModel.computeUnreadSignature(
+                    conversationId = "conv-unread",
+                    messages = msgFlow.value,
+                    conversation = baseConv.copy(unreadCount = 1, lastMessageAtEpochMillis = 150L),
+                    armedMsgSnapshot = "conv-unread" to 200L,
+                ),
+            )
+        }
+
     private class FakeSessionStore(var current: StoredSession?) : SessionStore {
         override fun read(): StoredSession? = current
         override fun save(payload: AuthPayload) = Unit
@@ -294,10 +360,17 @@ class MessagesViewModelBindTest {
         private val messagesByConv = mutableMapOf<String, MutableStateFlow<List<Message>>>()
         private val downloadsByConv = mutableMapOf<String, MutableStateFlow<List<DownloadTask>>>()
         private val conversationsFlow = MutableStateFlow<List<Conversation>>(emptyList())
+        private val conversationFlows = mutableMapOf<String, MutableStateFlow<Conversation?>>()
         val canonicalMap = mutableMapOf<String, Conversation>()
         var sendDeferred = false
         var startDownloadCalls = 0
+        var markReadCalls = 0
         var activeConversationSubscribers = 0
+
+        fun conversationFlowFor(convId: String): MutableStateFlow<Conversation?> =
+            conversationFlows.getOrPut(convId) {
+                MutableStateFlow(canonicalMap.values.firstOrNull { it.id == convId })
+            }
 
         fun messagesFlowFor(convId: String): MutableStateFlow<List<Message>> =
             messagesByConv.getOrPut(convId) { MutableStateFlow(emptyList()) }
@@ -330,7 +403,7 @@ class MessagesViewModelBindTest {
         override suspend fun deleteOwnProfileNote() = ChatResult.Success(Unit)
         override fun observeMessages(conversationId: String): Flow<List<Message>> = messagesFlowFor(conversationId)
         override fun observeConversation(conversationId: String): Flow<Conversation?> =
-            MutableStateFlow(canonicalMap.values.firstOrNull { it.id == conversationId })
+            conversationFlowFor(conversationId)
 
         override suspend fun refreshMessages(conversationId: String) =
             ChatResult.Success(Page(emptyList<Message>(), PaginationCursor(null), false))
@@ -379,7 +452,10 @@ class MessagesViewModelBindTest {
             return ChatResult.Failure("n/a", false)
         }
 
-        override suspend fun markRead(conversationId: String) = ChatResult.Success(Unit)
+        override suspend fun markRead(conversationId: String): ChatResult<Unit> {
+            markReadCalls++
+            return ChatResult.Success(Unit)
+        }
         override suspend fun sendTyping(conversationId: String) = ChatResult.Success(Unit)
         override suspend fun setConversationActive(conversationId: String, active: Boolean) = ChatResult.Success(Unit)
         override suspend fun toggleConversationFlag(conversationId: String, flag: String) =

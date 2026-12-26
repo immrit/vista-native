@@ -537,6 +537,129 @@ class ChatDatabaseTest {
         }
     }
 
+    @Test
+    fun migration8To9PreservesConversationsAndAddsLastMessageIdColumn() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "chat-migration-8-9.db"
+        context.deleteDatabase(name)
+        val factory = FrameworkSQLiteOpenHelperFactory()
+        val versionEight = factory.create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(name)
+                .callback(object : SupportSQLiteOpenHelper.Callback(8) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL(
+                            "CREATE TABLE chat_conversation (" +
+                                "accountId TEXT NOT NULL, id TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL, " +
+                                "avatarUrl TEXT, peerId TEXT, lastMessageCiphertext BLOB, lastMessageAtEpochMillis INTEGER, " +
+                                "unreadCount INTEGER NOT NULL, isArchived INTEGER NOT NULL, isPinned INTEGER NOT NULL, " +
+                                "isMuted INTEGER NOT NULL, requestStatus TEXT, lastSyncedAtEpochMillis INTEGER NOT NULL, " +
+                                "isMessageRequest INTEGER NOT NULL DEFAULT 0, lastMessageType TEXT, " +
+                                "lastMessageIsMine INTEGER NOT NULL DEFAULT 0, lastMessageStatus TEXT NOT NULL DEFAULT 'SENT', " +
+                                "isVerified INTEGER NOT NULL DEFAULT 0, verificationType TEXT, role TEXT, " +
+                                "initiatorUserId TEXT, sentCountWhilePending INTEGER NOT NULL DEFAULT 0, " +
+                                "maxPreAcceptMessages INTEGER NOT NULL DEFAULT 1, canSendMessage INTEGER NOT NULL DEFAULT 1, " +
+                                "lockReason TEXT, cooldownUntilEpochMillis INTEGER, PRIMARY KEY(accountId, id))",
+                        )
+                        db.execSQL(
+                            "INSERT INTO chat_conversation (accountId, id, type, title, unreadCount, isArchived, isPinned, isMuted, lastSyncedAtEpochMillis, lastMessageStatus) " +
+                                "VALUES ('account', 'conv-v8', 'PRIVATE', 'vista-ai', 0, 0, 0, 0, 100, 'PENDING')",
+                        )
+                    }
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build(),
+        )
+        versionEight.writableDatabase
+        versionEight.close()
+
+        val versionNine = factory.create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(name)
+                .callback(object : SupportSQLiteOpenHelper.Callback(9) {
+                    override fun onCreate(db: SupportSQLiteDatabase) = Unit
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {
+                        assertEquals(8, oldVersion)
+                        assertEquals(9, newVersion)
+                        ChatDatabase.MIGRATION_8_9.migrate(db)
+                    }
+                })
+                .build(),
+        )
+        try {
+            val db = versionNine.writableDatabase
+            db.query("PRAGMA table_info(chat_conversation)").use { cursor ->
+                val nameIndex = cursor.getColumnIndexOrThrow("name")
+                val columns = mutableSetOf<String>()
+                while (cursor.moveToNext()) columns += cursor.getString(nameIndex)
+                assertEquals(true, "lastMessageId" in columns)
+            }
+            db.query("SELECT id, title, lastMessageStatus, lastMessageId FROM chat_conversation").use { cursor ->
+                assertEquals(true, cursor.moveToFirst())
+                assertEquals("conv-v8", cursor.getString(0))
+                assertEquals("vista-ai", cursor.getString(1))
+                assertEquals("PENDING", cursor.getString(2))
+                assertEquals(null, cursor.getString(3))
+            }
+        } finally {
+            versionNine.close()
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun syncQueriesResolveAliasesExcludeSystemRowsAndMarkFailures() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(
+            ApplicationProvider.getApplicationContext(),
+            ChatDatabase::class.java,
+        ).allowMainThreadQueries().build()
+        try {
+            val dao = db.chatDao()
+            val conv = conversation("account-a").copy(lastMessageId = "opt-pending", lastMessageStatus = "PENDING")
+            dao.upsertConversations(listOf(conv))
+
+            // Pending message stored under canonical conversationId, pending row under peerId alias
+            dao.upsertMessage(message("opt-pending").copy(status = "PENDING", isMine = true, createdAtEpochMillis = 200))
+            dao.upsertPending(pending("account-a", "opt-pending").copy(conversationId = "peer-alias"))
+            // Failed message should be excluded from pendingConversationIds
+            dao.upsertMessage(message("opt-failed").copy(status = "FAILED", isMine = true, createdAtEpochMillis = 150))
+            dao.upsertPending(pending("account-a", "opt-failed").copy(conversationId = "other-conv"))
+            // Orphan pending (no message row) should be included via COALESCE(m.conversationId, p.conversationId)
+            dao.upsertPending(pending("account-a", "opt-orphan").copy(conversationId = "orphan-conv"))
+            val pendingIds = dao.pendingConversationIds("account-a").toSet()
+            assertEquals(setOf("conversation-a", "orphan-conv"), pendingIds)
+
+            // Active transfer alias resolves to canonical conversationId
+            dao.upsertMessage(message("tx-1").copy(status = "PENDING", isMine = true, transferState = "QUEUED", createdAtEpochMillis = 210))
+            dao.upsertTransfer(transfer("account-a", "tx-1").copy(conversationId = "peer-alias", state = "QUEUED"))
+            assertEquals(listOf("conversation-a"), dao.activeTransferConversationIds("account-a"))
+
+            // latestSummaryMessage excludes system/notice/handshake/tombstoned rows and uses COALESCE(serverId, clientId) DESC
+            dao.upsertMessage(message("sys-1").copy(senderId = "system", createdAtEpochMillis = 999))
+            dao.upsertMessage(message("hs-1").copy(messageType = "exchange_key", createdAtEpochMillis = 998))
+            dao.upsertMessage(message("tomb-1").copy(createdAtEpochMillis = 997))
+            dao.upsertTombstone(TombstoneEntity("account-a", "conversation-a", "tomb-1", 1000))
+            dao.upsertMessage(message("tie-a").copy(serverId = "s-a", createdAtEpochMillis = 500))
+            dao.upsertMessage(message("tie-b").copy(serverId = "s-b", createdAtEpochMillis = 500))
+            assertEquals("tie-b", dao.latestSummaryMessage("account-a", "conversation-a")?.clientId)
+
+            // Cipher-free failure transitions
+            dao.markMessageFailed("account-a", "conversation-a", "opt-pending")
+            dao.markConversationLastMessageFailed("account-a", "conversation-a", "opt-pending")
+            dao.markTransferFailed("account-a", "tx-1")
+            dao.markMessageTransferFailed("account-a", "tx-1")
+            assertEquals("FAILED", dao.messageByIdentity("account-a", "conversation-a", "opt-pending", null)?.status)
+            assertEquals("FAILED", dao.conversation("account-a", "conversation-a")?.lastMessageStatus)
+            assertEquals("FAILED", dao.transfer("account-a", "tx-1")?.state)
+            assertEquals("FAILED", dao.messageByIdentity("account-a", "conversation-a", "tx-1", null)?.transferState)
+            assertEquals(emptyList<String>(), dao.activeTransferConversationIds("account-a"))
+        } finally {
+            db.close()
+        }
+    }
+
     private fun conversation(accountId: String) = ConversationEntity(
         accountId = accountId,
         id = "conversation-a",

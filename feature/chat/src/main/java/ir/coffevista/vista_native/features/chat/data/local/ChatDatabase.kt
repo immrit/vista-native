@@ -46,6 +46,7 @@ data class ConversationEntity(
     val canSendMessage: Boolean = true,
     val lockReason: String? = null,
     val cooldownUntilEpochMillis: Long? = null,
+    val lastMessageId: String? = null,
 )
 
 @Entity(
@@ -329,9 +330,10 @@ interface ChatDao {
               AND (tombstone.messageId = chat_message.clientId OR tombstone.messageId = chat_message.serverId)
           )
         ORDER BY createdAtEpochMillis DESC, COALESCE(serverId, clientId) DESC
+        LIMIT :limit
         """,
     )
-    fun observeMessages(accountId: String, conversationId: String): Flow<List<MessageEntity>>
+    fun observeMessages(accountId: String, conversationId: String, limit: Int = 80): Flow<List<MessageEntity>>
 
     @Query(
         """
@@ -545,6 +547,67 @@ interface ChatDao {
     fun observeSharedMedia(accountId: String, conversationId: String): Flow<List<MessageEntity>>
 
     @Query(
+        """
+        SELECT DISTINCT COALESCE(m.conversationId, p.conversationId)
+        FROM chat_pending_operation AS p
+        LEFT JOIN chat_message AS m
+          ON m.accountId = p.accountId AND m.clientId = p.clientId
+        WHERE p.accountId = :accountId AND (m.clientId IS NULL OR m.status = 'PENDING')
+        """,
+    )
+    suspend fun pendingConversationIds(accountId: String): List<String>
+
+    @Query(
+        """
+        SELECT DISTINCT COALESCE(m.conversationId, t.conversationId)
+        FROM chat_transfer AS t
+        LEFT JOIN chat_message AS m
+          ON m.accountId = t.accountId AND m.clientId = t.clientId
+        WHERE t.accountId = :accountId AND t.state IN ('QUEUED', 'UPLOADING')
+        """,
+    )
+    suspend fun activeTransferConversationIds(accountId: String): List<String>
+
+    @Query(
+        """
+        SELECT * FROM chat_message
+        WHERE accountId = :accountId AND conversationId = :conversationId
+          AND deletedAtEpochMillis IS NULL
+          AND senderId != 'system'
+          AND LOWER(messageType) NOT IN ('exchange_key', 'exchange_key_reply', 'security_notice', 'system_notice')
+          AND NOT EXISTS (
+            SELECT 1 FROM chat_tombstone AS t
+            WHERE t.accountId = chat_message.accountId
+              AND t.conversationId = chat_message.conversationId
+              AND (t.messageId = chat_message.clientId OR t.messageId = chat_message.serverId)
+          )
+        ORDER BY createdAtEpochMillis DESC, COALESCE(serverId, clientId) DESC
+        LIMIT 1
+        """,
+    )
+    suspend fun latestSummaryMessage(accountId: String, conversationId: String): MessageEntity?
+
+    @Query(
+        "UPDATE chat_message SET status = 'FAILED' WHERE accountId = :accountId AND conversationId = :conversationId AND clientId = :clientId AND status = 'PENDING'",
+    )
+    suspend fun markMessageFailed(accountId: String, conversationId: String, clientId: String)
+
+    @Query(
+        "UPDATE chat_conversation SET lastMessageStatus = 'FAILED' WHERE accountId = :accountId AND id = :conversationId AND lastMessageId = :clientId AND lastMessageStatus = 'PENDING'",
+    )
+    suspend fun markConversationLastMessageFailed(accountId: String, conversationId: String, clientId: String)
+
+    @Query(
+        "UPDATE chat_transfer SET state = 'FAILED' WHERE accountId = :accountId AND clientId = :clientId AND state IN ('QUEUED', 'UPLOADING')",
+    )
+    suspend fun markTransferFailed(accountId: String, clientId: String)
+
+    @Query(
+        "UPDATE chat_message SET transferState = 'FAILED' WHERE accountId = :accountId AND clientId = :clientId AND transferState IN ('QUEUED', 'UPLOADING')",
+    )
+    suspend fun markMessageTransferFailed(accountId: String, clientId: String)
+
+    @Query(
         "DELETE FROM chat_message WHERE accountId = :accountId AND conversationId = :conversationId AND clientId = :clientId",
     )
     suspend fun deleteMessage(accountId: String, conversationId: String, clientId: String)
@@ -660,6 +723,9 @@ interface ChatDao {
     @Query("SELECT EXISTS(SELECT 1 FROM chat_tombstone WHERE accountId = :accountId AND conversationId = :conversationId AND messageId = :messageId)")
     suspend fun isTombstoned(accountId: String, conversationId: String, messageId: String): Boolean
 
+    @Query("SELECT messageId FROM chat_tombstone WHERE accountId = :accountId AND conversationId = :conversationId")
+    suspend fun tombstonedMessageIds(accountId: String, conversationId: String): List<String>
+
     @Query("SELECT MAX(createdAtEpochMillis) FROM chat_tombstone WHERE accountId = :accountId AND conversationId = :conversationId")
     suspend fun latestTombstoneAt(accountId: String, conversationId: String): Long?
 
@@ -675,10 +741,38 @@ interface ChatDao {
     @Query("DELETE FROM chat_conversation WHERE accountId = :accountId AND id = :conversationId")
     suspend fun deleteConversation(accountId: String, conversationId: String)
 
+    @Query("DELETE FROM chat_remote_key WHERE accountId = :accountId AND scope = :scope")
+    suspend fun deleteRemoteKey(accountId: String, scope: String)
+
+    @Query("DELETE FROM chat_pending_operation WHERE accountId = :accountId AND conversationId = :conversationId")
+    suspend fun deleteConversationPending(accountId: String, conversationId: String)
+
+    @Query("DELETE FROM chat_transfer WHERE accountId = :accountId AND conversationId = :conversationId")
+    suspend fun deleteConversationTransfers(accountId: String, conversationId: String)
+
+    @Query("DELETE FROM chat_draft WHERE accountId = :accountId AND conversationId = :conversationId")
+    suspend fun deleteConversationDraft(accountId: String, conversationId: String)
+
     @Transaction
     suspend fun deleteConversationWithMessages(accountId: String, conversationId: String) {
         deleteConversationMessages(accountId, conversationId)
+        deleteConversationPending(accountId, conversationId)
+        deleteConversationTransfers(accountId, conversationId)
+        deleteConversationDraft(accountId, conversationId)
+        deleteRemoteKey(accountId, "messages:$conversationId")
         deleteConversation(accountId, conversationId)
+    }
+
+    @Transaction
+    suspend fun migrateMessagesBatch(
+        accountId: String,
+        sourceConversationId: String,
+        migrated: List<MessageEntity>,
+    ) {
+        if (migrated.isNotEmpty()) {
+            upsertMessages(migrated)
+        }
+        deleteConversationMessages(accountId, sourceConversationId)
     }
 
     @Query("DELETE FROM chat_message WHERE accountId = :accountId")
@@ -764,6 +858,59 @@ interface ChatDao {
     }
 
     @Transaction
+    suspend fun mergeMessagesBatchAndConversation(
+        messages: List<MessageEntity>,
+        replacedClientIds: List<Pair<String, String>>,
+        fallbackConversation: ConversationEntity,
+        latestPreviewCiphertext: ByteArray?,
+        latestMessage: MessageEntity?,
+        mutationAtEpochMillis: Long,
+        latestReplacedClientId: String? = null,
+    ) {
+        val current = conversation(fallbackConversation.accountId, fallbackConversation.id)
+            ?: conversationByType(fallbackConversation.accountId, fallbackConversation.id, fallbackConversation.type)
+        val base = current ?: fallbackConversation
+        for ((convId, clientId) in replacedClientIds) {
+            deleteMessage(fallbackConversation.accountId, convId, clientId)
+            if (convId != base.id) {
+                deleteMessage(fallbackConversation.accountId, base.id, clientId)
+            }
+        }
+        if (messages.isNotEmpty()) {
+            upsertMessages(messages)
+        }
+        if (latestMessage != null && latestPreviewCiphertext != null) {
+            val latestRow = latestSummaryMessage(fallbackConversation.accountId, base.id)
+            val isLatestInConversation = latestRow != null && (
+                latestRow.clientId == latestMessage.clientId ||
+                    (latestMessage.serverId != null && latestRow.serverId == latestMessage.serverId)
+                )
+            val effectiveReplacedClientId = latestReplacedClientId
+                ?: if (isLatestInConversation) {
+                    base.lastMessageId?.takeIf { lastId -> replacedClientIds.any { it.second == lastId } }
+                } else {
+                    null
+                }
+            upsertConversations(
+                listOf(
+                    applyMessageSummaryToConversation(
+                        current = current,
+                        base = base,
+                        fallbackConversation = fallbackConversation,
+                        finalMessage = latestMessage,
+                        previewCiphertext = latestPreviewCiphertext,
+                        incrementUnread = false,
+                        mutationAtEpochMillis = mutationAtEpochMillis,
+                        allowUnarchive = false,
+                        replacedClientId = effectiveReplacedClientId,
+                        isLatestInConversation = isLatestInConversation,
+                    ),
+                ),
+            )
+        }
+    }
+
+    @Transaction
     suspend fun mergeMessageAndConversation(
         message: MessageEntity,
         replacedClientId: String?,
@@ -773,18 +920,26 @@ interface ChatDao {
         mutationAtEpochMillis: Long,
         allowUnarchive: Boolean = true,
     ) {
-        if (replacedClientId != null && replacedClientId != message.clientId) {
-            deleteMessage(message.accountId, message.conversationId, replacedClientId)
-        }
         val current = conversation(message.accountId, message.conversationId)
             ?: conversationByType(message.accountId, message.conversationId, fallbackConversation.type)
         val base = current ?: fallbackConversation
+        if (replacedClientId != null && replacedClientId != message.clientId) {
+            deleteMessage(message.accountId, base.id, replacedClientId)
+            if (message.conversationId != base.id) {
+                deleteMessage(message.accountId, message.conversationId, replacedClientId)
+            }
+        }
         val finalMessage = if (message.conversationId != base.id) {
             message.copy(conversationId = base.id)
         } else {
             message
         }
         upsertMessage(finalMessage)
+        val latestRow = latestSummaryMessage(finalMessage.accountId, base.id)
+        val isLatestInConversation = latestRow != null && (
+            latestRow.clientId == finalMessage.clientId ||
+                (finalMessage.serverId != null && latestRow.serverId == finalMessage.serverId)
+            )
         upsertConversations(
             listOf(
                 applyMessageSummaryToConversation(
@@ -796,6 +951,8 @@ interface ChatDao {
                     incrementUnread = incrementUnread,
                     mutationAtEpochMillis = mutationAtEpochMillis,
                     allowUnarchive = allowUnarchive,
+                    replacedClientId = replacedClientId,
+                    isLatestInConversation = isLatestInConversation,
                 ),
             ),
         )
@@ -834,7 +991,7 @@ interface ChatDao {
         RemoteKeyEntity::class,
         ProfileNoteEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = false,
 )
 abstract class ChatDatabase : RoomDatabase() {
@@ -929,6 +1086,12 @@ abstract class ChatDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE chat_conversation ADD COLUMN cooldownUntilEpochMillis INTEGER")
             }
         }
+
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE chat_conversation ADD COLUMN lastMessageId TEXT")
+            }
+        }
     }
 }
 
@@ -941,6 +1104,8 @@ internal fun applyMessageSummaryToConversation(
     incrementUnread: Boolean,
     mutationAtEpochMillis: Long,
     allowUnarchive: Boolean,
+    replacedClientId: String? = null,
+    isLatestInConversation: Boolean = false,
 ): ConversationEntity {
     val resolvedTitle = if (base.title.isNotBlank() && base.title != "کاربر" && base.title != "user") {
         base.title
@@ -953,28 +1118,44 @@ internal fun applyMessageSummaryToConversation(
     val existingLastMessageAt = base.lastMessageAtEpochMillis ?: Long.MIN_VALUE
     val isHandshakeFrame = finalMessage.messageType.equals("exchange_key", ignoreCase = true) ||
         finalMessage.messageType.equals("exchange_key_reply", ignoreCase = true)
+    val isSummaryEligible = !isHandshakeFrame && finalMessage.deletedAtEpochMillis == null
+    val matchesCurrentSummaryMessage = isSummaryEligible && (
+        (base.lastMessageId != null && (
+            base.lastMessageId == finalMessage.clientId ||
+                base.lastMessageId == finalMessage.serverId ||
+                (replacedClientId != null && base.lastMessageId == replacedClientId)
+            )) ||
+            (base.lastMessageId == null &&
+                base.lastMessageStatus == "PENDING" &&
+                finalMessage.isMine &&
+                finalMessage.status != "PENDING" &&
+                replacedClientId != null &&
+                isLatestInConversation)
+        )
     val shouldUpdateSummary = current == null ||
-        (!isHandshakeFrame && finalMessage.deletedAtEpochMillis == null && finalMessage.createdAtEpochMillis >= existingLastMessageAt)
+        (isSummaryEligible && (matchesCurrentSummaryMessage || finalMessage.createdAtEpochMillis >= existingLastMessageAt))
+    val populateSummaryFields = shouldUpdateSummary && isSummaryEligible
     // Never use wall-clock mutationAtEpochMillis as lastMessageAtEpochMillis:
     // opening or syncing an older conversation must not promote it to the top.
-    val nextLastMessageAt = if (shouldUpdateSummary) {
-        maxOf(finalMessage.createdAtEpochMillis, base.lastMessageAtEpochMillis ?: 0L)
-    } else {
-        base.lastMessageAtEpochMillis
+    val nextLastMessageAt = when {
+        matchesCurrentSummaryMessage -> finalMessage.createdAtEpochMillis
+        populateSummaryFields -> maxOf(finalMessage.createdAtEpochMillis, base.lastMessageAtEpochMillis ?: 0L)
+        else -> base.lastMessageAtEpochMillis
     }
     return base.copy(
         title = resolvedTitle,
         avatarUrl = resolvedAvatar,
-        lastMessageCiphertext = if (shouldUpdateSummary) previewCiphertext else base.lastMessageCiphertext,
+        lastMessageId = if (populateSummaryFields) (finalMessage.serverId ?: finalMessage.clientId) else base.lastMessageId,
+        lastMessageCiphertext = if (populateSummaryFields) previewCiphertext else base.lastMessageCiphertext,
         lastMessageAtEpochMillis = nextLastMessageAt,
-        lastMessageType = if (shouldUpdateSummary) finalMessage.messageType else base.lastMessageType,
-        lastMessageStatus = if (shouldUpdateSummary) {
+        lastMessageType = if (populateSummaryFields) finalMessage.messageType else base.lastMessageType,
+        lastMessageStatus = if (populateSummaryFields) {
             if (finalMessage.isMine) finalMessage.status else "READ"
         } else {
             base.lastMessageStatus
         },
-        lastMessageIsMine = if (shouldUpdateSummary) finalMessage.isMine else base.lastMessageIsMine,
-        isArchived = if (shouldUpdateSummary && allowUnarchive && (finalMessage.isMine || !base.isMuted)) {
+        lastMessageIsMine = if (populateSummaryFields) finalMessage.isMine else base.lastMessageIsMine,
+        isArchived = if (populateSummaryFields && allowUnarchive && (finalMessage.isMine || !base.isMuted)) {
             false
         } else {
             base.isArchived
