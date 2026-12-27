@@ -109,6 +109,39 @@ class StructuredMessageFormatterTest {
     }
 
     @Test
+    fun `story reply parser extracts story_thumbnail_url and story_caption`() {
+        val raw = """{"story_id":"st-1","story_owner_id":"u-1","story_owner_username":"ahmadesmaili","story_thumbnail_url":"https://cdn.vista.ir/thumb.jpg","story_caption":"کپشن تست"}"""
+        val parsed = StoryReplyParser.tryParse(raw, "story")
+        assertEquals("st-1", parsed?.storyId)
+        assertEquals("u-1", parsed?.storyOwnerId)
+        assertEquals("ahmadesmaili", parsed?.ownerName)
+        assertEquals("https://cdn.vista.ir/thumb.jpg", parsed?.mediaUrl)
+        assertEquals("کپشن تست", parsed?.replyText)
+        assertFalse(parsed?.isVideo == true)
+        val videoRaw = """{"story_id":"st-2","story_owner_id":"u-1","story_media_type":"video","story_thumbnail_url":"https://cdn.vista.ir/v.jpg"}"""
+        assertEquals(true, StoryReplyParser.tryParse(videoRaw, "story")?.isVideo)
+        val noCaptionReply = """{"story_id":"st-3","story_owner_id":"u-1","reply_kind":"reply"}"""
+        assertEquals(
+            "استوری",
+            StructuredMessageFormatter.formatReplyQuotePreview(
+                rawReplyContent = noCaptionReply,
+                replyToKind = "story",
+                isStoryReply = true,
+            ),
+        )
+        val truncatedVideoRaw = """{"story_id":"st-2","story_owner_id":"u-1","story_media_type":"video","story_caption":"ویدیو"""
+        assertEquals(true, StoryReplyParser.tryParse(truncatedVideoRaw, "story")?.isVideo)
+        assertEquals(
+            "کپشن تست",
+            StructuredMessageFormatter.formatReplyQuotePreview(
+                rawReplyContent = raw,
+                replyToKind = "story",
+                isStoryReply = true,
+            ),
+        )
+    }
+
+    @Test
     fun `normal user text including braces without JSON shape is preserved`() {
         val msg = baseMessage(MessageContent.Text("سلام {دوست} خوبی؟"))
         assertEquals("سلام {دوست} خوبی؟", StructuredMessageFormatter.formatBubbleText(msg))

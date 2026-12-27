@@ -89,9 +89,13 @@ class VistaFirebaseMessagingService : FirebaseMessagingService() {
                     return
                 }
 
-                // Refresh conversation previews/unread counts safely without marking messages read.
+                // Pre-sync conversation list AND target conversation messages immediately so
+                // tapping the notification opens the chat with the new message already in Room.
                 serviceScope.launch {
                     runCatching { chatRepository.refreshConversations(reset = true) }
+                    if (conversationId.isNotBlank()) {
+                        runCatching { chatRepository.reconcileNotification(data) }
+                    }
                 }
 
                 val peerId = (data["sender_id"] ?: data["peer_id"]).orEmpty()

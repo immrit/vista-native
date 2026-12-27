@@ -261,9 +261,19 @@ class StoryRepository internal constructor(
         }
     }
 
-    suspend fun replyToStory(storyId: String, message: String): Result<Unit> = withContext(ioDispatcher) {
+    suspend fun replyToStory(
+        storyId: String,
+        message: String,
+        dmMirrored: Boolean = false,
+    ): Result<Unit> = withContext(ioDispatcher) {
         try {
-            api.replyToStory(storyId, StoryReplyRequestDto(message))
+            api.replyToStory(
+                storyId,
+                StoryReplyRequestDto(
+                    message = message,
+                    metadata = if (dmMirrored) mapOf("dm_mirrored" to true) else emptyMap(),
+                ),
+            )
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)

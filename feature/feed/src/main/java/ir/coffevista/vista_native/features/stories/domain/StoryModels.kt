@@ -303,6 +303,7 @@ data class StoryReactRequestDto(
 @Serializable
 data class StoryReplyRequestDto(
     val message: String,
+    val metadata: Map<String, Boolean> = emptyMap(),
 )
 
 @Serializable

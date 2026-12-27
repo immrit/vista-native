@@ -1764,6 +1764,8 @@ fun MessageDetailRoute(
         onSetGroupAdmin = viewModel::setGroupAdmin,
         onSetGroupInviteEnabled = viewModel::setGroupInviteEnabled,
         onRegenerateGroupInvite = viewModel::regenerateGroupInvite,
+        onApproveGroupJoinRequest = viewModel::approveGroupJoinRequest,
+        onRejectGroupJoinRequest = viewModel::rejectGroupJoinRequest,
         onLeaveGroup = { complete -> viewModel.leaveGroup { left -> if (left) onBack(); complete(left) } },
         onDeleteGroup = { complete -> viewModel.deleteGroup { deleted -> if (deleted) onBack(); complete(deleted) } },
         onComposerChanged = viewModel::composerChanged,
@@ -1855,6 +1857,8 @@ fun MessageDetailScreen(
     onSetGroupAdmin: (String, Boolean) -> Unit = { _, _ -> },
     onSetGroupInviteEnabled: (Boolean) -> Unit = {},
     onRegenerateGroupInvite: () -> Unit = {},
+    onApproveGroupJoinRequest: (String) -> Unit = {},
+    onRejectGroupJoinRequest: (String) -> Unit = {},
     onLeaveGroup: ((Boolean) -> Unit) -> Unit = { complete -> complete(false) },
     onDeleteGroup: ((Boolean) -> Unit) -> Unit = { complete -> complete(false) },
     onComposerChanged: (String) -> Unit = {},
@@ -4407,6 +4411,8 @@ fun MessageDetailScreen(
                 onSetAdmin = onSetGroupAdmin,
                 onSetInviteEnabled = onSetGroupInviteEnabled,
                 onRegenerateInvite = onRegenerateGroupInvite,
+                onApproveJoinRequest = onApproveGroupJoinRequest,
+                onRejectJoinRequest = onRejectGroupJoinRequest,
                 onLeave = { terminalGroupAction = "leave" },
                 onDelete = { terminalGroupAction = "delete" },
                 onAttachmentClick = { viewedAttachment = it },
@@ -5709,7 +5715,9 @@ private fun MessageBubble(
                     AttachmentKind.UNKNOWN,
                 )
             val hasHeaderAbove = !isDeleted &&
-                (message.isForwarded || !message.replyToContent.isNullOrBlank())
+                (message.isForwarded ||
+                    !message.replyToContent.isNullOrBlank() ||
+                    message.replyToMessageId?.trim()?.startsWith("story:") == true)
             val hasFooterBelowMedia = text.isNotBlank() ||
                 (!isDeleted && message.reactions.isNotEmpty())
             val drawTimeOverMedia = isVisualMediaBubble && !hasFooterBelowMedia && !message.isForwarded
@@ -5939,7 +5947,11 @@ private fun MessageBubble(
                         )
                     }
                 }
-                if (!isDeleted && (!message.replyToContent.isNullOrBlank() || AudioPinReplyCodec.parse(message.replyToKind) != null)) {
+                if (!isDeleted &&
+                    (!message.replyToContent.isNullOrBlank() ||
+                        message.replyToMessageId?.trim()?.startsWith("story:") == true ||
+                        AudioPinReplyCodec.parse(message.replyToKind) != null)
+                ) {
                     val rawReplyTarget = message.replyToMessageId?.trim().orEmpty()
                     val replySender = message.replyToSenderName?.trim().orEmpty()
                     val replyKind = message.replyToKind?.trim().orEmpty()
@@ -5977,6 +5989,7 @@ private fun MessageBubble(
                         replyKind.equals("note", ignoreCase = true)
                     val isStoryReply = rawReplyTarget.startsWith("story:") ||
                         replySender.startsWith("استوری") ||
+                        replyKind.equals("story", ignoreCase = true) ||
                         replyKind.equals("storyReply", ignoreCase = true) ||
                         replyKind.equals("story_reply", ignoreCase = true) ||
                         StoryReplyParser.tryParse(message.replyToContent, replyKind) != null
@@ -5990,6 +6003,116 @@ private fun MessageBubble(
                         }
                     }
 
+                    if (isStoryReply) {
+                        val replyDisplayContent = remember(message.replyToContent, message.replyToKind, isStoryReply, isNoteReply) {
+                            StructuredMessageFormatter.formatReplyQuotePreview(
+                                rawReplyContent = message.replyToContent,
+                                replyToKind = message.replyToKind,
+                                isStoryReply = true,
+                                isNoteReply = false,
+                            )
+                        }
+                        val ownerLabel = remember(parsedStoryReply?.ownerName, replySender) {
+                            parsedStoryReply?.ownerName?.trim()?.takeIf(String::isNotEmpty)
+                                ?: replySender.removePrefix("استوری").trim().ifBlank { "کاربر" }
+                        }
+                        val accentColor = if (message.isMine) Color.White.copy(alpha = 0.9f)
+                            else MaterialTheme.colorScheme.primary
+                        val secondaryTextColor = if (message.isMine) Color.White.copy(alpha = 0.78f)
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        val thumbPlaceholderBg = if (message.isMine) Color.White.copy(alpha = 0.14f)
+                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+
+                        Row(
+                            modifier = Modifier
+                                .widthIn(min = 148.dp)
+                                .then(
+                                    if (isVisualMediaBubble || isRichCardBubble) {
+                                        Modifier.padding(start = 6.dp, top = 4.dp, end = 6.dp, bottom = 4.dp)
+                                    } else {
+                                        Modifier.padding(bottom = 6.dp)
+                                    },
+                                )
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (message.isMine) VistaChatPalette.outgoingNestedCardBg(bubbleIsDark)
+                                    else VistaChatPalette.incomingNestedCardBg(bubbleIsDark),
+                                )
+                                .clickable(onClick = onJumpToRepliedMessage)
+                                .padding(start = 6.dp, top = 6.dp, end = 8.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(50.dp)
+                                    .clip(RoundedCornerShape(1.5.dp))
+                                    .background(accentColor),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .width(36.dp)
+                                    .height(50.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(thumbPlaceholderBg),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (storyReplyThumbUrl != null) {
+                                    coil.compose.AsyncImage(
+                                        model = storyReplyThumbUrl,
+                                        contentDescription = "پیش‌نمایش استوری",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                    if (parsedStoryReply?.isVideo == true) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.56f)),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.PlayArrow,
+                                                contentDescription = "استوری ویدیویی",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(12.dp),
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AutoStories,
+                                        contentDescription = null,
+                                        tint = accentColor.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Column(
+                                modifier = Modifier.weight(1f, fill = false),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = "پاسخ به استوری $ownerLabel",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = accentColor,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = replyDisplayContent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = secondaryTextColor,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
+                    } else {
                     Row(
                         modifier = Modifier
                             .widthIn(min = 120.dp)
@@ -6012,26 +6135,13 @@ private fun MessageBubble(
                         Box(
                             Modifier
                                 .width(3.dp)
-                                .height(if (isNoteReply || isStoryReply) 46.dp else 40.dp)
+                                .height(if (isNoteReply) 46.dp else 40.dp)
                                 .clip(RoundedCornerShape(1.5.dp))
                                 .background(if (message.isMine) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.primary),
                         )
-                        if (isStoryReply && storyReplyThumbUrl != null) {
-                            Spacer(Modifier.width(8.dp))
-                            coil.compose.AsyncImage(
-                                model = storyReplyThumbUrl,
-                                contentDescription = "پیش‌نمایش استوری",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .width(34.dp)
-                                    .height(48.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Color.Black.copy(alpha = 0.18f)),
-                            )
-                        }
                         Spacer(Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f, fill = false)) {
-                            if (isStoryReply || isNoteReply) {
+                            if (isNoteReply) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
@@ -6044,14 +6154,14 @@ private fun MessageBubble(
                                         .padding(horizontal = 6.dp, vertical = 2.dp),
                                 ) {
                                     Icon(
-                                        imageVector = if (isStoryReply) Icons.Outlined.AutoStories else Icons.Outlined.EditNote,
+                                        imageVector = Icons.Outlined.EditNote,
                                         contentDescription = null,
                                         tint = if (message.isMine) Color.White else MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(11.dp),
                                     )
                                     Spacer(Modifier.width(3.dp))
                                     Text(
-                                        text = if (isStoryReply) "پاسخ به استوری" else "پاسخ به یادداشت",
+                                        text = "پاسخ به یادداشت",
                                         color = if (message.isMine) Color.White else MaterialTheme.colorScheme.primary,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
@@ -6059,17 +6169,17 @@ private fun MessageBubble(
                                 }
                             }
                             Text(
-                                if (isStoryReply || isNoteReply) replySender.ifBlank { "کاربر" }
+                                if (isNoteReply) replySender.ifBlank { "کاربر" }
                                 else "پاسخ به ${replySender.ifBlank { "کاربر" }}",
                                 color = if (message.isMine) Color.White.copy(alpha = 0.9f) else MaterialTheme.colorScheme.primary,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                             )
-                            val replyDisplayContent = remember(message.replyToContent, message.replyToKind, isStoryReply, isNoteReply) {
+                            val replyDisplayContent = remember(message.replyToContent, message.replyToKind, isNoteReply) {
                                 StructuredMessageFormatter.formatReplyQuotePreview(
                                     rawReplyContent = message.replyToContent,
                                     replyToKind = message.replyToKind,
-                                    isStoryReply = isStoryReply,
+                                    isStoryReply = false,
                                     isNoteReply = isNoteReply,
                                 )
                             }
@@ -6081,6 +6191,7 @@ private fun MessageBubble(
                                 fontSize = 12.sp,
                             )
                         }
+                    }
                     }
                     }
                 }
@@ -8454,6 +8565,8 @@ private fun ChatComposerBar(
                 val isNoteReply = rawReplyTarget.startsWith("note:") || existingReplySender.startsWith("یادداشت")
                 val isStoryReply = rawReplyTarget.startsWith("story:") ||
                     existingReplySender.startsWith("استوری") ||
+                    message.replyToKind.equals("story", ignoreCase = true) ||
+                    message.transportType.equals("story", ignoreCase = true) ||
                     message.transportType.equals("storyReply", ignoreCase = true) ||
                     message.transportType.equals("story_reply", ignoreCase = true) ||
                     StoryReplyParser.tryParse(rawBody, message.transportType) != null

@@ -60,4 +60,30 @@ class EmojiCatalogTest {
         val musicResults = EmojiCatalog.search("موسیقی")
         assertTrue(musicResults.contains("🪊") && musicResults.contains("🪎"))
     }
+
+    @Test
+    fun `catalog includes full telegram emoji set without blanks`() {
+        val allEmojis = EmojiCatalog.categories.flatMap { it.emojis }
+        assertTrue("Expected full Telegram catalog (>=1870), got ${allEmojis.size}", allEmojis.size >= 1870)
+        assertTrue(allEmojis.all { it.isNotBlank() })
+        assertTrue(allEmojis.contains("🤩"))
+        assertTrue(allEmojis.contains("🫠"))
+        assertTrue(allEmojis.contains("🤭"))
+        assertTrue(allEmojis.contains("🇮🇷"))
+        assertTrue(allEmojis.contains("🇿🇼"))
+    }
+
+    @Test
+    fun `skin tone variants resolve base and toned emojis to 6 telegram items`() {
+        val thumbsUp = EmojiCatalog.skinToneVariants("👍")
+        assertTrue(thumbsUp != null && thumbsUp.size == 6)
+        assertTrue(thumbsUp!!.first() == "👍")
+        assertTrue(thumbsUp.contains("👍🏽"))
+
+        val tonedLookup = EmojiCatalog.skinToneVariants("👍🏽")
+        assertTrue(tonedLookup == thumbsUp)
+
+        assertTrue(EmojiCatalog.stripSkinTone("🙏🏿") == "🙏")
+        assertTrue(EmojiCatalog.skinToneVariants("❤️") == null)
+    }
 }

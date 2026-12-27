@@ -80,6 +80,7 @@ import kotlinx.coroutines.launch
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
     private var pendingChatNotification: Map<String, String>? = null
+    private val pendingNotificationQueue = java.util.concurrent.ConcurrentLinkedQueue<Map<String, String>>()
     private var notificationReconciliationJob: Job? = null
     private var biometricUnlockRequired by mutableStateOf(false)
     private var pendingSharedContent by mutableStateOf<ir.coffevista.vista_native.share.SharedIncomingContent?>(null)
@@ -590,7 +591,10 @@ class MainActivity : FragmentActivity() {
             emptyMap()
         }
         val chatDestination = ChatNavigationContract.fromNotification(notificationData)
-        if (chatDestination != null) pendingChatNotification = notificationData
+        if (chatDestination != null) {
+            pendingChatNotification = notificationData
+            pendingNotificationQueue.offer(notificationData)
+        }
         val notificationDeepLink = notificationDeepLink(notificationData)
         deepLinkCoordinator.submit(
             rawUri = chatDestination?.let { destination ->
@@ -707,12 +711,42 @@ class MainActivity : FragmentActivity() {
 
     private fun reconcilePendingChatNotification() {
         if (authenticationStateOwner.state.value !is AuthenticationState.SignedIn) return
+        pendingChatNotification?.let { latest ->
+            if (!pendingNotificationQueue.contains(latest)) {
+                pendingNotificationQueue.offer(latest)
+            }
+        }
         if (notificationReconciliationJob?.isActive == true) return
-        val payload = pendingChatNotification ?: return
+        if (pendingNotificationQueue.isEmpty()) return
         notificationReconciliationJob = lifecycleScope.launch {
-            when (val result = chatRepository.reconcileNotification(payload)) {
-                is ChatResult.Success -> pendingChatNotification = null
-                is ChatResult.Failure -> if (!result.retryable) pendingChatNotification = null
+            while (true) {
+                val payload = pendingNotificationQueue.poll() ?: break
+                var resolved = false
+                val retryDelays = longArrayOf(0L, 450L, 1_300L)
+                for (delayMs in retryDelays) {
+                    if (delayMs > 0L) kotlinx.coroutines.delay(delayMs)
+                    if (authenticationStateOwner.state.value !is AuthenticationState.SignedIn) {
+                        pendingNotificationQueue.offer(payload)
+                        return@launch
+                    }
+                    when (val result = chatRepository.reconcileNotification(payload)) {
+                        is ChatResult.Success -> {
+                            resolved = true
+                            break
+                        }
+                        is ChatResult.Failure -> {
+                            if (!result.retryable) {
+                                resolved = true
+                                break
+                            }
+                        }
+                    }
+                }
+                if (resolved && pendingChatNotification == payload) {
+                    pendingChatNotification = null
+                } else if (!resolved) {
+                    pendingChatNotification = payload
+                }
             }
         }
     }

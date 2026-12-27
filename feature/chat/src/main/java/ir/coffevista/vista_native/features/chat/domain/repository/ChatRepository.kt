@@ -20,7 +20,10 @@ import ir.coffevista.vista_native.features.chat.domain.model.SharedPostDraft
 import ir.coffevista.vista_native.features.chat.domain.model.PresenceState
 import ir.coffevista.vista_native.features.chat.domain.model.GroupInfo
 import ir.coffevista.vista_native.features.chat.domain.model.GroupInvitePreview
+import ir.coffevista.vista_native.features.chat.domain.model.GroupJoinRequest
+import ir.coffevista.vista_native.features.chat.domain.model.GroupJoinRequestState
 import ir.coffevista.vista_native.features.chat.domain.model.GroupMember
+import ir.coffevista.vista_native.features.chat.domain.model.MyGroupJoinRequest
 import ir.coffevista.vista_native.features.chat.domain.model.DownloadTask
 import ir.coffevista.vista_native.features.chat.domain.model.DuelPreview
 import ir.coffevista.vista_native.features.chat.data.local.TransferProgressRow
@@ -95,6 +98,20 @@ interface ChatRepository {
         text: String,
     ): ChatResult<Message> = sendText(conversationId, text)
 
+    suspend fun replyToStory(
+        conversationId: String,
+        storyId: String,
+        storyOwnerId: String,
+        storyOwnerUsername: String,
+        storyOwnerAvatarUrl: String?,
+        storyThumbnailUrl: String?,
+        storyMediaType: String,
+        storyCaption: String?,
+        text: String,
+        storyCreatedAt: String? = null,
+        storyExpiresAt: String? = null,
+    ): ChatResult<Message> = sendText(conversationId, text)
+
     suspend fun createGroup(name: String, memberIds: List<String>, imageUrl: String? = null): ChatResult<Conversation> =
         ChatResult.Failure("ساخت گروه در دسترس نیست", false)
     suspend fun groupInfo(conversationId: String): ChatResult<GroupInfo> = ChatResult.Failure("اطلاعات گروه در دسترس نیست", false)
@@ -110,6 +127,19 @@ interface ChatRepository {
     suspend fun previewGroupInvite(inviteCode: String): ChatResult<GroupInvitePreview> =
         ChatResult.Failure("پیش‌نمایش گروه در دسترس نیست", false)
     suspend fun joinGroup(inviteCode: String): ChatResult<Conversation> = ChatResult.Failure("عضویت گروه در دسترس نیست", false)
+    suspend fun myGroupJoinRequests(): ChatResult<List<MyGroupJoinRequest>> = ChatResult.Success(emptyList())
+    suspend fun requestJoinGroup(conversationId: String, message: String = ""): ChatResult<GroupJoinRequestState> =
+        ChatResult.Failure("درخواست عضویت در دسترس نیست", false)
+    suspend fun cancelGroupJoinRequest(conversationId: String): ChatResult<Unit> =
+        ChatResult.Failure("لغو درخواست در دسترس نیست", false)
+    suspend fun groupJoinRequestStatus(conversationId: String): ChatResult<GroupJoinRequestState> =
+        ChatResult.Failure("وضعیت درخواست در دسترس نیست", false)
+    suspend fun groupJoinRequests(conversationId: String): ChatResult<List<GroupJoinRequest>> =
+        ChatResult.Success(emptyList())
+    suspend fun approveGroupJoinRequest(conversationId: String, userId: String): ChatResult<Unit> =
+        ChatResult.Failure("تأیید درخواست در دسترس نیست", false)
+    suspend fun rejectGroupJoinRequest(conversationId: String, userId: String): ChatResult<Unit> =
+        ChatResult.Failure("رد درخواست در دسترس نیست", false)
     suspend fun leaveGroup(conversationId: String): ChatResult<Unit> = ChatResult.Failure("ترک گروه در دسترس نیست", false)
     suspend fun deleteGroup(conversationId: String): ChatResult<Unit> = ChatResult.Failure("حذف گروه در دسترس نیست", false)
     suspend fun conversationKeys(conversationId: String): ChatResult<List<String>> =

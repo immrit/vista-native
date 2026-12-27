@@ -66,4 +66,20 @@ class ChatNavigationContractTest {
         assertEquals("current-conversation", normalized["conversation_id"])
         assertEquals("message-3", normalized["message_id"])
     }
+
+    @Test
+    fun `notification accepts chat_id and conv_id aliases`() {
+        assertEquals(
+            ChatDestination("conv-42", "msg-9"),
+            ChatNavigationContract.fromNotification(
+                mapOf("type" to "message", "chat_id" to "conv-42", "message_id" to "msg-9"),
+            ),
+        )
+        assertEquals(
+            ChatDestination("conv-77", null),
+            ChatNavigationContract.fromNotification(
+                mapOf("type" to "chat", "conv_id" to "conv-77"),
+            ),
+        )
+    }
 }

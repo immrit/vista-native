@@ -237,6 +237,43 @@ fun VistaApp(
         }
     }
 
+    suspend fun mirrorStoryReply(
+        story: ir.coffevista.vista_native.features.stories.domain.Story,
+        owner: ir.coffevista.vista_native.features.stories.domain.StoryUser,
+        message: String,
+    ): Boolean {
+        val ownerId = owner.id.trim().ifBlank { story.userId.trim() }
+        if (ownerId.isEmpty()) return false
+        val conversation = chatRepository.findConversationByPeer(ownerId, isSecret = false)
+            ?: when (val created = chatRepository.createConversation(ownerId, isSecret = false)) {
+                is ir.coffevista.vista_native.features.chat.domain.repository.ChatResult.Success -> created.value
+                is ir.coffevista.vista_native.features.chat.domain.repository.ChatResult.Failure -> return false
+            }
+        val safeThumb = StorySecurityGuard.normalizeSafeHttpUrl(story.thumbnailUrl)
+            ?: StorySecurityGuard.normalizeSafeHttpUrl(story.mediaUrl)
+                ?.takeIf { story.mediaType != ir.coffevista.vista_native.features.stories.domain.StoryMediaType.Video }
+        val result = chatRepository.replyToStory(
+            conversationId = conversation.id,
+            storyId = story.id,
+            storyOwnerId = ownerId,
+            storyOwnerUsername = owner.username,
+            storyOwnerAvatarUrl = owner.avatarUrl,
+            storyThumbnailUrl = safeThumb,
+            storyMediaType = if (story.mediaType == ir.coffevista.vista_native.features.stories.domain.StoryMediaType.Video) "video" else "image",
+            storyCaption = story.caption,
+            text = message,
+            storyCreatedAt = story.createdAt,
+            storyExpiresAt = story.expiresAt,
+        )
+        return when (result) {
+            is ir.coffevista.vista_native.features.chat.domain.repository.ChatResult.Success -> {
+                runCatching { chatRepository.refreshConversations(reset = true) }
+                true
+            }
+            is ir.coffevista.vista_native.features.chat.domain.repository.ChatResult.Failure -> false
+        }
+    }
+
     LaunchedEffect(authState, locationPrewarmService) {
         val service = locationPrewarmService ?: return@LaunchedEffect
         if (authState is AuthenticationState.SignedIn) {
@@ -745,6 +782,7 @@ fun VistaApp(
                             ir.coffevista.vista_native.features.stories.ui.player.StoryPlayerScreen(
                                 initialUserIndex = initialUserIndex,
                                 onClose = onClose,
+                                onMirrorStoryReply = ::mirrorStoryReply,
                                 onOpenProfile = { target ->
                                     if (StorySecurityGuard.isValidUuid(target)) {
                                         onOpenProfile(target)
@@ -778,6 +816,7 @@ fun VistaApp(
                                 initialUserIndex = 0,
                                 initialUserId = initialUserId,
                                 onClose = onClose,
+                                onMirrorStoryReply = ::mirrorStoryReply,
                                 onOpenProfile = { target ->
                                     if (StorySecurityGuard.isValidUuid(target)) {
                                         onOpenProfile(target)
@@ -1035,6 +1074,7 @@ fun VistaApp(
                                                 storyRepo.refreshActiveStories(signedIn.context.userId)
                                             }
                                         },
+                                        onMirrorStoryReply = ::mirrorStoryReply,
                                         onOpenProfile = { uid ->
                                             activeHighlightUser = null
                                             if (StorySecurityGuard.isValidUuid(uid)) {
@@ -1416,6 +1456,7 @@ fun VistaApp(
                                                 }
                                             }
                                         },
+                                        onMirrorStoryReply = ::mirrorStoryReply,
                                         onOpenProfile = { uid ->
                                             activeHighlightUser = null
                                             if (StorySecurityGuard.isValidUuid(uid)) {
@@ -1485,6 +1526,50 @@ fun VistaApp(
                                 onBack = actions.onBack,
                                 onOpenGroupChat = actions.onOpenGroupChat,
                                 onCreateGroup = actions.onCreateGroup,
+                                onLoadMyRequestStatuses = {
+                                    when (val res = chatRepository.myGroupJoinRequests()) {
+                                        is ir.coffevista.vista_native.features.chat.domain.repository.ChatResult.Success -> {
+                                            res.value.associate { req ->
+                                                req.conversationId to when (req.status) {
+                                                    ir.coffevista.vista_native.features.chat.domain.model.GroupJoinRequestStatus.PENDING ->
+                                                        ir.coffevista.vista_native.features.services.data.TopGroupJoinStatus.PENDING
+                                                    ir.coffevista.vista_native.features.chat.domain.model.GroupJoinRequestStatus.REJECTED ->
+                                                        ir.coffevista.vista_native.features.services.data.TopGroupJoinStatus.REJECTED
+                                                    ir.coffevista.vista_native.features.chat.domain.model.GroupJoinRequestStatus.MEMBER ->
+                                                        ir.coffevista.vista_native.features.services.data.TopGroupJoinStatus.MEMBER
+                                                    else ->
+                                                        ir.coffevista.vista_native.features.services.data.TopGroupJoinStatus.NONE
+                                                }
+                                            }
+                                        }
+                                        is ir.coffevista.vista_native.features.chat.domain.repository.ChatResult.Failure -> emptyMap()
+                                    }
+                                },
+                                onRequestJoinGroup = { groupId, note ->
+                                    when (val res = chatRepository.requestJoinGroup(groupId, note)) {
+                                        is ir.coffevista.vista_native.features.chat.domain.repository.ChatResult.Success -> {
+                                            val st = when {
+                                                res.value.alreadyMember || res.value.status == ir.coffevista.vista_native.features.chat.domain.model.GroupJoinRequestStatus.MEMBER ->
+                                                    ir.coffevista.vista_native.features.services.data.TopGroupJoinStatus.MEMBER
+                                                res.value.status == ir.coffevista.vista_native.features.chat.domain.model.GroupJoinRequestStatus.REJECTED ->
+                                                    ir.coffevista.vista_native.features.services.data.TopGroupJoinStatus.REJECTED
+                                                else ->
+                                                    ir.coffevista.vista_native.features.services.data.TopGroupJoinStatus.PENDING
+                                            }
+                                            Result.success(st)
+                                        }
+                                        is ir.coffevista.vista_native.features.chat.domain.repository.ChatResult.Failure ->
+                                            Result.failure(IllegalStateException(res.message))
+                                    }
+                                },
+                                onCancelJoinRequest = { groupId ->
+                                    when (val res = chatRepository.cancelGroupJoinRequest(groupId)) {
+                                        is ir.coffevista.vista_native.features.chat.domain.repository.ChatResult.Success ->
+                                            Result.success(Unit)
+                                        is ir.coffevista.vista_native.features.chat.domain.repository.ChatResult.Failure ->
+                                            Result.failure(IllegalStateException(res.message))
+                                    }
+                                },
                                 onPreviewInvite = { code ->
                                     when (val res = chatRepository.previewGroupInvite(code)) {
                                         is ir.coffevista.vista_native.features.chat.domain.repository.ChatResult.Success -> {

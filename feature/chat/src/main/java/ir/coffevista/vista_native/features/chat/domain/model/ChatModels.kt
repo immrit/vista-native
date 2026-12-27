@@ -133,6 +133,53 @@ data class ProfileNote(
         expiresAtEpochMillis <= nowEpochMillis
 }
 
+enum class GroupJoinRequestStatus {
+    NONE,
+    PENDING,
+    APPROVED,
+    REJECTED,
+    MEMBER;
+
+    companion object {
+        fun fromRaw(raw: String?): GroupJoinRequestStatus = when (raw?.trim()?.lowercase()) {
+            "pending" -> PENDING
+            "approved" -> APPROVED
+            "rejected" -> REJECTED
+            "member" -> MEMBER
+            else -> NONE
+        }
+    }
+}
+
+@Immutable
+data class GroupJoinRequestState(
+    val conversationId: String,
+    val status: GroupJoinRequestStatus,
+    val message: String = "",
+    val alreadyMember: Boolean = false,
+)
+
+@Immutable
+data class MyGroupJoinRequest(
+    val conversationId: String,
+    val status: GroupJoinRequestStatus,
+    val createdAtIso: String? = null,
+)
+
+@Immutable
+data class GroupJoinRequest(
+    val conversationId: String,
+    val userId: String,
+    val username: String,
+    val avatarUrl: String?,
+    val message: String,
+    val status: GroupJoinRequestStatus,
+    val createdAtIso: String? = null,
+) {
+    val displayName: String
+        get() = username.trim().takeIf(String::isNotEmpty) ?: "کاربر ویستا"
+}
+
 @Immutable
 data class GroupInvitePreview(
     val id: String,

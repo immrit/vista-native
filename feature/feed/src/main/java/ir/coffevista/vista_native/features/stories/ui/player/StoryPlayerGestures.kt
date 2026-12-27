@@ -7,9 +7,9 @@ import ir.coffevista.vista_native.features.stories.ui.canvas.StoryHitTest
 import ir.coffevista.vista_native.features.stories.ui.canvas.resolvedTransform
 
 /**
- * Locked Persian RTL tap navigation mapping for the story viewer:
- * - Left 68% (`tapX < stageWidth * 0.68f`) = [StoryTapAction.Next]
- * - Right 32% (`tapX >= stageWidth * 0.68f`) = [StoryTapAction.Previous]
+ * Standard tap navigation mapping for the story viewer (matching Instagram & Telegram):
+ * - Left 32% (`tapX < stageWidth * 0.32f`) = [StoryTapAction.Previous]
+ * - Right 68% (`tapX >= stageWidth * 0.32f`) = [StoryTapAction.Next]
  */
 enum class StoryTapAction {
     Next,
@@ -26,19 +26,22 @@ enum class DismissTransitionMode {
 }
 
 internal object StoryPlayerGestures {
-    const val RTL_NEXT_SPLIT_FRACTION = 0.68f
+    const val PREVIOUS_ZONE_FRACTION = 0.32f
     const val DISMISS_DRAG_THRESHOLD_DP = 140f
     const val DISMISS_VELOCITY_THRESHOLD_DP_PER_SEC = 900f
     const val HOLD_PAUSE_THRESHOLD_MS = 200L
 
-    fun resolveRtlTapAction(tapX: Float, stageWidth: Float): StoryTapAction {
+    fun resolveTapAction(tapX: Float, stageWidth: Float): StoryTapAction {
         if (stageWidth <= 0f) return StoryTapAction.Next
-        return if (tapX < stageWidth * RTL_NEXT_SPLIT_FRACTION) {
-            StoryTapAction.Next
-        } else {
+        return if (tapX < stageWidth * PREVIOUS_ZONE_FRACTION) {
             StoryTapAction.Previous
+        } else {
+            StoryTapAction.Next
         }
     }
+
+    fun resolveRtlTapAction(tapX: Float, stageWidth: Float): StoryTapAction =
+        resolveTapAction(tapX = tapX, stageWidth = stageWidth)
 
     fun shouldCommitDragDismiss(offsetYDp: Float, velocityYDpPerSec: Float): Boolean =
         offsetYDp > DISMISS_DRAG_THRESHOLD_DP || velocityYDpPerSec > DISMISS_VELOCITY_THRESHOLD_DP_PER_SEC

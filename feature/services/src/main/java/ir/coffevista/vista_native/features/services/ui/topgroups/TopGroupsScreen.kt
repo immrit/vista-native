@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
@@ -120,6 +121,7 @@ import ir.coffevista.vista_native.core.designsystem.theme.vistaColors
 import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
 import ir.coffevista.vista_native.features.services.data.ServicesRepository
 import ir.coffevista.vista_native.features.services.data.TopGroup
+import ir.coffevista.vista_native.features.services.data.TopGroupJoinStatus
 import ir.coffevista.vista_native.features.services.data.TopGroupPreview
 import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
@@ -218,6 +220,13 @@ fun TopGroupsScreen(
     onOpenGroupChat: (conversationId: String, title: String) -> Unit,
     memberGroupIds: Set<String> = emptySet(),
     onCreateGroup: () -> Unit = {},
+    onLoadMyRequestStatuses: suspend () -> Map<String, TopGroupJoinStatus> = { emptyMap() },
+    onRequestJoinGroup: suspend (groupId: String, message: String) -> Result<TopGroupJoinStatus> = { _, _ ->
+        Result.failure(IllegalStateException("ارسال درخواست عضویت در دسترس نیست"))
+    },
+    onCancelJoinRequest: suspend (groupId: String) -> Result<Unit> = {
+        Result.failure(IllegalStateException("لغو درخواست عضویت در دسترس نیست"))
+    },
     onPreviewInvite: suspend (inviteCode: String) -> Result<TopGroupPreview> = {
         Result.failure(IllegalStateException("پیش‌نمایش گروه در دسترس نیست"))
     },
@@ -232,6 +241,7 @@ fun TopGroupsScreen(
     var loadAttempt by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(GroupFilter.ALL) }
+    var requestStatuses by remember { mutableStateOf<Map<String, TopGroupJoinStatus>>(emptyMap()) }
 
     var selectedGroupSheet by remember { mutableStateOf<Pair<TopGroup, Int>?>(null) }
     var showInviteLinkSheet by remember { mutableStateOf(false) }
@@ -242,6 +252,14 @@ fun TopGroupsScreen(
                 isRefreshing = true
             } else {
                 state = TopGroupsUiState.Loading
+            }
+            val statusesJob = launch {
+                runCatching { onLoadMyRequestStatuses() }
+                    .onSuccess { fetched ->
+                        if (fetched.isNotEmpty() || pullToRefresh) {
+                            requestStatuses = fetched
+                        }
+                    }
             }
             runCatching {
                 repository.getTopGroups()
@@ -254,6 +272,7 @@ fun TopGroupsScreen(
                 }
                 isRefreshing = false
             }
+            statusesJob.join()
         }
     }
 
@@ -438,6 +457,7 @@ fun TopGroupsScreen(
                                     TopThreePodium(
                                         groups = podiumGroups,
                                         memberGroupIds = memberGroupIds,
+                                        requestStatuses = requestStatuses,
                                         isDark = isDark,
                                         onGroupClick = { group, idx -> handleGroupClick(group, idx) },
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -492,10 +512,12 @@ fun TopGroupsScreen(
                                     key = { _, group -> group.id },
                                 ) { _, group ->
                                     val originalRank = rankById[group.id] ?: 0
+                                    val joinStatus = if (group.id in memberGroupIds) TopGroupJoinStatus.MEMBER
+                                    else requestStatuses[group.id] ?: TopGroupJoinStatus.NONE
                                     ModernGroupRowCard(
                                         group = group,
                                         rankIndex = originalRank,
-                                        isMember = group.id in memberGroupIds,
+                                        joinStatus = joinStatus,
                                         isDark = isDark,
                                         onClick = { handleGroupClick(group, originalRank) },
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp),
@@ -517,14 +539,24 @@ fun TopGroupsScreen(
     }
 
     selectedGroupSheet?.let { (group, rankIndex) ->
+        val currentStatus = if (group.id in memberGroupIds) TopGroupJoinStatus.MEMBER
+        else requestStatuses[group.id] ?: TopGroupJoinStatus.NONE
         GroupPreviewBottomSheet(
             group = group,
             rankIndex = rankIndex,
-            isLocallyMember = group.id in memberGroupIds,
+            initialStatus = currentStatus,
             isDark = isDark,
             onDismiss = { selectedGroupSheet = null },
-            onPreviewInvite = onPreviewInvite,
-            onJoinByInvite = onJoinByInvite,
+            onRequestJoin = { note ->
+                onRequestJoinGroup(group.id, note).onSuccess { newStatus ->
+                    requestStatuses = requestStatuses + (group.id to newStatus)
+                }
+            },
+            onCancelRequest = {
+                onCancelJoinRequest(group.id).onSuccess {
+                    requestStatuses = requestStatuses - group.id
+                }
+            },
             onOpenGroupChat = { conversationId, title ->
                 selectedGroupSheet = null
                 onOpenGroupChat(conversationId, title)
@@ -941,10 +973,15 @@ private fun ListSectionHeader(
 private fun TopThreePodium(
     groups: List<TopGroup>,
     memberGroupIds: Set<String>,
+    requestStatuses: Map<String, TopGroupJoinStatus>,
     isDark: Boolean,
     onGroupClick: (TopGroup, Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    fun statusFor(group: TopGroup): TopGroupJoinStatus =
+        if (group.id in memberGroupIds) TopGroupJoinStatus.MEMBER
+        else requestStatuses[group.id] ?: TopGroupJoinStatus.NONE
+
     // Visual order in RTL: #2 (right), #1 (center elevated), #3 (left)
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -954,7 +991,7 @@ private fun TopThreePodium(
         PodiumTile(
             group = groups[1],
             rankIndex = 1,
-            isMember = groups[1].id in memberGroupIds,
+            joinStatus = statusFor(groups[1]),
             isDark = isDark,
             avatarSize = 54.dp,
             onClick = { onGroupClick(groups[1], 1) },
@@ -963,7 +1000,7 @@ private fun TopThreePodium(
         PodiumTile(
             group = groups[0],
             rankIndex = 0,
-            isMember = groups[0].id in memberGroupIds,
+            joinStatus = statusFor(groups[0]),
             isDark = isDark,
             avatarSize = 66.dp,
             onClick = { onGroupClick(groups[0], 0) },
@@ -972,7 +1009,7 @@ private fun TopThreePodium(
         PodiumTile(
             group = groups[2],
             rankIndex = 2,
-            isMember = groups[2].id in memberGroupIds,
+            joinStatus = statusFor(groups[2]),
             isDark = isDark,
             avatarSize = 50.dp,
             onClick = { onGroupClick(groups[2], 2) },
@@ -985,7 +1022,7 @@ private fun TopThreePodium(
 private fun PodiumTile(
     group: TopGroup,
     rankIndex: Int,
-    isMember: Boolean,
+    joinStatus: TopGroupJoinStatus,
     isDark: Boolean,
     avatarSize: Dp,
     onClick: () -> Unit,
@@ -1085,12 +1122,22 @@ private fun PodiumTile(
             }
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = if (isMember) "عضو هستید" else "${group.memberCount.toFaDigits()} عضو",
+                text = when (joinStatus) {
+                    TopGroupJoinStatus.MEMBER -> "عضو هستید"
+                    TopGroupJoinStatus.PENDING -> "در انتظار تأیید"
+                    else -> "${group.memberCount.toFaDigits()} عضو"
+                },
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = VistaFontFamily,
                     fontSize = 10.5.sp,
-                    color = if (isMember) MaterialTheme.vistaColors.viuBlue else MaterialTheme.vistaColors.contentSecondary,
-                    fontWeight = if (isMember) FontWeight.SemiBold else FontWeight.Normal,
+                    color = when (joinStatus) {
+                        TopGroupJoinStatus.MEMBER -> MaterialTheme.vistaColors.success
+                        TopGroupJoinStatus.PENDING -> if (isDark) GoldAccent else Color(0xFFB47800)
+                        else -> MaterialTheme.vistaColors.contentSecondary
+                    },
+                    fontWeight = if (joinStatus == TopGroupJoinStatus.MEMBER || joinStatus == TopGroupJoinStatus.PENDING) {
+                        FontWeight.SemiBold
+                    } else FontWeight.Normal,
                 ),
             )
         }
@@ -1101,7 +1148,7 @@ private fun PodiumTile(
 private fun ModernGroupRowCard(
     group: TopGroup,
     rankIndex: Int,
-    isMember: Boolean,
+    joinStatus: TopGroupJoinStatus,
     isDark: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1244,34 +1291,51 @@ private fun ModernGroupRowCard(
             Spacer(modifier = Modifier.width(8.dp))
 
             // Action indicator
+            val pillLabel = when (joinStatus) {
+                TopGroupJoinStatus.MEMBER -> "باز کردن"
+                TopGroupJoinStatus.PENDING -> "در انتظار"
+                TopGroupJoinStatus.REJECTED -> "درخواست مجدد"
+                TopGroupJoinStatus.NONE -> "درخواست"
+            }
+            val pillColor = when (joinStatus) {
+                TopGroupJoinStatus.MEMBER -> MaterialTheme.vistaColors.success
+                TopGroupJoinStatus.PENDING -> if (isDark) GoldAccent else Color(0xFFB47800)
+                else -> accent
+            }
             Surface(
                 shape = CircleShape,
-                color = if (isMember) {
-                    MaterialTheme.vistaColors.success.copy(alpha = if (isDark) 0.16f else 0.12f)
-                } else {
-                    accent.copy(alpha = if (isDark) 0.16f else 0.11f)
-                },
+                color = pillColor.copy(alpha = if (isDark) 0.16f else 0.11f),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
+                    if (joinStatus == TopGroupJoinStatus.PENDING) {
+                        Icon(
+                            imageVector = Icons.Rounded.HourglassTop,
+                            contentDescription = null,
+                            tint = pillColor,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
                     Text(
-                        text = if (isMember) "باز کردن" else "عضویت",
+                        text = pillLabel,
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = VistaFontFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.sp,
-                            color = if (isMember) MaterialTheme.vistaColors.success else accent,
+                            color = pillColor,
                         ),
                     )
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                        contentDescription = null,
-                        tint = if (isMember) MaterialTheme.vistaColors.success else accent,
-                        modifier = Modifier.size(14.dp),
-                    )
+                    if (joinStatus != TopGroupJoinStatus.PENDING) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                            contentDescription = null,
+                            tint = pillColor,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
                 }
             }
         }
@@ -1415,59 +1479,27 @@ private fun ScoringHintCard(
 private fun GroupPreviewBottomSheet(
     group: TopGroup,
     rankIndex: Int,
-    isLocallyMember: Boolean,
+    initialStatus: TopGroupJoinStatus,
     isDark: Boolean,
     onDismiss: () -> Unit,
-    onPreviewInvite: suspend (inviteCode: String) -> Result<TopGroupPreview>,
-    onJoinByInvite: suspend (inviteCode: String) -> Result<Pair<String, String>>,
+    onRequestJoin: suspend (message: String) -> Result<TopGroupJoinStatus>,
+    onCancelRequest: suspend () -> Result<Unit>,
     onOpenGroupChat: (conversationId: String, title: String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val clipboard = LocalClipboardManager.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val accent = MaterialTheme.vistaColors.viuBlue
     val rankColor = rankColorFor(rankIndex, MaterialTheme.vistaColors.contentSecondary)
 
-    var activeInviteCode by remember(group.id) { mutableStateOf(group.inviteCode.orEmpty()) }
-    var manualInviteInput by remember(group.id) { mutableStateOf("") }
-    var preview by remember(group.id) { mutableStateOf<TopGroupPreview?>(null) }
-    var isLoadingPreview by remember(group.id) { mutableStateOf(false) }
-    var isJoining by remember(group.id) { mutableStateOf(false) }
+    var status by remember(group.id, initialStatus) { mutableStateOf(initialStatus) }
+    var requestNote by remember(group.id) { mutableStateOf("") }
+    var isSubmitting by remember(group.id) { mutableStateOf(false) }
     var errorMessage by remember(group.id) { mutableStateOf<String?>(null) }
 
-    val loadPreview: (String) -> Unit = { rawCode ->
-        val cleaned = rawCode.trim()
-        if (cleaned.isNotEmpty()) {
-            scope.launch {
-                isLoadingPreview = true
-                errorMessage = null
-                onPreviewInvite(cleaned)
-                    .onSuccess { fetched ->
-                        preview = fetched
-                        activeInviteCode = cleaned
-                    }
-                    .onFailure { err ->
-                        errorMessage = err.toSafeUserError("لینک دعوت معتبر نیست یا غیرفعال شده است")
-                    }
-                isLoadingPreview = false
-            }
-        }
-    }
-
-    LaunchedEffect(group.id, group.inviteCode) {
-        val code = group.inviteCode?.trim().orEmpty()
-        if (code.isNotEmpty()) {
-            loadPreview(code)
-        }
-    }
-
-    val effectiveName = preview?.name?.takeIf(String::isNotBlank) ?: group.name.ifBlank { "گروه" }
-    val effectiveImage = preview?.imageUrl ?: group.image
-    val effectiveMembers = preview?.memberCount ?: group.memberCount
-    val effectiveMaxMembers = preview?.maxMembers?.takeIf { it > 0 } ?: group.maxMembers
-    val effectiveIsMember = isLocallyMember || preview?.isMember == true
-    val effectiveIsFull = preview?.isFull == true
-    val effectiveInviteEnabled = preview?.inviteEnabled ?: true
+    val effectiveName = group.name.ifBlank { "گروه" }
+    val effectiveMembers = group.memberCount
+    val effectiveMaxMembers = group.maxMembers
+    val effectiveIsFull = effectiveMaxMembers > 0 && effectiveMembers >= effectiveMaxMembers
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1495,7 +1527,7 @@ private fun GroupPreviewBottomSheet(
                         GroupAvatar(
                             id = group.id,
                             name = effectiveName,
-                            imageUrl = effectiveImage,
+                            imageUrl = group.image,
                             size = 76.dp,
                         )
                     }
@@ -1633,12 +1665,12 @@ private fun GroupPreviewBottomSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
-                when {
-                    effectiveIsMember -> {
+                when (status) {
+                    TopGroupJoinStatus.MEMBER -> {
                         Button(
-                            onClick = { onOpenGroupChat(preview?.id ?: group.id, effectiveName) },
+                            onClick = { onOpenGroupChat(group.id, effectiveName) },
                             shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = accent,
@@ -1658,73 +1690,41 @@ private fun GroupPreviewBottomSheet(
                         }
                     }
 
-                    isLoadingPreview -> {
-                        Box(
-                            modifier = Modifier.fillMaxWidth().height(50.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(24.dp),
-                                strokeWidth = 2.5.dp,
-                                color = accent,
-                            )
-                        }
-                    }
-
-                    activeInviteCode.isNotBlank() && !effectiveInviteEnabled -> {
+                    TopGroupJoinStatus.PENDING -> {
                         StatusBanner(
-                            icon = Icons.Rounded.Lock,
-                            text = "لینک دعوت این گروه فعلاً غیرفعال است.",
-                            color = MaterialTheme.vistaColors.warning,
+                            icon = Icons.Rounded.HourglassTop,
+                            text = "درخواست عضویت شما ثبت شده و در انتظار تأیید مدیران یا ناظران گروه است.",
+                            color = if (isDark) GoldAccent else Color(0xFFB47800),
                         )
-                    }
-
-                    activeInviteCode.isNotBlank() && effectiveIsFull -> {
-                        StatusBanner(
-                            icon = Icons.Rounded.Groups,
-                            text = "ظرفیت این گروه در حال حاضر تکمیل شده است.",
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-
-                    activeInviteCode.isNotBlank() -> {
-                        Button(
+                        Spacer(modifier = Modifier.height(12.dp))
+                        OutlinedButton(
                             onClick = {
                                 scope.launch {
-                                    isJoining = true
+                                    isSubmitting = true
                                     errorMessage = null
-                                    onJoinByInvite(activeInviteCode)
-                                        .onSuccess { (conversationId, title) ->
-                                            onOpenGroupChat(
-                                                conversationId,
-                                                title.ifBlank { effectiveName },
-                                            )
-                                        }
+                                    onCancelRequest()
+                                        .onSuccess { status = TopGroupJoinStatus.NONE }
                                         .onFailure { err ->
-                                            errorMessage = err.toSafeUserError("عضویت در گروه انجام نشد")
+                                            errorMessage = err.toSafeUserError("لغو درخواست انجام نشد")
                                         }
-                                    isJoining = false
+                                    isSubmitting = false
                                 }
                             },
-                            enabled = !isJoining,
+                            enabled = !isSubmitting,
                             shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = accent,
-                                contentColor = MaterialTheme.vistaColors.onViuBlue,
-                            ),
-                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
                         ) {
-                            if (isJoining) {
+                            if (isSubmitting) {
                                 CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(18.dp),
                                     strokeWidth = 2.dp,
-                                    color = MaterialTheme.vistaColors.onViuBlue,
+                                    color = MaterialTheme.colorScheme.error,
                                 )
                             } else {
-                                Icon(Icons.Rounded.GroupAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "عضویت در گروه",
+                                    text = "لغو درخواست عضویت",
                                     style = MaterialTheme.typography.titleSmall.copy(
                                         fontFamily = VistaFontFamily,
                                         fontWeight = FontWeight.Bold,
@@ -1734,47 +1734,97 @@ private fun GroupPreviewBottomSheet(
                         }
                     }
 
-                    else -> {
-                        // Server list did not include invite_code yet — show clear guidance + invite input
-                        StatusBanner(
-                            icon = Icons.Rounded.Link,
-                            text = "برای پیوستن به این گروه، کد یا لینک دعوت آن را وارد کنید تا پیش‌نمایش زنده بررسی شود.",
-                            color = accent,
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        InviteInputField(
-                            value = manualInviteInput,
-                            onValueChange = {
-                                manualInviteInput = it
-                                errorMessage = null
-                            },
-                            onPaste = {
-                                val pasted = clipboard.getText()?.text.orEmpty()
-                                if (pasted.isNotBlank()) {
-                                    manualInviteInput = pasted
-                                    errorMessage = null
-                                }
-                            },
-                            onSubmit = { loadPreview(manualInviteInput) },
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Button(
-                            onClick = { loadPreview(manualInviteInput) },
-                            enabled = manualInviteInput.trim().isNotEmpty(),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = accent,
-                                contentColor = MaterialTheme.vistaColors.onViuBlue,
-                            ),
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
-                        ) {
-                            Text(
-                                text = "بررسی و عضویت",
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontFamily = VistaFontFamily,
-                                    fontWeight = FontWeight.Bold,
+                    TopGroupJoinStatus.NONE, TopGroupJoinStatus.REJECTED -> {
+                        if (effectiveIsFull) {
+                            StatusBanner(
+                                icon = Icons.Rounded.Groups,
+                                text = "ظرفیت این گروه در حال حاضر تکمیل شده است.",
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        } else {
+                            if (status == TopGroupJoinStatus.REJECTED) {
+                                StatusBanner(
+                                    icon = Icons.Rounded.Info,
+                                    text = "درخواست قبلی شما توسط مدیران گروه رد شده است. در صورت تمایل می‌توانید دوباره درخواست ارسال کنید.",
+                                    color = MaterialTheme.vistaColors.warning,
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                            } else {
+                                StatusBanner(
+                                    icon = Icons.Rounded.Info,
+                                    text = "پس از ارسال درخواست، مدیران یا ناظران گروه آن را بررسی و تأیید می‌کنند.",
+                                    color = accent,
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                            }
+
+                            OutlinedTextField(
+                                value = requestNote,
+                                onValueChange = { if (it.length <= 200) requestNote = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                minLines = 2,
+                                maxLines = 3,
+                                shape = RoundedCornerShape(14.dp),
+                                placeholder = {
+                                    Text(
+                                        text = "یادداشت اختیاری برای مدیر گروه...",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = VistaFontFamily,
+                                            color = MaterialTheme.vistaColors.contentSecondary.copy(alpha = 0.72f),
+                                        ),
+                                    )
+                                },
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = accent,
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
                                 ),
                             )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        isSubmitting = true
+                                        errorMessage = null
+                                        onRequestJoin(requestNote.trim())
+                                            .onSuccess { newStatus ->
+                                                if (newStatus == TopGroupJoinStatus.MEMBER) {
+                                                    onOpenGroupChat(group.id, effectiveName)
+                                                } else {
+                                                    status = newStatus
+                                                }
+                                            }
+                                            .onFailure { err ->
+                                                errorMessage = err.toSafeUserError("ارسال درخواست عضویت انجام نشد")
+                                            }
+                                        isSubmitting = false
+                                    }
+                                },
+                                enabled = !isSubmitting,
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = accent,
+                                    contentColor = MaterialTheme.vistaColors.onViuBlue,
+                                ),
+                                modifier = Modifier.fillMaxWidth().height(50.dp),
+                            ) {
+                                if (isSubmitting) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.vistaColors.onViuBlue,
+                                    )
+                                } else {
+                                    Icon(Icons.Rounded.GroupAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (status == TopGroupJoinStatus.REJECTED) "ارسال مجدد درخواست" else "ارسال درخواست عضویت",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontFamily = VistaFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                        ),
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -43,6 +43,7 @@ import ir.coffevista.vista_native.features.chat.data.remote.ForwardMessageReques
 import ir.coffevista.vista_native.features.chat.data.remote.GroupInviteRequest
 import ir.coffevista.vista_native.features.chat.data.remote.GroupInviteDto
 import ir.coffevista.vista_native.features.chat.data.remote.GroupInfoDto
+import ir.coffevista.vista_native.features.chat.data.remote.GroupJoinRequestBody
 import ir.coffevista.vista_native.features.chat.data.remote.GroupMembersRequest
 import ir.coffevista.vista_native.features.chat.data.remote.OneTimePreKeyDto
 import ir.coffevista.vista_native.features.chat.data.remote.hasMoreForPagination
@@ -78,7 +79,11 @@ import ir.coffevista.vista_native.features.chat.domain.model.DuelPreviewPlayer
 import ir.coffevista.vista_native.features.chat.domain.model.MergeSource
 import ir.coffevista.vista_native.features.chat.domain.model.GroupInfo
 import ir.coffevista.vista_native.features.chat.domain.model.GroupInvitePreview
+import ir.coffevista.vista_native.features.chat.domain.model.GroupJoinRequest
+import ir.coffevista.vista_native.features.chat.domain.model.GroupJoinRequestState
+import ir.coffevista.vista_native.features.chat.domain.model.GroupJoinRequestStatus
 import ir.coffevista.vista_native.features.chat.domain.model.GroupMember
+import ir.coffevista.vista_native.features.chat.domain.model.MyGroupJoinRequest
 import ir.coffevista.vista_native.features.chat.domain.model.Message
 import ir.coffevista.vista_native.features.chat.domain.model.MessageContent
 import ir.coffevista.vista_native.features.chat.domain.model.MessageStatus
@@ -1541,6 +1546,7 @@ class OfflineFirstChatRepository(
     }
 
     private suspend fun fetchMessages(conversationId: String, reset: Boolean): ChatResult<Page<Message>> {
+        sessionProvider.synchronize()
         val account = sessionProvider.account.value ?: return loggedOut()
         val fetchKey = "${account.accountId}:$conversationId"
         val mutex = messageFetchMutexes.getOrPut(fetchKey) { Mutex() }
@@ -2251,6 +2257,55 @@ class OfflineFirstChatRepository(
         ),
     )
 
+    override suspend fun replyToStory(
+        conversationId: String,
+        storyId: String,
+        storyOwnerId: String,
+        storyOwnerUsername: String,
+        storyOwnerAvatarUrl: String?,
+        storyThumbnailUrl: String?,
+        storyMediaType: String,
+        storyCaption: String?,
+        text: String,
+        storyCreatedAt: String?,
+        storyExpiresAt: String?,
+    ): ChatResult<Message> {
+        val safeOwnerName = storyOwnerUsername.trim().ifBlank { "کاربر" }
+        val payloadJson = kotlinx.serialization.json.buildJsonObject {
+            put("story_id", kotlinx.serialization.json.JsonPrimitive(storyId))
+            put("story_owner_id", kotlinx.serialization.json.JsonPrimitive(storyOwnerId))
+            put("story_owner_username", kotlinx.serialization.json.JsonPrimitive(safeOwnerName))
+            storyOwnerAvatarUrl?.takeIf(String::isNotBlank)?.let {
+                put("story_owner_avatar_url", kotlinx.serialization.json.JsonPrimitive(it))
+            }
+            storyThumbnailUrl?.takeIf(String::isNotBlank)?.let {
+                put("story_thumbnail_url", kotlinx.serialization.json.JsonPrimitive(it))
+            }
+            put("story_media_type", kotlinx.serialization.json.JsonPrimitive(storyMediaType))
+            storyCreatedAt?.takeIf(String::isNotBlank)?.let {
+                put("story_created_at", kotlinx.serialization.json.JsonPrimitive(it))
+            }
+            storyExpiresAt?.takeIf(String::isNotBlank)?.let {
+                put("story_expires_at", kotlinx.serialization.json.JsonPrimitive(it))
+            }
+            put("reply_kind", kotlinx.serialization.json.JsonPrimitive("reply"))
+            storyCaption?.trim()?.takeIf(String::isNotEmpty)?.let {
+                put("story_caption", kotlinx.serialization.json.JsonPrimitive(it.take(180)))
+            }
+        }.toString()
+        return sendTextInternal(
+            conversationId = conversationId,
+            text = text,
+            replyTo = null,
+            replyOverride = PendingReplyPayload(
+                messageId = "story:$storyId",
+                content = payloadJson,
+                senderName = "استوری $safeOwnerName",
+                kind = "story",
+            ),
+        )
+    }
+
     override suspend fun createGroup(
         name: String,
         memberIds: List<String>,
@@ -2407,6 +2462,69 @@ class OfflineFirstChatRepository(
             dao.upsertConversations(listOf(entity))
             entity.toDomain(cipher)
         }
+    }
+
+    override suspend fun myGroupJoinRequests(): ChatResult<List<MyGroupJoinRequest>> = remoteCall {
+        api.myGroupJoinRequests().requests.mapNotNull { dto ->
+            val id = dto.conversationId.trim()
+            if (id.isEmpty()) null
+            else MyGroupJoinRequest(
+                conversationId = id,
+                status = GroupJoinRequestStatus.fromRaw(dto.status),
+                createdAtIso = dto.createdAt,
+            )
+        }
+    }
+
+    override suspend fun requestJoinGroup(
+        conversationId: String,
+        message: String,
+    ): ChatResult<GroupJoinRequestState> = remoteCall {
+        val dto = api.requestJoinGroup(conversationId, GroupJoinRequestBody(message = message.trim().take(200)))
+        GroupJoinRequestState(
+            conversationId = dto.conversationId.ifBlank { conversationId },
+            status = GroupJoinRequestStatus.fromRaw(dto.status),
+            message = dto.message.orEmpty(),
+            alreadyMember = dto.alreadyMember,
+        )
+    }
+
+    override suspend fun cancelGroupJoinRequest(conversationId: String): ChatResult<Unit> = remoteCall {
+        api.cancelGroupJoinRequest(conversationId)
+    }
+
+    override suspend fun groupJoinRequestStatus(conversationId: String): ChatResult<GroupJoinRequestState> = remoteCall {
+        val dto = api.groupJoinRequestStatus(conversationId)
+        GroupJoinRequestState(
+            conversationId = dto.conversationId.ifBlank { conversationId },
+            status = GroupJoinRequestStatus.fromRaw(dto.status),
+            message = dto.message.orEmpty(),
+            alreadyMember = dto.alreadyMember,
+        )
+    }
+
+    override suspend fun groupJoinRequests(conversationId: String): ChatResult<List<GroupJoinRequest>> = remoteCall {
+        api.groupJoinRequests(conversationId).requests.mapNotNull { dto ->
+            val uid = dto.userId.trim()
+            if (uid.isEmpty()) null
+            else GroupJoinRequest(
+                conversationId = dto.conversationId.ifBlank { conversationId },
+                userId = uid,
+                username = dto.username.orEmpty(),
+                avatarUrl = dto.avatar.resolvedAvatarUrl(),
+                message = dto.message.orEmpty(),
+                status = GroupJoinRequestStatus.fromRaw(dto.status),
+                createdAtIso = dto.createdAt,
+            )
+        }
+    }
+
+    override suspend fun approveGroupJoinRequest(conversationId: String, userId: String): ChatResult<Unit> = remoteCall {
+        api.approveGroupJoinRequest(conversationId, userId)
+    }
+
+    override suspend fun rejectGroupJoinRequest(conversationId: String, userId: String): ChatResult<Unit> = remoteCall {
+        api.rejectGroupJoinRequest(conversationId, userId)
     }
 
     private fun extractInviteCode(raw: String): String {
@@ -3636,10 +3754,14 @@ class OfflineFirstChatRepository(
     override suspend fun reconcileNotification(payload: Map<String, String>): ChatResult<Unit> {
         sessionProvider.synchronize()
         val account = sessionProvider.account.value ?: return loggedOut()
-        val conversationId = payload["conversation_id"]?.trim().orEmpty()
-        val messageId = payload["message_id"]?.trim().orEmpty()
-        val senderId = payload["sender_id"]?.trim().orEmpty()
-        if (conversationId.isEmpty() || messageId.isEmpty() || senderId.isEmpty()) {
+        val conversationId = (
+            payload["conversation_id"]
+                ?: payload["conversationId"]
+                ?: payload["chat_id"]
+                ?: payload["conv_id"]
+            )?.trim().orEmpty()
+        val messageId = (payload["message_id"] ?: payload["messageId"])?.trim().orEmpty()
+        if (conversationId.isEmpty()) {
             return ChatResult.Failure("اعلان گفتگو نامعتبر است", retryable = false)
         }
         // FCM content is a display template, not canonical message data. The
@@ -3653,11 +3775,18 @@ class OfflineFirstChatRepository(
                 dao.upsertConversations(listOf(entity))
             }
         }
-        if (metadata is ChatResult.Failure) return metadata
-        return when (val canonical = refreshMessages(conversationId)) {
-            is ChatResult.Success -> ChatResult.Success(Unit)
-            is ChatResult.Failure -> canonical
+        if (metadata is ChatResult.Failure && !metadata.retryable) return metadata
+        val firstRefresh = refreshMessages(conversationId)
+        if (firstRefresh is ChatResult.Failure) return firstRefresh
+        // If push arrived slightly ahead of DB/replica visibility, retry once after a short delay
+        // when the specific pushed message_id is still absent from local Room.
+        if (messageId.isNotEmpty() && dao.messageByIdentity(account.accountId, conversationId, messageId, messageId) == null) {
+            delay(600L)
+            if (!sessionGeneration.isCurrent(generation)) return ChatResult.Success(Unit)
+            val retryRefresh = refreshMessages(conversationId)
+            if (retryRefresh is ChatResult.Failure) return retryRefresh
         }
+        return ChatResult.Success(Unit)
     }
 
     override suspend fun clearAccount(accountId: String) {

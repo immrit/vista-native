@@ -36,7 +36,7 @@ object ChatNavigationContract {
             pathSegments.dropWhile { !it.equals("chat", true) }.drop(1).firstOrNull()
         }
         val conversationId = (
-            idFromPath ?: query["conversationId"] ?: query["conversation_id"]
+            idFromPath ?: query["conversationId"] ?: query["conversation_id"] ?: query["chat_id"] ?: query["conv_id"]
             )?.trim().orEmpty()
         if (conversationId.isEmpty()) return null
         return ChatDestination(
@@ -50,7 +50,7 @@ object ChatNavigationContract {
         val type = (normalized["type"] ?: normalized["notification_type"])?.trim()?.lowercase()
         if (type != null && type !in setOf("chat_message", "message", "chat", "reaction", "message_reaction")) return null
         val conversationId = (
-            normalized["conversation_id"] ?: normalized["conversationId"]
+            normalized["conversation_id"] ?: normalized["conversationId"] ?: normalized["chat_id"] ?: normalized["conv_id"]
             )?.trim().orEmpty()
         if (conversationId.isEmpty()) return null
         return ChatDestination(

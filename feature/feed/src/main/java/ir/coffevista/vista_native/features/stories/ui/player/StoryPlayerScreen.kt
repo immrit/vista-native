@@ -99,6 +99,7 @@ import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
 import ir.coffevista.vista_native.features.feed.ui.components.FeedVideoPlaybackCoordinator
 import ir.coffevista.vista_native.features.stories.data.StorySecurityGuard
 import ir.coffevista.vista_native.features.stories.domain.HighlightDto
+import ir.coffevista.vista_native.features.stories.domain.Story
 import ir.coffevista.vista_native.features.stories.domain.StoryMediaType
 import ir.coffevista.vista_native.features.stories.domain.StoryQuestionAnswerDto
 import ir.coffevista.vista_native.features.stories.domain.StoryReplyAccessDto
@@ -125,6 +126,7 @@ fun StoryPlayerScreen(
     onOpenLocation: (name: String, lat: Double?, lon: Double?) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
     initialUserId: String? = null,
+    onMirrorStoryReply: (suspend (story: Story, owner: StoryUser, message: String) -> Boolean)? = null,
     viewModel: StoryPlayerViewModel = androidx.hilt.navigation.compose.hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -654,126 +656,131 @@ fun StoryPlayerScreen(
                 snackbarHost = { SnackbarHost(snackbarHostState) },
             ) { _ ->
                 Box(modifier = Modifier.fillMaxSize()) {
-                    HorizontalPager(
-                        state = pagerState,
-                        modifier = Modifier.fillMaxSize(),
-                        key = { idx -> orderedUsers.getOrNull(idx)?.id ?: "page_$idx" },
-                    ) { page ->
-                        val pageUser = orderedUsers.getOrNull(page) ?: return@HorizontalPager
-                        val pageStoryIdx = (storyIndicesByUser[pageUser.id] ?: pageUser.stories.indexOfFirst { !it.isViewed }.coerceAtLeast(0))
-                            .coerceIn(0, pageUser.stories.lastIndex)
-                        val pageStory = pageUser.stories[pageStoryIdx]
-                        val isActivePage = page == pagerState.currentPage
+                    val hostLayoutDirection = LocalLayoutDirection.current
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        HorizontalPager(
+                            state = pagerState,
+                            modifier = Modifier.fillMaxSize(),
+                            key = { idx -> orderedUsers.getOrNull(idx)?.id ?: "page_$idx" },
+                        ) { page ->
+                            val pageUser = orderedUsers.getOrNull(page) ?: return@HorizontalPager
+                            val pageStoryIdx = (storyIndicesByUser[pageUser.id] ?: pageUser.stories.indexOfFirst { !it.isViewed }.coerceAtLeast(0))
+                                .coerceIn(0, pageUser.stories.lastIndex)
+                            val pageStory = pageUser.stories[pageStoryIdx]
+                            val isActivePage = page == pagerState.currentPage
 
-                        StoryCubePageFrame(
-                            pagerState = pagerState,
-                            page = page,
-                            story = pageStory,
-                            isActivePage = isActivePage,
-                            videoPlayer = if (isActivePage) activeVideoPlayer else null,
-                            hasRenderedFirstFrame = isActivePage && hasRenderedFirstFrame,
-                            isBuffering = isActivePage && isBuffering,
-                            isImageReady = isActivePage && isImageReady,
-                            imageFailed = isActivePage && imageFailed,
-                            videoFailed = isActivePage && videoFailed,
-                            onImageSuccess = { isImageReady = true },
-                            onImageError = { imageFailed = true },
-                            isMusicLoading = isActivePage && (isWaitingForMusic || (hasMusic && isMusicBuffering && !musicFailed)),
-                            overlayContent = {
-                                // Gesture arbitration layer: hold (>=200ms) pauses & hides HUD;
-                                // taps use locked Persian RTL (left 68% = Next, right 32% = Previous).
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .pointerInput(pageStory.id, viewportWidthPx) {
-                                            awaitEachGesture {
-                                                val down = awaitFirstDown(requireUnconsumed = false)
-                                                val downX = down.position.x
-                                                val downTime = System.currentTimeMillis()
-                                                var pausedByHold = false
-                                                val holdJob = coroutineScope.launch {
-                                                    delay(StoryPlayerGestures.HOLD_PAUSE_THRESHOLD_MS)
-                                                    pausedByHold = true
-                                                    isHoldPaused = true
-                                                    isUiHiddenForHold = true
-                                                }
-                                                try {
-                                                    while (true) {
-                                                        val ev = awaitPointerEvent()
-                                                        if (ev.changes.all { !it.pressed }) break
+                            StoryCubePageFrame(
+                                pagerState = pagerState,
+                                page = page,
+                                story = pageStory,
+                                isActivePage = isActivePage,
+                                videoPlayer = if (isActivePage) activeVideoPlayer else null,
+                                hasRenderedFirstFrame = isActivePage && hasRenderedFirstFrame,
+                                isBuffering = isActivePage && isBuffering,
+                                isImageReady = isActivePage && isImageReady,
+                                imageFailed = isActivePage && imageFailed,
+                                videoFailed = isActivePage && videoFailed,
+                                onImageSuccess = { isImageReady = true },
+                                onImageError = { imageFailed = true },
+                                isMusicLoading = isActivePage && (isWaitingForMusic || (hasMusic && isMusicBuffering && !musicFailed)),
+                                overlayContent = {
+                                    // Gesture arbitration layer: hold (>=200ms) pauses & hides HUD;
+                                    // taps follow standard Instagram/Telegram mapping (left 32% = Previous, right 68% = Next).
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .pointerInput(pageStory.id, viewportWidthPx) {
+                                                awaitEachGesture {
+                                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                                    val downX = down.position.x
+                                                    val downTime = System.currentTimeMillis()
+                                                    var pausedByHold = false
+                                                    val holdJob = coroutineScope.launch {
+                                                        delay(StoryPlayerGestures.HOLD_PAUSE_THRESHOLD_MS)
+                                                        pausedByHold = true
+                                                        isHoldPaused = true
+                                                        isUiHiddenForHold = true
                                                     }
-                                                } finally {
-                                                    holdJob.cancel()
-                                                    if (pausedByHold) {
-                                                        isHoldPaused = false
-                                                        isUiHiddenForHold = false
-                                                    } else if (System.currentTimeMillis() - downTime < StoryPlayerGestures.HOLD_PAUSE_THRESHOLD_MS) {
-                                                        when (StoryPlayerGestures.resolveRtlTapAction(downX, size.width.toFloat())) {
-                                                            StoryTapAction.Next -> latestGoNext()
-                                                            StoryTapAction.Previous -> latestGoPrev()
+                                                    try {
+                                                        while (true) {
+                                                            val ev = awaitPointerEvent()
+                                                            if (ev.changes.all { !it.pressed }) break
+                                                        }
+                                                    } finally {
+                                                        holdJob.cancel()
+                                                        if (pausedByHold) {
+                                                            isHoldPaused = false
+                                                            isUiHiddenForHold = false
+                                                        } else if (System.currentTimeMillis() - downTime < StoryPlayerGestures.HOLD_PAUSE_THRESHOLD_MS) {
+                                                            when (StoryPlayerGestures.resolveTapAction(downX, size.width.toFloat())) {
+                                                                StoryTapAction.Next -> latestGoNext()
+                                                                StoryTapAction.Previous -> latestGoPrev()
+                                                            }
                                                         }
                                                     }
                                                 }
-                                            }
-                                        },
-                                )
+                                            },
+                                    )
 
-                                StoryElementsOverlay(
-                                    elements = pageStory.interactiveElements,
-                                    isAuthor = isOwnStory,
-                                    onPollVote = { elemId, optIdx ->
-                                        viewModel.votePoll(pageStory.id, elemId, optIdx)
-                                    },
-                                    onQuestionAnswer = { elemId, ans ->
-                                        viewModel.answerQuestion(pageStory.id, elemId, ans) { ok, msg ->
-                                            coroutineScope.launch {
-                                                snackbarHostState.showSnackbar(msg ?: if (ok) "پاسخ ارسال شد" else "خطا")
-                                            }
-                                        }
-                                    },
-                                    onViewQuestionAnswers = { _ ->
-                                        showQuestionAnswersSheet = true
-                                        isLoadingQuestionAnswers = true
-                                        questionAnswersError = null
-                                        viewModel.loadQuestionAnswers(pageStory.id) { res ->
-                                            isLoadingQuestionAnswers = false
-                                            res.onSuccess { questionAnswers = it }
-                                                .onFailure { questionAnswersError = it.message }
-                                        }
-                                    },
-                                    onLinkClick = { url -> onOpenLink(url) },
-                                    onMentionClick = { uid -> onOpenProfile(uid) },
-                                    onHashtagClick = { tag -> onOpenHashtag(tag) },
-                                    onLocationClick = { loc -> onOpenLocation(loc.name, loc.latitude, loc.longitude) },
-                                    onReactionClick = { emoji ->
-                                        floatingReaction = emoji
-                                        viewModel.reactToStory(pageStory.id, emoji)
-                                    },
-                                    onDialogVisibilityChanged = { isQuestionDialogOpen = it },
-                                )
-
-                                if (isActivePage && videoFailed) {
-                                    Box(
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        VistaGlassPillButton(
-                                            text = "تلاش مجدد پخش ویدیو",
-                                            icon = Icons.Default.Refresh,
-                                            selected = true,
-                                            accentColor = VistaBrandColors.ViuBlue,
-                                            onClick = {
-                                                safeMediaUrl?.let { url ->
-                                                    videoFailed = false
-                                                    hasRenderedFirstFrame = false
-                                                    videoPool.retryActiveVideo(url, if (isMuted || hasMusic) 0f else 1f, true)
+                                    CompositionLocalProvider(LocalLayoutDirection provides hostLayoutDirection) {
+                                        StoryElementsOverlay(
+                                            elements = pageStory.interactiveElements,
+                                            isAuthor = isOwnStory,
+                                            onPollVote = { elemId, optIdx ->
+                                                viewModel.votePoll(pageStory.id, elemId, optIdx)
+                                            },
+                                            onQuestionAnswer = { elemId, ans ->
+                                                viewModel.answerQuestion(pageStory.id, elemId, ans) { ok, msg ->
+                                                    coroutineScope.launch {
+                                                        snackbarHostState.showSnackbar(msg ?: if (ok) "پاسخ ارسال شد" else "خطا")
+                                                    }
                                                 }
                                             },
+                                            onViewQuestionAnswers = { _ ->
+                                                showQuestionAnswersSheet = true
+                                                isLoadingQuestionAnswers = true
+                                                questionAnswersError = null
+                                                viewModel.loadQuestionAnswers(pageStory.id) { res ->
+                                                    isLoadingQuestionAnswers = false
+                                                    res.onSuccess { questionAnswers = it }
+                                                        .onFailure { questionAnswersError = it.message }
+                                                }
+                                            },
+                                            onLinkClick = { url -> onOpenLink(url) },
+                                            onMentionClick = { uid -> onOpenProfile(uid) },
+                                            onHashtagClick = { tag -> onOpenHashtag(tag) },
+                                            onLocationClick = { loc -> onOpenLocation(loc.name, loc.latitude, loc.longitude) },
+                                            onReactionClick = { emoji ->
+                                                floatingReaction = emoji
+                                                viewModel.reactToStory(pageStory.id, emoji)
+                                            },
+                                            onDialogVisibilityChanged = { isQuestionDialogOpen = it },
                                         )
+
+                                        if (isActivePage && videoFailed) {
+                                            Box(
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                VistaGlassPillButton(
+                                                    text = "تلاش مجدد پخش ویدیو",
+                                                    icon = Icons.Default.Refresh,
+                                                    selected = true,
+                                                    accentColor = VistaBrandColors.ViuBlue,
+                                                    onClick = {
+                                                        safeMediaUrl?.let { url ->
+                                                            videoFailed = false
+                                                            hasRenderedFirstFrame = false
+                                                            videoPool.retryActiveVideo(url, if (isMuted || hasMusic) 0f else 1f, true)
+                                                        }
+                                                    },
+                                                )
+                                            }
+                                        }
                                     }
-                                }
-                            },
-                        )
+                                },
+                            )
+                        }
                     }
 
                     // Top Glass HUD
@@ -830,16 +837,31 @@ fun StoryPlayerScreen(
                         onReplyFocusChanged = { isReplyFocused = it },
                         onSendReply = {
                             val msg = replyText.trim()
+                            val targetStory = activeStory
+                            val targetOwner = activeUser
                             if (msg.isNotEmpty() && !isSendingReply) {
                                 isSendingReply = true
-                                viewModel.replyToStory(activeStory.id, msg) { ok, err ->
-                                    isSendingReply = false
-                                    if (ok) {
-                                        replyText = ""
-                                        focusManager.clearFocus()
-                                    }
-                                    coroutineScope.launch {
-                                        snackbarHostState.showSnackbar(err ?: "پاسخ ارسال شد")
+                                val hasDmMirror = onMirrorStoryReply != null
+                                viewModel.replyToStory(
+                                    storyId = targetStory.id,
+                                    message = msg,
+                                    dmMirrored = hasDmMirror,
+                                ) { ok, err ->
+                                    if (!ok) {
+                                        isSendingReply = false
+                                        coroutineScope.launch {
+                                            snackbarHostState.showSnackbar(err ?: "خطا در ارسال پاسخ")
+                                        }
+                                    } else {
+                                        coroutineScope.launch {
+                                            val mirrored = onMirrorStoryReply?.invoke(targetStory, targetOwner, msg) ?: true
+                                            isSendingReply = false
+                                            replyText = ""
+                                            focusManager.clearFocus()
+                                            snackbarHostState.showSnackbar(
+                                                if (mirrored) "پاسخ ارسال شد" else "پاسخ ارسال شد، اما در چت ثبت نشد",
+                                            )
+                                        }
                                     }
                                 }
                             }

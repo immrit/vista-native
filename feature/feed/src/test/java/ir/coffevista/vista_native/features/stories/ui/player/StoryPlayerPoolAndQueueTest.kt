@@ -260,11 +260,11 @@ class StoryPlayerPoolAndQueueTest {
     }
 
     @Test
-    fun `rtl tap mapping and rotated sticker hit-test priority work accurately`() {
-        assertEquals(StoryTapAction.Next, StoryPlayerGestures.resolveRtlTapAction(tapX = 200f, stageWidth = 1000f))
-        assertEquals(StoryTapAction.Next, StoryPlayerGestures.resolveRtlTapAction(tapX = 679f, stageWidth = 1000f))
-        assertEquals(StoryTapAction.Previous, StoryPlayerGestures.resolveRtlTapAction(tapX = 680f, stageWidth = 1000f))
-        assertEquals(StoryTapAction.Previous, StoryPlayerGestures.resolveRtlTapAction(tapX = 920f, stageWidth = 1000f))
+    fun `story tap mapping follows standard left previous and right next zones with sticker hit-test priority`() {
+        assertEquals(StoryTapAction.Previous, StoryPlayerGestures.resolveTapAction(tapX = 120f, stageWidth = 1000f))
+        assertEquals(StoryTapAction.Previous, StoryPlayerGestures.resolveTapAction(tapX = 319f, stageWidth = 1000f))
+        assertEquals(StoryTapAction.Next, StoryPlayerGestures.resolveTapAction(tapX = 320f, stageWidth = 1000f))
+        assertEquals(StoryTapAction.Next, StoryPlayerGestures.resolveTapAction(tapX = 820f, stageWidth = 1000f))
 
         val stage = StageSize(width = 1080f, height = 1920f)
         val rotatedPoll = StoryElement(

@@ -327,6 +327,38 @@ class MessagesViewModelBindTest {
             )
         }
 
+    @Test
+    fun `re-entering chat and forced refresh during in-flight fetch never drop sync`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val repo = BindTestRepository()
+            val firstFetchGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            repo.refreshGate = firstFetchGate
+            val vm = MessagesViewModel(repository = repo)
+
+            vm.bind("conv-notif")
+            testScheduler.runCurrent()
+            // First refresh is in-flight behind firstFetchGate
+            assertEquals(1, repo.refreshCalls)
+
+            // Re-entering via notification tap / ON_RESUME while first refresh is in flight
+            vm.bind("conv-notif")
+            vm.setConversationVisible("conv-notif", true)
+            testScheduler.runCurrent()
+            assertEquals(1, repo.refreshCalls)
+
+            // Release gate -> chained follow-up refresh MUST fire automatically!
+            repo.refreshGate = null
+            firstFetchGate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(2, repo.refreshCalls)
+
+            // Going background then returning to foreground MUST refresh immediately (ignoring TTL)
+            vm.setConversationVisible("conv-notif", false)
+            vm.setConversationVisible("conv-notif", true)
+            advanceUntilIdle()
+            assertEquals(3, repo.refreshCalls)
+        }
+
     private class FakeSessionStore(var current: StoredSession?) : SessionStore {
         override fun read(): StoredSession? = current
         override fun save(payload: AuthPayload) = Unit
@@ -365,6 +397,8 @@ class MessagesViewModelBindTest {
         var sendDeferred = false
         var startDownloadCalls = 0
         var markReadCalls = 0
+        var refreshCalls = 0
+        var refreshGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
         var activeConversationSubscribers = 0
 
         fun conversationFlowFor(convId: String): MutableStateFlow<Conversation?> =
@@ -405,8 +439,11 @@ class MessagesViewModelBindTest {
         override fun observeConversation(conversationId: String): Flow<Conversation?> =
             conversationFlowFor(conversationId)
 
-        override suspend fun refreshMessages(conversationId: String) =
-            ChatResult.Success(Page(emptyList<Message>(), PaginationCursor(null), false))
+        override suspend fun refreshMessages(conversationId: String): ChatResult<Page<Message>> {
+            refreshCalls++
+            refreshGate?.await()
+            return ChatResult.Success(Page(emptyList<Message>(), PaginationCursor(null), false))
+        }
 
         override suspend fun loadOlderMessages(conversationId: String) =
             ChatResult.Success(Page(emptyList<Message>(), PaginationCursor(null), false))

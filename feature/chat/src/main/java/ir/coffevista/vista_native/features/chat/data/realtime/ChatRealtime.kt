@@ -550,7 +550,7 @@ class ChatRealtimeCoordinator(
                     delay(25_000L)
                 }
             }
-            if (pollingJob != null) {
+            if (sessionProvider.account.value != null && networkMonitor?.currentState() != NetworkState.OFFLINE) {
                 scope.launch {
                     runSyncCheck()
                 }

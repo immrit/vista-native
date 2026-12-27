@@ -217,6 +217,36 @@ interface ChatApi {
     @POST("v1/chat/groups/join/{code}")
     suspend fun joinGroup(@Path("code") code: String): GroupCreatedDto
 
+    @GET("v1/chat/groups/join-requests/mine")
+    suspend fun myGroupJoinRequests(): MyGroupJoinRequestsResponse
+
+    @POST("v1/chat/groups/{conversationId}/join-request")
+    suspend fun requestJoinGroup(
+        @Path("conversationId") conversationId: String,
+        @Body request: GroupJoinRequestBody,
+    ): GroupJoinRequestStatusDto
+
+    @DELETE("v1/chat/groups/{conversationId}/join-request")
+    suspend fun cancelGroupJoinRequest(@Path("conversationId") conversationId: String)
+
+    @GET("v1/chat/groups/{conversationId}/join-request/status")
+    suspend fun groupJoinRequestStatus(@Path("conversationId") conversationId: String): GroupJoinRequestStatusDto
+
+    @GET("v1/chat/groups/{conversationId}/join-requests")
+    suspend fun groupJoinRequests(@Path("conversationId") conversationId: String): GroupJoinRequestsResponse
+
+    @POST("v1/chat/groups/{conversationId}/join-requests/{userId}/approve")
+    suspend fun approveGroupJoinRequest(
+        @Path("conversationId") conversationId: String,
+        @Path("userId") userId: String,
+    )
+
+    @POST("v1/chat/groups/{conversationId}/join-requests/{userId}/reject")
+    suspend fun rejectGroupJoinRequest(
+        @Path("conversationId") conversationId: String,
+        @Path("userId") userId: String,
+    )
+
     @POST("v1/chat/groups/{conversationId}/leave")
     suspend fun leaveGroup(@Path("conversationId") conversationId: String)
 
@@ -597,6 +627,48 @@ data class ReactionUpdateDto(
     @SerialName("message_id") val messageId: String = "",
     @SerialName("conversation_id") val conversationId: String = "",
     val reactions: List<ReactionDto>? = null,
+)
+
+@Serializable
+data class GroupJoinRequestBody(
+    val message: String = "",
+)
+
+@Serializable
+data class GroupJoinRequestStatusDto(
+    @SerialName("conversation_id") val conversationId: String = "",
+    val status: String = "none",
+    val message: String? = null,
+    @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("already_member") val alreadyMember: Boolean = false,
+)
+
+@Serializable
+data class MyGroupJoinRequestDto(
+    @SerialName("conversation_id") val conversationId: String = "",
+    val status: String = "pending",
+    @SerialName("created_at") val createdAt: String? = null,
+)
+
+@Serializable
+data class MyGroupJoinRequestsResponse(
+    val requests: List<MyGroupJoinRequestDto> = emptyList(),
+)
+
+@Serializable
+data class GroupJoinRequestDto(
+    @SerialName("conversation_id") val conversationId: String = "",
+    @SerialName("user_id") val userId: String = "",
+    val message: String? = null,
+    val status: String = "pending",
+    @SerialName("created_at") val createdAt: String? = null,
+    val username: String? = null,
+    val avatar: String? = null,
+)
+
+@Serializable
+data class GroupJoinRequestsResponse(
+    val requests: List<GroupJoinRequestDto> = emptyList(),
 )
 
 @Serializable

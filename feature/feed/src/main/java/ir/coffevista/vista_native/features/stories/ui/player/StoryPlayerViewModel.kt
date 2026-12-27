@@ -83,6 +83,7 @@ class StoryPlayerViewModel @Inject constructor(
     fun replyToStory(
         storyId: String,
         message: String,
+        dmMirrored: Boolean = false,
         onResult: (Boolean, String?) -> Unit = { _, _ -> },
     ) {
         val trimmed = message.trim()
@@ -92,7 +93,7 @@ class StoryPlayerViewModel @Inject constructor(
         }
         val safeMessage = trimmed.take(MAX_REPLY_LENGTH)
         viewModelScope.launch {
-            repository.replyToStory(storyId, safeMessage)
+            repository.replyToStory(storyId, safeMessage, dmMirrored = dmMirrored)
                 .onSuccess { onResult(true, null) }
                 .onFailure { err ->
                     val statusCode = (err as? retrofit2.HttpException)?.code()

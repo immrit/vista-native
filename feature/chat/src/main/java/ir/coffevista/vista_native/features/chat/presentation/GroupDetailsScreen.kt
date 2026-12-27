@@ -120,6 +120,7 @@ import ir.coffevista.vista_native.core.designsystem.glass.vistaGlassSource
 import ir.coffevista.vista_native.features.chat.domain.model.AttachmentKind
 import ir.coffevista.vista_native.features.chat.domain.model.ChatUser
 import ir.coffevista.vista_native.features.chat.domain.model.ConversationType
+import ir.coffevista.vista_native.features.chat.domain.model.GroupJoinRequest
 import ir.coffevista.vista_native.features.chat.domain.model.GroupMember
 import ir.coffevista.vista_native.features.chat.domain.model.MessageContent
 import ir.coffevista.vista_native.features.chat.presentation.components.VistaNotchMetaballHeader
@@ -145,6 +146,8 @@ fun GroupDetailsScreen(
     onSetAdmin: (String, Boolean) -> Unit,
     onSetInviteEnabled: (Boolean) -> Unit,
     onRegenerateInvite: () -> Unit,
+    onApproveJoinRequest: (String) -> Unit = {},
+    onRejectJoinRequest: (String) -> Unit = {},
     onLeave: () -> Unit,
     onDelete: () -> Unit,
     onAttachmentClick: (ir.coffevista.vista_native.features.chat.domain.model.Attachment) -> Unit = {},
@@ -452,6 +455,21 @@ fun GroupDetailsScreen(
             }
 
             Spacer(Modifier.height(14.dp))
+
+            // Join Requests Panel (Admins & Creator only)
+            if (isAdmin) {
+                GroupJoinRequestsCard(
+                    requests = state.groupJoinRequests,
+                    isLoading = state.isJoinRequestsLoading,
+                    pendingActionUserIds = state.pendingJoinRequestActionIds,
+                    cardBgColor = cardBgColor,
+                    onRefresh = onRefresh,
+                    onApprove = onApproveJoinRequest,
+                    onReject = onRejectJoinRequest,
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                )
+                Spacer(Modifier.height(14.dp))
+            }
 
             // 5 Tabs Section (اعضا, رسانه, فایل‌ها, لینک‌ها, صدا)
             val tabLabelsWithCounts = remember(
@@ -1272,5 +1290,190 @@ private fun HeroBackdropFallback(displayName: String) {
             fontWeight = FontWeight.Light,
             color = Color.White.copy(alpha = 0.20f),
         )
+    }
+}
+
+@Composable
+private fun GroupJoinRequestsCard(
+    requests: List<GroupJoinRequest>,
+    isLoading: Boolean,
+    pendingActionUserIds: Set<String>,
+    cardBgColor: Color,
+    onRefresh: () -> Unit,
+    onApprove: (String) -> Unit,
+    onReject: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isDark = isSystemInDarkTheme()
+    val accent = MaterialTheme.colorScheme.primary
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(cardBgColor, RoundedCornerShape(20.dp))
+            .padding(vertical = 12.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Default.PersonAdd,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = "درخواست‌های عضویت",
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.5.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            if (requests.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .background(accent.copy(alpha = 0.16f), CircleShape)
+                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = "${requests.size}",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accent,
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+            }
+            IconButton(
+                onClick = onRefresh,
+                enabled = !isLoading,
+                modifier = Modifier.size(32.dp),
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "به‌روزرسانی درخواست‌ها",
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+
+        if (requests.isEmpty()) {
+            Text(
+                text = if (isLoading) "در حال بررسی درخواست‌ها..." else "درخواست عضویت در انتظاری وجود ندارد.",
+                fontSize = 12.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        } else {
+            Spacer(Modifier.height(6.dp))
+            requests.forEachIndexed { index, req ->
+                val busy = req.userId in pendingActionUserIds
+                if (index > 0) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (!req.avatarUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = req.avatarUrl,
+                                contentDescription = req.displayName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Text(
+                                text = req.displayName.firstOrNull()?.uppercase() ?: "؟",
+                                fontWeight = FontWeight.Bold,
+                                color = accent,
+                                fontSize = 16.sp,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = req.displayName,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (req.message.isNotBlank()) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = req.message,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    if (busy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF10B981).copy(alpha = if (isDark) 0.22f else 0.14f))
+                                    .clickable { onApprove(req.userId) }
+                                    .padding(horizontal = 11.dp, vertical = 7.dp),
+                            ) {
+                                Text(
+                                    text = "تأیید",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isDark) Color(0xFF34D399) else Color(0xFF047857),
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.error.copy(alpha = if (isDark) 0.20f else 0.11f))
+                                    .clickable { onReject(req.userId) }
+                                    .padding(horizontal = 11.dp, vertical = 7.dp),
+                            ) {
+                                Text(
+                                    text = "رد",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

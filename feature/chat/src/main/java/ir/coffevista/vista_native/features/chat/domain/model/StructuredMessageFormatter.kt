@@ -16,6 +16,7 @@ data class StoryReplyPayload(
     val replyText: String = "",
     val mediaUrl: String? = null,
     val isShare: Boolean = false,
+    val isVideo: Boolean = false,
 )
 
 /**
@@ -67,8 +68,11 @@ object StoryReplyParser {
 
             if (!isExplicitStoryType && !hasStoryIdentity) return null
 
+            val jsonReplyKind = (target.str("reply_kind", "replyKind")
+                ?: root.str("reply_kind", "replyKind"))
+                ?.lowercase()
             val isShare = declaredType in setOf("storyshare", "story_share") ||
-                normalizedType in setOf("storyshare", "story_share", "story")
+                (jsonReplyKind != "reply" && normalizedType in setOf("storyshare", "story_share"))
             val replyText = extractSafeText(
                 target.str("replyText", "reply_text", "reply", "text", "message", "content", "caption", "story_caption", "storyCaption")
                     ?: root.str("replyText", "reply_text", "reply", "text", "message", "content", "caption", "story_caption", "storyCaption"),
@@ -84,8 +88,22 @@ object StoryReplyParser {
                     ?: root.str("storyOwnerId", "story_owner_id", "ownerId", "owner_id"),
                 ownerName = ownerName,
                 replyText = replyText,
-                mediaUrl = target.str("storyMediaUrl", "story_media_url", "mediaUrl", "media_url", "imageUrl", "image_url", "thumbnailUrl", "thumbnail_url"),
+                mediaUrl = target.str(
+                    "storyThumbnailUrl",
+                    "story_thumbnail_url",
+                    "storyMediaUrl",
+                    "story_media_url",
+                    "mediaUrl",
+                    "media_url",
+                    "imageUrl",
+                    "image_url",
+                    "thumbnailUrl",
+                    "thumbnail_url",
+                ),
                 isShare = isShare,
+                isVideo = (target.str("story_media_type", "storyMediaType", "media_type", "mediaType")
+                    ?: root.str("story_media_type", "storyMediaType", "media_type", "mediaType"))
+                    .equals("video", ignoreCase = true),
             )
         }
 
@@ -106,6 +124,8 @@ object StoryReplyParser {
                 ownerName = ownerName,
                 replyText = replyText,
                 isShare = isShare,
+                isVideo = extractPartialJsonField(trimmed, "story_media_type", "storyMediaType", "media_type", "mediaType")
+                    .equals("video", ignoreCase = true),
             )
         }
 

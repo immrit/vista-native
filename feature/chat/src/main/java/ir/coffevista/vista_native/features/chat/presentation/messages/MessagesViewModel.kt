@@ -83,6 +83,9 @@ data class MessagesUiState(
     val error: String? = null,
     val groupInfo: GroupInfo? = null,
     val groupMembers: List<GroupMember> = emptyList(),
+    val groupJoinRequests: List<ir.coffevista.vista_native.features.chat.domain.model.GroupJoinRequest> = emptyList(),
+    val isJoinRequestsLoading: Boolean = false,
+    val pendingJoinRequestActionIds: Set<String> = emptySet(),
     val groupUserQuery: String = "",
     val groupUserResults: List<ChatUser>? = null,
     val isGroupUserSearching: Boolean = false,
@@ -154,6 +157,7 @@ class MessagesViewModel @Inject constructor(
     private var lastMsgReadArmedConvSnapshot: Pair<String, Long>? = null
     private var lastTypingAt = 0L
     private var lastRealtimeState = repository.realtimeState.value
+    private var pendingForceRefresh = false
     private var loadedGroupId: String? = null
     private var loadedBlockPeerId: String? = null
     private var loadedPartnerProfilePeerId: String? = null
@@ -211,7 +215,12 @@ class MessagesViewModel @Inject constructor(
     }
 
     fun bind(conversationId: String) {
-        if (mutableState.value.conversationId == conversationId && observer?.isActive == true) return
+        if (mutableState.value.conversationId == conversationId && observer?.isActive == true) {
+            // Re-entering or tapping a notification for an already-bound conversation must
+            // never stay on a stale Room snapshot.
+            refresh(force = true)
+            return
+        }
         val previousConversationId = mutableState.value.conversationId
         val previousConversation = mutableState.value.conversation
         val isCanonicalSameChat = previousConversationId != null &&
@@ -383,10 +392,9 @@ class MessagesViewModel @Inject constructor(
         transferProgressObserver = repository.observeTransferProgress(conversationId)
             .onEach { progressMap -> mutableTransferProgress.value = progressMap }
             .launchIn(viewModelScope)
-        val lastRefresh = lastRefreshedAtByConversation[conversationId] ?: 0L
-        if (System.currentTimeMillis() - lastRefresh >= REFRESH_TTL_MILLIS) {
-            refresh()
-        }
+        // Always perform a fresh sync when entering a conversation so messages that arrived
+        // via push/background right after a previous visit are never hidden behind a TTL cache.
+        refresh(force = true)
         loadPinnedMessages()
         viewModelScope.launch {
             if (isConversationVisible) {
@@ -446,7 +454,12 @@ class MessagesViewModel @Inject constructor(
         }
         if (!visibilityChanged) return
         viewModelScope.launch { repository.setConversationActive(conversationId, visible) }
-        if (visible) acknowledgeVisibleUnread()
+        if (visible) {
+            // Returning from background (including tapping a notification) must immediately
+            // sync latest messages even if the WebSocket appeared connected before Doze.
+            refresh(force = true)
+            acknowledgeVisibleUnread()
+        }
     }
 
     fun sendConversationHeartbeat(conversationId: String) {
@@ -584,9 +597,12 @@ class MessagesViewModel @Inject constructor(
         }
     }
 
-    fun refresh() {
+    fun refresh(force: Boolean = false) {
         val conversationId = mutableState.value.conversationId ?: return
-        if (mutableState.value.isRefreshing) return
+        if (mutableState.value.isRefreshing) {
+            if (force) pendingForceRefresh = true
+            return
+        }
         viewModelScope.launch {
             mutableState.update { it.copy(isRefreshing = true, error = null) }
             when (val result = repository.refreshMessages(conversationId)) {
@@ -599,6 +615,12 @@ class MessagesViewModel @Inject constructor(
                 is ChatResult.Failure -> mutableState.update {
                     it.copy(isRefreshing = false, isInitialLoading = false)
                 }
+            }
+            if (pendingForceRefresh && mutableState.value.conversationId == conversationId) {
+                pendingForceRefresh = false
+                refresh(force = false)
+            } else {
+                pendingForceRefresh = false
             }
         }
     }
@@ -1341,14 +1363,87 @@ class MessagesViewModel @Inject constructor(
             mutableState.update { it.copy(isGroupLoading = true, groupError = null) }
             val info = repository.groupInfo(conversationId)
             val members = repository.groupMembers(conversationId)
+            val resolvedInfo = (info as? ChatResult.Success)?.value ?: mutableState.value.groupInfo
             mutableState.update { current ->
                 current.copy(
-                    groupInfo = (info as? ChatResult.Success)?.value ?: current.groupInfo,
+                    groupInfo = resolvedInfo,
                     groupMembers = (members as? ChatResult.Success)?.value ?: current.groupMembers,
                     isGroupLoading = false,
                     groupError = (info as? ChatResult.Failure)?.message
                         ?: (members as? ChatResult.Failure)?.message,
                 )
+            }
+            val isAdmin = resolvedInfo?.isAdmin == true ||
+                (resolvedInfo?.currentUserId != null && resolvedInfo.currentUserId == resolvedInfo.createdByUserId)
+            if (isAdmin) {
+                loadGroupJoinRequests(conversationId)
+            } else {
+                mutableState.update { it.copy(groupJoinRequests = emptyList(), isJoinRequestsLoading = false) }
+            }
+        }
+    }
+
+    private fun loadGroupJoinRequests(conversationId: String) {
+        viewModelScope.launch {
+            mutableState.update { it.copy(isJoinRequestsLoading = true) }
+            when (val res = repository.groupJoinRequests(conversationId)) {
+                is ChatResult.Success -> mutableState.update {
+                    it.copy(groupJoinRequests = res.value, isJoinRequestsLoading = false)
+                }
+                is ChatResult.Failure -> mutableState.update {
+                    it.copy(isJoinRequestsLoading = false)
+                }
+            }
+        }
+    }
+
+    fun approveGroupJoinRequest(userId: String) {
+        val conversationId = mutableState.value.conversationId ?: return
+        if (userId in mutableState.value.pendingJoinRequestActionIds) return
+        viewModelScope.launch {
+            mutableState.update {
+                it.copy(pendingJoinRequestActionIds = it.pendingJoinRequestActionIds + userId, groupError = null)
+            }
+            when (val res = repository.approveGroupJoinRequest(conversationId, userId)) {
+                is ChatResult.Success -> {
+                    mutableState.update {
+                        it.copy(
+                            groupJoinRequests = it.groupJoinRequests.filterNot { r -> r.userId == userId },
+                            pendingJoinRequestActionIds = it.pendingJoinRequestActionIds - userId,
+                        )
+                    }
+                    loadGroupDetails()
+                }
+                is ChatResult.Failure -> mutableState.update {
+                    it.copy(
+                        pendingJoinRequestActionIds = it.pendingJoinRequestActionIds - userId,
+                        groupError = res.message,
+                    )
+                }
+            }
+        }
+    }
+
+    fun rejectGroupJoinRequest(userId: String) {
+        val conversationId = mutableState.value.conversationId ?: return
+        if (userId in mutableState.value.pendingJoinRequestActionIds) return
+        viewModelScope.launch {
+            mutableState.update {
+                it.copy(pendingJoinRequestActionIds = it.pendingJoinRequestActionIds + userId, groupError = null)
+            }
+            when (val res = repository.rejectGroupJoinRequest(conversationId, userId)) {
+                is ChatResult.Success -> mutableState.update {
+                    it.copy(
+                        groupJoinRequests = it.groupJoinRequests.filterNot { r -> r.userId == userId },
+                        pendingJoinRequestActionIds = it.pendingJoinRequestActionIds - userId,
+                    )
+                }
+                is ChatResult.Failure -> mutableState.update {
+                    it.copy(
+                        pendingJoinRequestActionIds = it.pendingJoinRequestActionIds - userId,
+                        groupError = res.message,
+                    )
+                }
             }
         }
     }
