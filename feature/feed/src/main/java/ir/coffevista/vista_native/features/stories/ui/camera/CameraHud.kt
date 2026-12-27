@@ -58,7 +58,6 @@ internal fun CameraTopHud(
     flashMode: Int,
     onClose: () -> Unit,
     onCycleFlash: () -> Unit,
-    onFlipCamera: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -108,27 +107,17 @@ internal fun CameraTopHud(
             }
         }
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val flashIcon = when (flashMode) {
-                1 -> Icons.Default.FlashOn
-                2 -> Icons.Default.FlashAuto
-                else -> Icons.Default.FlashOff
-            }
-            CameraGlassIconButton(
-                icon = flashIcon,
-                contentDescription = "تغییر وضعیت فلش",
-                active = flashMode != 0,
-                onClick = onCycleFlash,
-            )
-            CameraGlassIconButton(
-                icon = Icons.Default.Cameraswitch,
-                contentDescription = "تعویض دوربین",
-                onClick = onFlipCamera,
-            )
+        val flashIcon = when (flashMode) {
+            1 -> Icons.Default.FlashOn
+            2 -> Icons.Default.FlashAuto
+            else -> Icons.Default.FlashOff
         }
+        CameraGlassIconButton(
+            icon = flashIcon,
+            contentDescription = "تغییر وضعیت فلش",
+            active = flashMode != 0,
+            onClick = onCycleFlash,
+        )
     }
 }
 

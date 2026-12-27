@@ -491,7 +491,6 @@ internal fun StoryCameraStudio(
                 onClose()
             },
             onCycleFlash = { flashMode = (flashMode + 1) % 3 },
-            onFlipCamera = { flipCamera() },
             modifier = Modifier.align(Alignment.TopCenter),
         )
 

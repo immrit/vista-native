@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -74,10 +75,11 @@ internal fun SwipeUpGalleryDrawer(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .statusBarsPadding()
             .clip(sheetShape)
             .background(
                 Brush.verticalGradient(
-                    listOf(Color(0xF011131B), Color(0xFA090B10)),
+                    listOf(Color(0xFC11131B), Color(0xFF090B10)),
                 ),
                 sheetShape,
             )

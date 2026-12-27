@@ -505,9 +505,12 @@ fun StoryEditorScreen(
                         onResetMediaTransform = viewModel::resetMediaTransform,
                     )
 
+                    val isFullScreenToolOpen = activeModal is ActiveEditorModal.TextEditor ||
+                        activeModal == ActiveEditorModal.DrawingEditor
+
                     // Top Glass Toolbar
                     AnimatedVisibility(
-                        visible = activeDraggingId == null,
+                        visible = activeDraggingId == null && !isFullScreenToolOpen,
                         enter = fadeIn(),
                         exit = fadeOut(),
                         modifier = Modifier
@@ -566,7 +569,7 @@ fun StoryEditorScreen(
                         uiState.elements.firstOrNull { it.id == selectedElementId && it.type == "reaction" }
                     }
                     AnimatedVisibility(
-                        visible = selectedReaction != null && activeDraggingId == null,
+                        visible = selectedReaction != null && activeDraggingId == null && !isFullScreenToolOpen,
                         enter = fadeIn() + scaleIn(initialScale = 0.9f),
                         exit = fadeOut() + scaleOut(targetScale = 0.9f),
                         modifier = Modifier
@@ -597,7 +600,7 @@ fun StoryEditorScreen(
 
                     // Bottom Publish Bar
                     AnimatedVisibility(
-                        visible = activeDraggingId == null,
+                        visible = activeDraggingId == null && !isFullScreenToolOpen,
                         enter = fadeIn(),
                         exit = fadeOut(),
                         modifier = Modifier

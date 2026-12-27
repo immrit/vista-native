@@ -31,14 +31,20 @@ import ir.coffevista.vista_native.features.stories.ui.render.StoryDominantColors
 import ir.coffevista.vista_native.features.stories.ui.render.StoryElementLayers
 import ir.coffevista.vista_native.features.stories.ui.canvas.StageSize
 import ir.coffevista.vista_native.features.stories.ui.canvas.StoryTransform
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(AndroidJUnit4::class)
 class StoryExportParityTest {
@@ -101,21 +107,34 @@ class StoryExportParityTest {
             composeRule.waitForIdle()
             val liveBitmap = composeRule.onNodeWithTag("live_stage").captureToImage().asAndroidBitmap()
 
-            val exportResult = runBlocking {
-                controller.captureOffViewport(
-                    HybridPhotoExportRequest(
-                        id = UUID.randomUUID().toString(),
-                        mediaUri = null,
-                        mediaTransform = StoryTransform(cx = 0.5f, cy = 0.5f, scale = 1f, rotation = 0f),
-                        dominantColors = dominant,
-                        elementsToRender = elements,
-                        outputFile = outputFile,
-                        jpegQuality = 95,
-                    ),
-                )
+            val exportRef = AtomicReference<Result<File>?>(null)
+            val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+            try {
+                composeRule.runOnUiThread {
+                    testScope.launch {
+                        exportRef.set(
+                            controller.captureOffViewport(
+                                HybridPhotoExportRequest(
+                                    id = UUID.randomUUID().toString(),
+                                    mediaUri = null,
+                                    mediaTransform = StoryTransform(cx = 0.5f, cy = 0.5f, scale = 1f, rotation = 0f),
+                                    dominantColors = dominant,
+                                    elementsToRender = elements,
+                                    outputFile = outputFile,
+                                    jpegQuality = 95,
+                                ),
+                            ),
+                        )
+                    }
+                }
+                composeRule.waitUntil(timeoutMillis = 15_000L) { exportRef.get() != null }
+            } finally {
+                testScope.cancel()
             }
 
-            assertTrue("Expected export success: ${exportResult.exceptionOrNull()}", exportResult.isSuccess)
+            val exportResult = exportRef.get()
+            assertNotNull("Timed out waiting for hybrid export result", exportResult)
+            assertTrue("Expected export success: ${exportResult!!.exceptionOrNull()}", exportResult.isSuccess)
             val exportedBitmap = BitmapFactory.decodeFile(outputFile.absolutePath)
             try {
                 assertEquals(1080, exportedBitmap.width)
