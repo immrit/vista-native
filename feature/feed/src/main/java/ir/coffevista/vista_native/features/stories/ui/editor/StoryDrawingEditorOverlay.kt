@@ -2,18 +2,28 @@ package ir.coffevista.vista_native.features.stories.ui.editor
 
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,6 +32,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,7 +48,6 @@ import androidx.compose.material.icons.filled.Colorize
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
@@ -48,20 +58,24 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ir.coffevista.vista_native.core.designsystem.glass.VistaGlassPillButton
 import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
 import ir.coffevista.vista_native.features.stories.ui.canvas.StoryStage
 import ir.coffevista.vista_native.features.stories.ui.components.StoryWedgeSlider
@@ -73,6 +87,7 @@ import ir.coffevista.vista_native.features.stories.ui.render.StoryPalette
 import ir.coffevista.vista_native.features.stories.ui.render.StoryStroke
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun StoryDrawingEditorOverlay(
     initialStrokes: List<StoryStroke>,
@@ -137,24 +152,56 @@ internal fun StoryDrawingEditorOverlay(
                     .fillMaxSize()
                     .pointerInput(selectedBrush, selectedColor, selectedWidth, isEyedropperActive, widthPx, heightPx) {
                         if (isEyedropperActive) return@pointerInput
-                        detectDragGestures(
-                            onDragStart = { offset ->
-                                activePointsBuffer.clear()
-                                activePointsBuffer.add(
-                                    (offset.x / widthPx).coerceIn(0f, 1f) to (offset.y / heightPx).coerceIn(0f, 1f),
-                                )
-                                activePointVersion.intValue++
-                            },
-                            onDrag = { change, _ ->
-                                change.consume()
-                                activePointsBuffer.add(
-                                    (change.position.x / widthPx).coerceIn(0f, 1f) to
-                                        (change.position.y / heightPx).coerceIn(0f, 1f),
-                                )
-                                activePointVersion.intValue++
-                            },
-                            onDragEnd = {
-                                if (activePointsBuffer.isNotEmpty()) {
+                        val minStepPx = 2.0f
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            activePointsBuffer.clear()
+                            var lastPx = down.position
+                            activePointsBuffer.add(
+                                (lastPx.x / widthPx).coerceIn(0f, 1f) to
+                                    (lastPx.y / heightPx).coerceIn(0f, 1f),
+                            )
+                            activePointVersion.intValue++
+                            var completedCleanly = false
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    var addedAny = false
+                                    change.historical.forEach { hist ->
+                                        val hp = hist.position
+                                        if ((hp - lastPx).getDistance() >= minStepPx) {
+                                            activePointsBuffer.add(
+                                                (hp.x / widthPx).coerceIn(0f, 1f) to
+                                                    (hp.y / heightPx).coerceIn(0f, 1f),
+                                            )
+                                            lastPx = hp
+                                            addedAny = true
+                                        }
+                                    }
+                                    val curPos = change.position
+                                    val minDist = if (!change.pressed) 0.5f else minStepPx
+                                    if ((curPos - lastPx).getDistance() >= minDist) {
+                                        activePointsBuffer.add(
+                                            (curPos.x / widthPx).coerceIn(0f, 1f) to
+                                                (curPos.y / heightPx).coerceIn(0f, 1f),
+                                        )
+                                        lastPx = curPos
+                                        addedAny = true
+                                    }
+                                    if (addedAny) {
+                                        activePointVersion.intValue++
+                                    }
+                                    if (change.pressed) {
+                                        change.consume()
+                                    } else {
+                                        change.consume()
+                                        completedCleanly = true
+                                        break
+                                    }
+                                }
+                                if (completedCleanly && activePointsBuffer.isNotEmpty()) {
                                     strokes = strokes + StoryStroke(
                                         brush = selectedBrush,
                                         argb = selectedColor.toArgb(),
@@ -162,15 +209,12 @@ internal fun StoryDrawingEditorOverlay(
                                         points = ArrayList(activePointsBuffer),
                                     )
                                     redoStrokes = emptyList()
-                                    activePointsBuffer.clear()
-                                    activePointVersion.intValue++
                                 }
-                            },
-                            onDragCancel = {
+                            } finally {
                                 activePointsBuffer.clear()
                                 activePointVersion.intValue++
-                            },
-                        )
+                            }
+                        }
                     },
             )
 
@@ -246,30 +290,27 @@ internal fun StoryDrawingEditorOverlay(
             }
         }
 
-        // Top HUD Bar with Close, Undo, Redo, Eyedropper, Clear, Done
+        // Top HUD Bar with sleek frosted-glass circles and crisp white Done circle
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            IconButton(
+            EditorGlassCircleButton(
+                icon = Icons.Default.Close,
+                contentDescription = "انصراف",
                 onClick = onDismiss,
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.6f)),
-            ) {
-                Icon(Icons.Default.Close, contentDescription = "انصراف", tint = Color.White)
-            }
+            )
 
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(
+                EditorGlassCircleSlot(
+                    enabled = strokes.isNotEmpty(),
                     onClick = {
                         if (strokes.isNotEmpty()) {
                             val removed = strokes.last()
@@ -277,20 +318,17 @@ internal fun StoryDrawingEditorOverlay(
                             redoStrokes = redoStrokes + removed
                         }
                     },
-                    enabled = strokes.isNotEmpty(),
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.6f)),
                 ) {
                     Icon(
                         Icons.AutoMirrored.Filled.Undo,
                         contentDescription = "بازگشت",
-                        tint = if (strokes.isNotEmpty()) Color.White else Color.Gray,
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp),
                     )
                 }
 
-                IconButton(
+                EditorGlassCircleSlot(
+                    enabled = redoStrokes.isNotEmpty(),
                     onClick = {
                         if (redoStrokes.isNotEmpty()) {
                             val restored = redoStrokes.last()
@@ -298,62 +336,50 @@ internal fun StoryDrawingEditorOverlay(
                             strokes = strokes + restored
                         }
                     },
-                    enabled = redoStrokes.isNotEmpty(),
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.6f)),
                 ) {
                     Icon(
                         Icons.AutoMirrored.Filled.Redo,
                         contentDescription = "انجام مجدد",
-                        tint = if (redoStrokes.isNotEmpty()) Color.White else Color.Gray,
-                    )
-                }
-
-                IconButton(
-                    onClick = { isEyedropperActive = !isEyedropperActive },
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(if (isEyedropperActive) VistaBrandColors.Coral else Color.Black.copy(alpha = 0.6f)),
-                ) {
-                    Icon(
-                        Icons.Default.Colorize,
-                        contentDescription = "قطره‌چکان رنگ",
                         tint = Color.White,
+                        modifier = Modifier.size(19.dp),
                     )
                 }
 
-                IconButton(
+                EditorGlassCircleButton(
+                    icon = Icons.Default.Colorize,
+                    contentDescription = "قطره‌چکان رنگ",
+                    active = isEyedropperActive,
+                    onClick = { isEyedropperActive = !isEyedropperActive },
+                )
+
+                EditorGlassCircleSlot(
+                    enabled = strokes.isNotEmpty(),
                     onClick = {
                         if (strokes.isNotEmpty()) {
                             redoStrokes = strokes.reversed()
                             strokes = emptyList()
                         }
                     },
-                    enabled = strokes.isNotEmpty(),
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.6f)),
                 ) {
                     Icon(
                         Icons.Default.Delete,
                         contentDescription = "پاک کردن همه",
-                        tint = if (strokes.isNotEmpty()) Color.White else Color.Gray,
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp),
                     )
                 }
             }
 
-            IconButton(
+            EditorGlassCircleSlot(
                 onClick = { onDone(strokes) },
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(VistaBrandColors.ViuBlueDeep),
+                containerColor = Color.White,
             ) {
-                Icon(Icons.Default.Check, contentDescription = "تایید نقاشی", tint = Color.White)
+                Icon(
+                    Icons.Default.Check,
+                    contentDescription = "تایید نقاشی",
+                    tint = Color(0xFF0E1016),
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
 
@@ -399,97 +425,172 @@ internal fun StoryDrawingEditorOverlay(
             }
         }
 
-        // Bottom Glassmorphic Brush Studio Panel
+        // Airy two-tier floating brush studio dock (no bulky bordered card box)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(Color(0xE8141418))
-                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
-                .padding(vertical = 14.dp),
+                .padding(bottom = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            AnimatedVisibility(
+                visible = selectedBrush != StoryBrush.Eraser,
+                enter = fadeIn(),
+                exit = fadeOut(),
             ) {
-                BrushModePill(
-                    label = "قلم",
-                    icon = Icons.Default.Edit,
-                    selected = selectedBrush == StoryBrush.Pen,
-                    onClick = { selectedBrush = StoryBrush.Pen },
-                )
-                BrushModePill(
-                    label = "نئون",
-                    icon = Icons.Default.Bolt,
-                    selected = selectedBrush == StoryBrush.Neon,
-                    onClick = { selectedBrush = StoryBrush.Neon },
-                )
-                BrushModePill(
-                    label = "ماژیک",
-                    icon = Icons.Default.Brush,
-                    selected = selectedBrush == StoryBrush.Marker,
-                    onClick = { selectedBrush = StoryBrush.Marker },
-                )
-                BrushModePill(
-                    label = "پاک‌کن",
-                    icon = Icons.Default.AutoFixNormal,
-                    selected = selectedBrush == StoryBrush.Eraser,
-                    onClick = { selectedBrush = StoryBrush.Eraser },
-                )
-            }
-
-            if (selectedBrush != StoryBrush.Eraser) {
-                Spacer(Modifier.height(10.dp))
-
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp),
+                        .padding(horizontal = 20.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     StoryPalette.presets.forEach { color ->
                         val isSelected = selectedColor == color
+                        val swatchScale by animateFloatAsState(
+                            targetValue = if (isSelected) 1.18f else 1f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioLowBouncy,
+                                stiffness = Spring.StiffnessMedium,
+                            ),
+                            label = "brush_swatch_scale",
+                        )
                         Box(
                             modifier = Modifier
-                                .size(28.dp)
+                                .size(26.dp)
+                                .graphicsLayer {
+                                    scaleX = swatchScale
+                                    scaleY = swatchScale
+                                }
                                 .clip(CircleShape)
-                                .background(color)
-                                .clickable { selectedColor = color }
-                                .then(
-                                    if (isSelected) {
-                                        Modifier.border(2.5.dp, Color.White, CircleShape)
-                                    } else Modifier,
+                                .background(color, CircleShape)
+                                .border(
+                                    width = if (isSelected) 2.2.dp else 1.dp,
+                                    color = if (isSelected) Color.White else Color.White.copy(alpha = 0.28f),
+                                    shape = CircleShape,
+                                )
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = { selectedColor = color },
                                 ),
                         )
                     }
                 }
             }
+
+            DrawingSegmentedBrushDock(
+                selectedBrush = selectedBrush,
+                onSelectBrush = { selectedBrush = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+            )
         }
     }
 }
 
+private data class BrushDockOption(
+    val brush: StoryBrush,
+    val label: String,
+    val icon: ImageVector,
+)
+
+private val BrushDockOptions = listOf(
+    BrushDockOption(StoryBrush.Pen, "قلم", Icons.Default.Edit),
+    BrushDockOption(StoryBrush.Neon, "نئون", Icons.Default.Bolt),
+    BrushDockOption(StoryBrush.Marker, "ماژیک", Icons.Default.Brush),
+    BrushDockOption(StoryBrush.Eraser, "پاک‌کن", Icons.Default.AutoFixNormal),
+)
+
 @Composable
-private fun BrushModePill(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
-    onClick: () -> Unit,
+private fun DrawingSegmentedBrushDock(
+    selectedBrush: StoryBrush,
+    onSelectBrush: (StoryBrush) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    VistaGlassPillButton(
-        text = label,
-        icon = icon,
-        selected = selected,
-        accentColor = VistaBrandColors.ViuBlueDeep,
-        onClick = onClick,
+    val selectedIndex = BrushDockOptions.indexOfFirst { it.brush == selectedBrush }.coerceAtLeast(0)
+    val animatedIndex by animateFloatAsState(
+        targetValue = selectedIndex.toFloat(),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioLowBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "brush_dock_index",
     )
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val dockShape = RoundedCornerShape(50)
+
+    BoxWithConstraints(
+        modifier = modifier
+            .height(44.dp)
+            .clip(dockShape)
+            .background(Color(0xCC11131B), dockShape)
+            .border(
+                width = 0.75.dp,
+                brush = Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.06f)),
+                ),
+                shape = dockShape,
+            )
+            .padding(4.dp),
+    ) {
+        val segmentWidth = maxWidth / BrushDockOptions.size
+        val segmentWidthPx = with(LocalDensity.current) { segmentWidth.toPx() }
+        val rtlSign = if (isRtl) -1f else 1f
+
+        // Sliding active indicator rendered strictly in graphicsLayer phase (RTL-aware)
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .width(segmentWidth)
+                .fillMaxHeight()
+                .graphicsLayer {
+                    translationX = animatedIndex * segmentWidthPx * rtlSign
+                }
+                .clip(RoundedCornerShape(50))
+                .background(Color.White.copy(alpha = 0.94f), RoundedCornerShape(50)),
+        )
+
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BrushDockOptions.forEach { option ->
+                val isSelected = option.brush == selectedBrush
+                val tint = if (isSelected) Color(0xFF0E1016) else Color.White.copy(alpha = 0.78f)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(50))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { onSelectBrush(option.brush) },
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = option.icon,
+                        contentDescription = option.label,
+                        tint = tint,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = option.label,
+                        color = tint,
+                        fontSize = 11.5.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
 }

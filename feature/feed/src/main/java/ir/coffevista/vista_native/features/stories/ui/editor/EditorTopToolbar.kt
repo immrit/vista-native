@@ -1,8 +1,13 @@
 package ir.coffevista.vista_native.features.stories.ui.editor
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -21,18 +26,22 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ir.coffevista.vista_native.core.designsystem.tokens.VistaBrandColors
 
 /**
- * Top glassmorphic toolbar for the layered story editor.
+ * Top frosted-glass floating toolbar for the layered story editor.
  *
  * Calls [onFlushTransient] synchronously before Undo, Redo, or opening tool overlays.
  */
@@ -55,13 +64,13 @@ internal fun EditorTopToolbar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             EditorGlassCircleButton(
                 icon = Icons.Default.Close,
@@ -79,7 +88,6 @@ internal fun EditorTopToolbar(
                         onFlushTransient()
                         onUndo()
                     },
-                    sizeDp = 36,
                 )
             }
             if (canRedo) {
@@ -90,32 +98,19 @@ internal fun EditorTopToolbar(
                         onFlushTransient()
                         onRedo()
                     },
-                    sizeDp = 36,
                 )
             }
         }
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xB8101219))
-                    .border(
-                        width = 0.85.dp,
-                        brush = Brush.verticalGradient(
-                            listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f)),
-                        ),
-                        shape = CircleShape,
-                    )
-                    .clickable {
-                        onFlushTransient()
-                        onOpenText()
-                    },
-                contentAlignment = Alignment.Center,
+            EditorGlassCircleSlot(
+                onClick = {
+                    onFlushTransient()
+                    onOpenText()
+                },
             ) {
                 Text(
                     text = "Aa",
@@ -132,7 +127,6 @@ internal fun EditorTopToolbar(
                     onFlushTransient()
                     onOpenStickers()
                 },
-                sizeDp = 38,
             )
 
             EditorGlassCircleButton(
@@ -142,7 +136,6 @@ internal fun EditorTopToolbar(
                     onFlushTransient()
                     onOpenDrawing()
                 },
-                sizeDp = 38,
             )
 
             EditorGlassCircleButton(
@@ -152,7 +145,6 @@ internal fun EditorTopToolbar(
                     onFlushTransient()
                     onOpenCutout()
                 },
-                sizeDp = 38,
             )
 
             EditorGlassCircleButton(
@@ -163,7 +155,6 @@ internal fun EditorTopToolbar(
                     onFlushTransient()
                     onOpenMusic()
                 },
-                sizeDp = 38,
             )
         }
     }
@@ -177,27 +168,76 @@ internal fun EditorGlassCircleButton(
     modifier: Modifier = Modifier,
     active: Boolean = false,
     sizeDp: Int = 40,
+    containerColor: Color = Color(0x9E0E1017),
+    iconTint: Color = if (active) VistaBrandColors.ViuBlue else Color.White,
 ) {
-    Box(
-        modifier = modifier
-            .size(sizeDp.dp)
-            .clip(CircleShape)
-            .background(if (active) Color(0xFF0097C7) else Color(0xB8101219))
-            .border(
-                width = 0.85.dp,
-                brush = Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f)),
-                ),
-                shape = CircleShape,
-            )
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
+    EditorGlassCircleSlot(
+        onClick = onClick,
+        modifier = modifier,
+        active = active,
+        sizeDp = sizeDp,
+        containerColor = containerColor,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = Color.White,
+            tint = iconTint,
             modifier = Modifier.size(19.dp),
         )
+    }
+}
+
+@Composable
+internal fun EditorGlassCircleSlot(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    active: Boolean = false,
+    enabled: Boolean = true,
+    sizeDp: Int = 40,
+    containerColor: Color = Color(0x9E0E1017),
+    content: @Composable () -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) 0.90f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "editor_circle_scale",
+    )
+    val borderBrush = Brush.verticalGradient(
+        colors = if (active) {
+            listOf(Color.White.copy(alpha = 0.85f), VistaBrandColors.ViuBlue.copy(alpha = 0.55f))
+        } else {
+            listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.06f))
+        },
+    )
+
+    Box(
+        modifier = modifier
+            .size(sizeDp.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                alpha = if (enabled) 1f else 0.4f
+            }
+            .clip(CircleShape)
+            .background(containerColor, CircleShape)
+            .border(
+                width = if (active) 1.dp else 0.75.dp,
+                brush = borderBrush,
+                shape = CircleShape,
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
     }
 }

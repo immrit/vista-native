@@ -436,4 +436,42 @@ class StoryGeometryAndTextEngineTest {
         assertEquals(15_000, musicDecoded.music?.startMs)
         assertEquals(45_000, musicDecoded.music?.endMs)
     }
+
+    @Test
+    fun `raw transform accumulation prevents sticking during sequential smooth drags across center`() {
+        val stage = StageSize(width = 1080f, height = 1920f)
+        val snapEngine = StorySnapEngine(stage)
+        var rawTransform = StoryTransform(cx = 0.5f, cy = 0.5f)
+        var displayTransform = rawTransform
+        var snapState = SnapState.None
+
+        // 30 sequential +10px horizontal drag frames (+300px total)
+        var prevX = 540f
+        repeat(30) {
+            val nextX = prevX + 10f
+            rawTransform = StoryTransformMath.applyGesture(
+                t = rawTransform,
+                stage = stage,
+                prevCentroidX = prevX,
+                prevCentroidY = 960f,
+                centroidX = nextX,
+                centroidY = 960f,
+                zoom = 1f,
+                rotationDeg = 0f,
+            )
+            val snapRes = snapEngine.snap(
+                raw = rawTransform,
+                halfW = 100f,
+                halfH = 50f,
+                previous = snapState,
+            )
+            snapState = snapRes.state
+            displayTransform = snapRes.transform
+            prevX = nextX
+        }
+
+        val expectedCx = (540f + 300f) / 1080f
+        assertEquals(expectedCx, displayTransform.cx, 2f / 1080f)
+        assertEquals(0.5f, displayTransform.cy, 0.001f)
+    }
 }

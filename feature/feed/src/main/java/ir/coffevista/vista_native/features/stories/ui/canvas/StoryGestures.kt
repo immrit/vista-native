@@ -83,7 +83,12 @@ internal suspend fun PointerInputScope.detectStoryGestures(callbacks: () -> Stor
                 val zoomMotion = abs(1f - zoomAcc) * centroidSize
                 val rotationMotion = abs(rotationAcc * PI.toFloat() / 180f * centroidSize)
                 val panMotion = panAcc.getDistance()
-                if (zoomMotion > touchSlop || rotationMotion > touchSlop || panMotion > touchSlop) {
+                val effectiveSlop = if (activeId != null) {
+                    (touchSlop * 0.55f).coerceAtLeast(6f)
+                } else {
+                    touchSlop
+                }
+                if (zoomMotion > effectiveSlop || rotationMotion > effectiveSlop || panMotion > effectiveSlop) {
                     pastSlop = true
                     val id = activeId
                     if (id != null) {

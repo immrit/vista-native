@@ -69,8 +69,11 @@ internal fun StoryDrawingLayer(
     val cachedPaths = remember(strokes) { strokes.map(::CachedStrokePath) }
     val reusableActivePath = remember { Path() }
 
+    val hasEraser = activeStroke?.brush == StoryBrush.Eraser || strokes.any { it.brush == StoryBrush.Eraser }
     Canvas(
-        modifier = modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
+        modifier = modifier.graphicsLayer {
+            compositingStrategy = if (hasEraser) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+        },
     ) {
         for (i in cachedPaths.indices) {
             val cached = cachedPaths[i]

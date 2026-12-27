@@ -57,18 +57,23 @@ import ir.coffevista.vista_native.features.stories.ui.render.StoryElementLayers
  */
 internal class EditorCanvasController(
     val transientTransforms: SnapshotStateMap<String, StoryTransform> = mutableStateMapOf(),
+    val rawTransientTransforms: MutableMap<String, StoryTransform> = mutableMapOf(),
 ) {
     /**
      * Synchronously flushes every pending transient transform to committed ViewModel state
-     * and clears [transientTransforms]. Safe to invoke when empty.
+     * and clears [transientTransforms] and [rawTransientTransforms]. Safe to invoke when empty.
      */
     fun flushTransientTransform(
         onCommitMediaTransform: (StoryTransform) -> Unit,
         onCommitElementTransform: (String, StoryTransform) -> Unit,
     ): Int {
-        if (transientTransforms.isEmpty()) return 0
+        if (transientTransforms.isEmpty()) {
+            rawTransientTransforms.clear()
+            return 0
+        }
         val snapshot = transientTransforms.toMap()
         transientTransforms.clear()
+        rawTransientTransforms.clear()
         snapshot.forEach { (id, transform) ->
             if (id == PRIMARY_MEDIA_GESTURE_ID) {
                 onCommitMediaTransform(transform.copy(scale = transform.scale.coerceIn(0.35f, 4.0f)))
@@ -120,6 +125,7 @@ internal fun BoxScope.EditorCanvasHost(
     modifier: Modifier = Modifier,
 ) {
     val transientTransforms = canvasController.transientTransforms
+    val rawTransientTransforms = canvasController.rawTransientTransforms
 
     StoryStage(
         modifier = modifier.fillMaxSize(),
@@ -243,12 +249,15 @@ internal fun BoxScope.EditorCanvasHost(
                 override fun onGestureStart(id: String) {
                     onActiveDraggingChange(id)
                     if (id == PRIMARY_MEDIA_GESTURE_ID) {
+                        rawTransientTransforms[id] = latestMediaTransform
                         transientTransforms[id] = latestMediaTransform
                     } else {
                         onSelectedElementChange(id)
                         val el = latestElements.firstOrNull { it.id == id }
                         if (el != null) {
-                            transientTransforms[id] = el.resolvedTransform()
+                            val initial = el.resolvedTransform()
+                            rawTransientTransforms[id] = initial
+                            transientTransforms[id] = initial
                         }
                         onBringToFront(id)
                     }
@@ -266,10 +275,12 @@ internal fun BoxScope.EditorCanvasHost(
                     pointerY: Float,
                 ) {
                     val id = latestDraggingId ?: return
-                    val current = transientTransforms[id] ?: return
+                    // Accumulate deltas strictly on the UNSNAPPED raw transform so magnetic snap
+                    // never feeds back into the next frame and glues widgets to center/margins.
+                    val currentRaw = rawTransientTransforms[id] ?: transientTransforms[id] ?: return
 
-                    val updated = StoryTransformMath.applyGesture(
-                        t = current,
+                    val updatedRaw = StoryTransformMath.applyGesture(
+                        t = currentRaw,
                         stage = stage,
                         prevCentroidX = prevCx,
                         prevCentroidY = prevCy,
@@ -278,10 +289,11 @@ internal fun BoxScope.EditorCanvasHost(
                         zoom = zoom,
                         rotationDeg = rotationDeg,
                     )
+                    rawTransientTransforms[id] = updatedRaw
 
                     if (id == PRIMARY_MEDIA_GESTURE_ID) {
                         val snapRes = snapEngine.snap(
-                            raw = updated,
+                            raw = updatedRaw,
                             halfW = stage.width * 0.5f,
                             halfH = stage.height * 0.5f,
                             previous = latestSnapState,
@@ -301,7 +313,7 @@ internal fun BoxScope.EditorCanvasHost(
                     val halfW = (size?.width?.toFloat() ?: 140f) / 2f
                     val halfH = (size?.height?.toFloat() ?: 68f) / 2f
                     val snapRes = snapEngine.snap(
-                        raw = updated,
+                        raw = updatedRaw,
                         halfW = halfW,
                         halfH = halfH,
                         previous = latestSnapState,
@@ -325,6 +337,7 @@ internal fun BoxScope.EditorCanvasHost(
                 override fun onGestureEnd(id: String, cancelled: Boolean) {
                     val finalTransform = transientTransforms[id]
                     transientTransforms.remove(id)
+                    rawTransientTransforms.remove(id)
                     onSnapChange(SnapState.None, SnapGuides.None)
 
                     if (id == PRIMARY_MEDIA_GESTURE_ID) {

@@ -217,29 +217,32 @@ fun VistaGlassPillButton(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled) 0.94f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        targetValue = if (isPressed && enabled) 0.95f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
         label = "glass_pill_scale",
     )
     val bgColor by animateColorAsState(
         targetValue = when {
-            !enabled -> Color.White.copy(alpha = 0.08f)
-            selected -> accentColor
-            else -> Color.White.copy(alpha = 0.14f)
+            !enabled -> Color(0x52141720)
+            selected -> accentColor.copy(alpha = if (accentColor.luminance() > 0.55f) 0.96f else 0.90f)
+            else -> Color(0xB8141720)
         },
         animationSpec = tween(140),
         label = "glass_pill_bg",
     )
     val contentColor = when {
-        !enabled -> Color.White.copy(alpha = 0.38f)
-        selected && accentColor.luminance() > 0.55f -> Color(0xFF101218)
+        !enabled -> Color.White.copy(alpha = 0.36f)
+        selected && accentColor.luminance() > 0.55f -> Color(0xFF0E1016)
         else -> Color.White
     }
     val borderBrush = Brush.verticalGradient(
         colors = if (selected && enabled) {
-            listOf(Color.White.copy(alpha = 0.55f), accentColor.copy(alpha = 0.45f))
+            listOf(Color.White.copy(alpha = 0.42f), accentColor.copy(alpha = 0.25f))
         } else {
-            listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.06f))
+            listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.05f))
         },
     )
     val shape = RoundedCornerShape(50)
@@ -253,14 +256,14 @@ fun VistaGlassPillButton(
             }
             .clip(shape)
             .background(bgColor, shape)
-            .border(width = 0.85.dp, brush = borderBrush, shape = shape)
+            .border(width = 0.75.dp, brush = borderBrush, shape = shape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 enabled = enabled,
                 onClick = onClick,
             )
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 13.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -269,16 +272,16 @@ fun VistaGlassPillButton(
                 imageVector = icon,
                 contentDescription = null,
                 tint = contentColor,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(15.dp),
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(5.dp))
         }
         BasicText(
             text = text,
             style = TextStyle(
                 fontFamily = VistaFontFamily,
-                fontSize = 13.sp,
-                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Bold,
+                fontSize = 12.5.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                 color = contentColor,
                 textDirection = TextDirection.Content,
             ),

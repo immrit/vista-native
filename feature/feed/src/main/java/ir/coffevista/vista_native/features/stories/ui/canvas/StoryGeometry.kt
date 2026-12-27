@@ -394,11 +394,11 @@ internal class StorySnapEngine(private val stage: StageSize) {
     }
 
     companion object {
-        const val ENTER_UNITS = 6f
-        const val HOLD_UNITS = 14f
+        const val ENTER_UNITS = 4.5f
+        const val HOLD_UNITS = 8.0f
         const val DETENT_STEP = 45f
-        const val DETENT_ENTER = 3.0f
-        const val DETENT_HOLD = 6.5f
+        const val DETENT_ENTER = 2.8f
+        const val DETENT_HOLD = 4.8f
     }
 }
 
