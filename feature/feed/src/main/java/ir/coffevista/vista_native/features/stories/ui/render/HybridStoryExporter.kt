@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import ir.coffevista.vista_native.features.stories.domain.StoryElement
+import ir.coffevista.vista_native.features.stories.ui.canvas.LocalStageSize
 import ir.coffevista.vista_native.features.stories.ui.canvas.StageSize
 import ir.coffevista.vista_native.features.stories.ui.canvas.StoryTransform
 import ir.coffevista.vista_native.features.stories.ui.canvas.partitionForPhotoExport
@@ -205,12 +206,21 @@ internal fun HybridStoryExportHost(
         }
     }
 
+    val exportStage = StageSize(
+        width = StoryRasterizer.EXPORT_WIDTH.toFloat(),
+        height = StoryRasterizer.EXPORT_HEIGHT.toFloat(),
+    )
     CompositionLocalProvider(
-        LocalDensity provides Density(density = 1f, fontScale = 1f),
-        LocalLayoutDirection provides LayoutDirection.Rtl,
+        // CRITICAL: Match StoryStage's exact unit density (1080/360 = 3f) and LTR Cartesian
+        // coordinate system so baked text, stickers, and cutouts render at exact 1:1 size
+        // and position instead of 3x smaller or shifted off the right edge!
+        LocalDensity provides Density(density = exportStage.unit, fontScale = 1f),
+        LocalLayoutDirection provides LayoutDirection.Ltr,
+        LocalStageSize provides exportStage,
         LocalStoryDominantColors provides current.dominantColors,
     ) {
         Box(
+            contentAlignment = androidx.compose.ui.Alignment.TopStart,
             modifier = Modifier
                 .layout { measurable, _ ->
                     val placeable = measurable.measure(
@@ -258,10 +268,7 @@ internal fun HybridStoryExportHost(
                 if (current.elementsToRender.isNotEmpty()) {
                     StoryElementLayers(
                         elements = current.elementsToRender,
-                        stage = StageSize(
-                            width = StoryRasterizer.EXPORT_WIDTH.toFloat(),
-                            height = StoryRasterizer.EXPORT_HEIGHT.toFloat(),
-                        ),
+                        stage = exportStage,
                     )
                 }
             }

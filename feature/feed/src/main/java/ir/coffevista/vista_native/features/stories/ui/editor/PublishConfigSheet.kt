@@ -153,7 +153,7 @@ internal fun PublishConfigSheet(
                             LazyColumn(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 180.dp),
+                                    .heightIn(max = 220.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 items(closeFriendCandidates, key = { it.id }) { user ->
@@ -188,7 +188,7 @@ internal fun PublishConfigSheet(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                             Text(
-                                                text = "@${user.username}",
+                                                text = "\u2066@${user.username}\u2069",
                                                 color = Color.White.copy(alpha = 0.55f),
                                                 fontSize = 11.sp,
                                                 maxLines = 1,
