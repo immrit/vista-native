@@ -133,6 +133,10 @@ data class TopGroupDto(
     val name: String? = null,
     @SerialName("image")
     val image: String? = null,
+    @SerialName("invite_code")
+    val inviteCode: String? = null,
+    @SerialName("max_members")
+    val maxMembers: Int = 0,
     @SerialName("score")
     val score: Int = 0,
     @SerialName("member_count")
@@ -202,6 +206,8 @@ internal fun TopGroupDto.toDomain(): TopGroup = TopGroup(
     id = id.orEmpty(),
     name = name.orEmpty(),
     image = image?.takeIf(String::isNotBlank),
+    inviteCode = inviteCode?.trim()?.takeIf(String::isNotEmpty),
+    maxMembers = maxMembers,
     score = score,
     memberCount = memberCount,
     premiumCount = premiumCount,

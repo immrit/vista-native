@@ -69,6 +69,9 @@ object ShellRoutes {
     const val ChatGraph = "chat_graph"
     const val ChatRoot = "chat_root"
     const val ChatNewMessage = "chat_new_message"
+    const val ChatNewMessageRoute = "chat_new_message?group={group}"
+    fun chatNewMessage(groupMode: Boolean = false) =
+        if (groupMode) "chat_new_message?group=true" else "chat_new_message?group=false"
     fun chatDetail(reference: String, messageId: String? = null) =
         "chat_detail/$reference" + messageId?.let { "?messageId=$it" }.orEmpty()
     const val ChatDetailRoute = "chat_detail/{reference}?messageId={messageId}"

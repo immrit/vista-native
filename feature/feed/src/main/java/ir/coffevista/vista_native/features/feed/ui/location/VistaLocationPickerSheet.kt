@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -257,9 +258,10 @@ fun VistaLocationPickerSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(0.92f)
+                    .fillMaxHeight(0.88f)
                     .navigationBarsPadding()
-                    .padding(top = 14.dp, start = 16.dp, end = 16.dp, bottom = 10.dp),
+                    .imePadding()
+                    .padding(top = 14.dp, start = 16.dp, end = 16.dp, bottom = 12.dp),
             ) {
                 // Top Header Bar (Close, Title, Refresh)
                 Row(

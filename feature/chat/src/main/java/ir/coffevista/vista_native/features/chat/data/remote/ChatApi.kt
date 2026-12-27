@@ -211,6 +211,9 @@ interface ChatApi {
     @POST("v1/sessions/alert-action")
     suspend fun respondToSessionAlert(@Body request: SessionAlertActionRequest): SessionAlertActionResponse
 
+    @GET("v1/chat/groups/invite/{code}")
+    suspend fun previewGroupInvite(@Path("code") code: String): GroupInvitePreviewDto
+
     @POST("v1/chat/groups/join/{code}")
     suspend fun joinGroup(@Path("code") code: String): GroupCreatedDto
 
@@ -594,6 +597,19 @@ data class ReactionUpdateDto(
     @SerialName("message_id") val messageId: String = "",
     @SerialName("conversation_id") val conversationId: String = "",
     val reactions: List<ReactionDto>? = null,
+)
+
+@Serializable
+data class GroupInvitePreviewDto(
+    val id: String,
+    val name: String,
+    val image: String? = null,
+    @SerialName("invite_enabled") val inviteEnabled: Boolean = true,
+    @SerialName("member_count") val memberCount: Int = 0,
+    @SerialName("max_members") val maxMembers: Int = 0,
+    @SerialName("is_full") val isFull: Boolean = false,
+    @SerialName("is_member") val isMember: Boolean = false,
+    val type: String = "group",
 )
 
 @Serializable

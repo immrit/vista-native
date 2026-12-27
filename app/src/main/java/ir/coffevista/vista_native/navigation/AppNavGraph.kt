@@ -1469,11 +1469,53 @@ fun VistaApp(
                                 onContactClick = onUserClick,
                             )
                         },
-                        servicesTopGroups = { onBack, onGroupClick ->
+                        servicesTopGroups = { actions ->
+                            val allConversations by chatRepository.observeConversations(includeArchived = true)
+                                .collectAsStateWithLifecycle(initialValue = emptyList())
+                            val memberGroupIds = remember(allConversations) {
+                                allConversations
+                                    .asSequence()
+                                    .filter { it.type == ir.coffevista.vista_native.features.chat.domain.model.ConversationType.GROUP }
+                                    .map { it.id }
+                                    .toSet()
+                            }
                             TopGroupsScreen(
                                 repository = servicesRepository,
-                                onBack = onBack,
-                                onGroupClick = onGroupClick,
+                                memberGroupIds = memberGroupIds,
+                                onBack = actions.onBack,
+                                onOpenGroupChat = actions.onOpenGroupChat,
+                                onCreateGroup = actions.onCreateGroup,
+                                onPreviewInvite = { code ->
+                                    when (val res = chatRepository.previewGroupInvite(code)) {
+                                        is ir.coffevista.vista_native.features.chat.domain.repository.ChatResult.Success -> {
+                                            val p = res.value
+                                            Result.success(
+                                                ir.coffevista.vista_native.features.services.data.TopGroupPreview(
+                                                    id = p.id,
+                                                    name = p.name,
+                                                    imageUrl = p.imageUrl,
+                                                    inviteEnabled = p.inviteEnabled,
+                                                    memberCount = p.memberCount,
+                                                    maxMembers = p.maxMembers,
+                                                    isFull = p.isFull,
+                                                    isMember = p.isMember,
+                                                ),
+                                            )
+                                        }
+                                        is ir.coffevista.vista_native.features.chat.domain.repository.ChatResult.Failure ->
+                                            Result.failure(IllegalStateException(res.message))
+                                    }
+                                },
+                                onJoinByInvite = { code ->
+                                    when (val res = chatRepository.joinGroup(code)) {
+                                        is ir.coffevista.vista_native.features.chat.domain.repository.ChatResult.Success -> {
+                                            val conv = res.value
+                                            Result.success(conv.id to conv.title)
+                                        }
+                                        is ir.coffevista.vista_native.features.chat.domain.repository.ChatResult.Failure ->
+                                            Result.failure(IllegalStateException(res.message))
+                                    }
+                                },
                             )
                         },
                         servicesGameLaunch = { targetPath, onBack, onLaunchSuccess ->

@@ -161,6 +161,35 @@ class StoryVideoPoolController(
             if (neighbor == null || neighbor.mediaType != StoryMediaType.Video) return null
             return StorySecurityGuard.normalizeSafeHttpUrl(neighbor.mediaUrl)
         }
+
+        /**
+         * Sanitizes and clamps a music clip window `[rawStartMs, rawEndMs]` against
+         * [trackDurationMs] (when known > 0). Returns `(startMs, endMs)` where
+         * `endMs == 0L` means "play to natural track end".
+         */
+        fun computeExactClipWindow(
+            rawStartMs: Int,
+            rawEndMs: Int,
+            trackDurationMs: Long = 0L,
+        ): Pair<Long, Long> {
+            val safeStart = rawStartMs.toLong().coerceAtLeast(0L)
+            val clampedStart = if (trackDurationMs > 0L) {
+                safeStart.coerceAtMost((trackDurationMs - 500L).coerceAtLeast(0L))
+            } else {
+                safeStart
+            }
+            val safeEnd = if (rawEndMs > rawStartMs && rawEndMs > 0) {
+                val candidate = rawEndMs.toLong()
+                if (trackDurationMs > 0L) candidate.coerceAtMost(trackDurationMs) else candidate
+            } else {
+                0L
+            }
+            return if (safeEnd > clampedStart) {
+                clampedStart to safeEnd
+            } else {
+                clampedStart to 0L
+            }
+        }
     }
 }
 
@@ -201,6 +230,9 @@ internal class StoryVideoPlayerPool(
     private val onFirstFrameRendered: (url: String) -> Unit = {},
     private val onBufferingChanged: (url: String, isBuffering: Boolean) -> Unit = { _, _ -> },
     private val onVideoError: (url: String, errorCodeName: String) -> Unit = { _, _ -> },
+    private val onMusicBufferingChanged: (musicKey: String, isBuffering: Boolean) -> Unit = { _, _ -> },
+    private val onMusicReady: (musicKey: String, clipDurationMs: Long) -> Unit = { _, _ -> },
+    private val onMusicError: (musicKey: String, errorCodeName: String) -> Unit = { _, _ -> },
 ) {
     private val cacheDataSourceFactory = FeedVideoPlaybackCoordinator.buildCacheDataSourceFactory(context)
     private val preloadedUrls = mutableSetOf<String>()
@@ -211,6 +243,9 @@ internal class StoryVideoPlayerPool(
 
     private var musicPlayer: ExoPlayer? = null
     private var currentMusicKey: String? = null
+    private var currentMusicClipStartMs: Long = 0L
+    private var currentMusicClipEndMs: Long = 0L
+    private var currentMusicClipDurationMs: Long = 0L
 
     val activeSlotCount: Int get() = controller.activeSlotCount
 
@@ -267,28 +302,53 @@ internal class StoryVideoPlayerPool(
         }
     }
 
+    suspend fun preloadMusicBytes(url: String, maxBytes: Long = STORY_MUSIC_PRELOAD_BYTES) {
+        if (!preloadedUrls.add("music:$url")) return
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val cacheDs = (cacheDataSourceFactory as? CacheDataSource.Factory)
+                    ?.createDataSource() ?: return@runCatching
+                val dataSpec = DataSpec.Builder()
+                    .setUri(Uri.parse(url))
+                    .setPosition(0L)
+                    .setLength(maxBytes)
+                    .build()
+                CacheWriter(cacheDs, dataSpec, null, null).cache()
+            }.onFailure {
+                preloadedUrls.remove("music:$url")
+            }
+        }
+    }
+
     fun prepareMusic(
+        storyId: String,
         url: String,
         startMs: Int,
         endMs: Int,
         muted: Boolean,
         playWhenReady: Boolean,
-    ) {
-        val key = "$url|$startMs|$endMs"
+    ): String {
+        val (safeStartMs, safeEndMs) = StoryVideoPoolController.computeExactClipWindow(startMs, endMs)
+        val key = "$storyId|$url|$safeStartMs|$safeEndMs"
         if (currentMusicKey == key && musicPlayer != null) {
             musicPlayer?.volume = if (muted) 0f else 1f
             musicPlayer?.playWhenReady = playWhenReady
-            return
+            return key
         }
         releaseMusic()
         currentMusicKey = key
+        currentMusicClipStartMs = safeStartMs
+        currentMusicClipEndMs = safeEndMs
+        currentMusicClipDurationMs = if (safeEndMs > safeStartMs) safeEndMs - safeStartMs else 0L
+        onMusicBufferingChanged(key, true)
 
         val baseItem = MediaItem.fromUri(Uri.parse(url))
-        val item = if (startMs > 0 || endMs > startMs) {
+        val item = if (safeStartMs > 0L || safeEndMs > safeStartMs) {
             val clipBuilder = MediaItem.ClippingConfiguration.Builder()
-                .setStartPositionMs(startMs.coerceAtLeast(0).toLong())
-            if (endMs > startMs) {
-                clipBuilder.setEndPositionMs(endMs.toLong())
+                .setStartPositionMs(safeStartMs)
+                .setRelativeToDefaultPosition(false)
+            if (safeEndMs > safeStartMs) {
+                clipBuilder.setEndPositionMs(safeEndMs)
             }
             baseItem.buildUpon()
                 .setClippingConfiguration(clipBuilder.build())
@@ -305,13 +365,54 @@ internal class StoryVideoPlayerPool(
                 volume = if (muted) 0f else 1f
                 repeatMode = Player.REPEAT_MODE_ONE
                 addListener(object : Player.Listener {
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        when (playbackState) {
+                            Player.STATE_BUFFERING -> {
+                                onMusicBufferingChanged(key, true)
+                            }
+                            Player.STATE_READY -> {
+                                val resolvedDur = if (safeEndMs > safeStartMs) {
+                                    safeEndMs - safeStartMs
+                                } else {
+                                    duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+                                }
+                                currentMusicClipDurationMs = resolvedDur
+                                onMusicBufferingChanged(key, false)
+                                onMusicReady(key, resolvedDur)
+                            }
+                            else -> Unit
+                        }
+                    }
+
                     override fun onPlayerError(error: PlaybackException) {
                         Log.w(TELEMETRY_TAG, "music_error=${error.errorCodeName}")
+                        onMusicBufferingChanged(key, false)
+                        onMusicError(key, error.errorCodeName)
                     }
                 })
                 prepare()
                 this.playWhenReady = playWhenReady
             }
+        return key
+    }
+
+    /**
+     * Current playback position inside the clipped window `[0, clipDurationMs]`.
+     */
+    fun musicCurrentPositionMs(): Long {
+        val player = musicPlayer ?: return 0L
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        val clipDur = currentMusicClipDurationMs
+        return if (clipDur > 0L) pos.coerceIn(0L, clipDur) else pos
+    }
+
+    /**
+     * Exact duration of the active music clip window, or `0L` if not yet known.
+     */
+    fun musicClipDurationMs(): Long {
+        if (currentMusicClipDurationMs > 0L) return currentMusicClipDurationMs
+        val dur = musicPlayer?.duration ?: return 0L
+        return if (dur != C.TIME_UNSET && dur > 0L) dur else 0L
     }
 
     fun setMusicMuted(muted: Boolean) {
@@ -324,6 +425,9 @@ internal class StoryVideoPlayerPool(
 
     fun releaseMusic() {
         currentMusicKey = null
+        currentMusicClipStartMs = 0L
+        currentMusicClipEndMs = 0L
+        currentMusicClipDurationMs = 0L
         musicPlayer?.let { p ->
             runCatching {
                 p.volume = 0f
@@ -451,5 +555,6 @@ internal class StoryVideoPlayerPool(
     companion object {
         private const val TELEMETRY_TAG = "StoryPlayerTelemetry"
         const val STORY_VIDEO_PRELOAD_BYTES = 1_500_000L
+        const val STORY_MUSIC_PRELOAD_BYTES = 512_000L
     }
 }

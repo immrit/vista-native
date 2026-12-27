@@ -285,4 +285,14 @@ class StoryPlayerPoolAndQueueTest {
         assertNotNull(hit)
         assertEquals("poll-rot", hit?.id)
     }
+
+    @Test
+    fun `computeExactClipWindow sanitizes negative, inverted, and out-of-range music trims`() {
+        assertEquals(15_000L to 45_000L, StoryVideoPoolController.computeExactClipWindow(15_000, 45_000, 180_000L))
+        assertEquals(0L to 15_000L, StoryVideoPoolController.computeExactClipWindow(-500, 15_000, 180_000L))
+        assertEquals(20_000L to 0L, StoryVideoPoolController.computeExactClipWindow(20_000, 10_000, 180_000L))
+        assertEquals(10_000L to 30_000L, StoryVideoPoolController.computeExactClipWindow(10_000, 60_000, 30_000L))
+        assertEquals(0L to 0L, StoryVideoPoolController.computeExactClipWindow(0, 0, 0L))
+        assertEquals(12_000L to 27_000L, StoryVideoPoolController.computeExactClipWindow(12_000, 27_000, 0L))
+    }
 }

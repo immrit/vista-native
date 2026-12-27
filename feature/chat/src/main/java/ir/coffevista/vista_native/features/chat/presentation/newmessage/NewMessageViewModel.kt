@@ -46,8 +46,14 @@ class NewMessageViewModel @Inject constructor(
     private val repository: ChatRepository,
     savedStateHandle: androidx.lifecycle.SavedStateHandle? = null,
 ) : ViewModel() {
-    private val initialSecretMode = savedStateHandle?.get<Boolean>("secret") ?: false
-    private val mutableState = MutableStateFlow(NewMessageUiState(isSecretMode = initialSecretMode))
+    private val initialGroupMode = savedStateHandle?.get<Boolean>("group") ?: false
+    private val initialSecretMode = !initialGroupMode && (savedStateHandle?.get<Boolean>("secret") ?: false)
+    private val mutableState = MutableStateFlow(
+        NewMessageUiState(
+            isSecretMode = initialSecretMode,
+            isGroupMode = initialGroupMode,
+        ),
+    )
     val state: StateFlow<NewMessageUiState> = mutableState.asStateFlow()
     private var searchJob: Job? = null
     private var cachedSuggestedUsers: List<ChatUser> = emptyList()

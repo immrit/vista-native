@@ -2,20 +2,46 @@ package ir.coffevista.vista_native.features.stories.ui.player
 
 import android.view.LayoutInflater
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -32,8 +58,9 @@ import kotlin.math.absoluteValue
  * 3D cube-transition page renderer for the story viewer.
  *
  * Uses `TextureView`-backed [PlayerView] (`story_texture_player_view.xml`) so videos rotate
- * smoothly with zero black SurfaceView holes, reads optional `media_transform`, and keeps the
- * thumbnail visible until `onRenderedFirstFrame()`.
+ * smoothly with zero black SurfaceView holes, reads optional `media_transform`, keeps the
+ * thumbnail visible until `onRenderedFirstFrame()`, and renders a sleek diagonal shimmer
+ * shader overlay while attached story music buffers.
  */
 @OptIn(UnstableApi::class)
 @Composable
@@ -52,6 +79,7 @@ internal fun StoryCubePageFrame(
     onImageError: () -> Unit,
     overlayContent: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    isMusicLoading: Boolean = false,
 ) {
     val density = LocalDensity.current.density
     val mediaTransform = remember(story.id, story.interactiveElements) {
@@ -124,7 +152,7 @@ internal fun StoryCubePageFrame(
                         )
                     }
 
-                    if (isActivePage && isBuffering && !videoFailed) {
+                    if (isActivePage && isBuffering && !videoFailed && !isMusicLoading) {
                         CircularProgressIndicator(
                             color = Color.White.copy(alpha = 0.85f),
                             modifier = Modifier.align(Alignment.Center),
@@ -152,9 +180,88 @@ internal fun StoryCubePageFrame(
                 }
             }
 
+            // Sleek diagonal shimmer shader overlay while attached music (or initial media+music) loads
+            AnimatedVisibility(
+                visible = isActivePage && isMusicLoading,
+                enter = fadeIn(tween(140)),
+                exit = fadeOut(tween(220)),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                StoryLoadingShimmerShader(
+                    label = "در حال بارگذاری موزیک…",
+                )
+            }
+
             if (isActivePage) {
                 overlayContent()
             }
+        }
+    }
+}
+
+@Composable
+private fun StoryLoadingShimmerShader(
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    val transition = rememberInfiniteTransition(label = "story_music_shimmer")
+    val shift by transition.animateFloat(
+        initialValue = -1f,
+        targetValue = 2f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1250, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "shimmer_shift",
+    )
+    val pulse by transition.animateFloat(
+        initialValue = 0.72f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 700, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "shimmer_pulse",
+    )
+
+    val shimmerBrush = Brush.linearGradient(
+        colors = listOf(
+            Color(0x8A0A0C12),
+            Color(0x42FFFFFF),
+            Color(0x8A0A0C12),
+        ),
+        start = Offset(x = shift * 700f, y = 0f),
+        end = Offset(x = shift * 700f + 520f, y = 1100f),
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(shimmerBrush),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier = Modifier
+                .graphicsLayer { alpha = pulse }
+                .clip(RoundedCornerShape(50))
+                .background(Color(0xCC11131C), RoundedCornerShape(50))
+                .border(0.8.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(50))
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Default.MusicNote,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = label,
+                color = Color.White,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
     }
 }

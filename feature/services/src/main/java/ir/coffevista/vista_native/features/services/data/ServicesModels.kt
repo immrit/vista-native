@@ -114,8 +114,22 @@ data class TopGroup(
     val id: String,
     val name: String,
     val image: String?,
+    val inviteCode: String? = null,
+    val maxMembers: Int = 0,
     val score: Int,
     val memberCount: Int,
     val premiumCount: Int,
     val verifiedCount: Int,
+)
+
+@Immutable
+data class TopGroupPreview(
+    val id: String,
+    val name: String,
+    val imageUrl: String?,
+    val inviteEnabled: Boolean,
+    val memberCount: Int,
+    val maxMembers: Int,
+    val isFull: Boolean,
+    val isMember: Boolean,
 )

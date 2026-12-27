@@ -221,7 +221,6 @@ internal fun DynamicWeatherPickerBottomSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 450.dp, max = 650.dp)
                     .padding(horizontal = 16.dp),
             ) {
                 // Header
@@ -233,6 +232,7 @@ internal fun DynamicWeatherPickerBottomSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -250,21 +250,25 @@ internal fun DynamicWeatherPickerBottomSheet(
                                 modifier = Modifier.size(19.dp),
                             )
                         }
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "آب‌وهوای زنده",
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = "استعلام لحظه‌ای دما و وضعیت آسمان برای هر شهر",
                                 fontSize = 11.sp,
                                 color = Color.White.copy(alpha = 0.6f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
                         Icon(Icons.Default.Close, contentDescription = "بستن", tint = Color.White.copy(alpha = 0.75f))
                     }
                 }
@@ -448,7 +452,7 @@ internal fun DynamicWeatherPickerBottomSheet(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
+                        .weight(1f, fill = false),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     contentPadding = PaddingValues(bottom = 10.dp),
                 ) {
@@ -580,7 +584,6 @@ internal fun DynamicMentionPickerBottomSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 420.dp, max = 620.dp)
                     .padding(horizontal = 16.dp),
             ) {
                 Row(
@@ -591,6 +594,7 @@ internal fun DynamicMentionPickerBottomSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -608,21 +612,25 @@ internal fun DynamicMentionPickerBottomSheet(
                                 modifier = Modifier.size(19.dp),
                             )
                         }
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "منشن کاربر در استوری",
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = "جستجو و انتخاب از دنبال‌شوندگان یا درج نام کاربری",
                                 fontSize = 11.sp,
                                 color = Color.White.copy(alpha = 0.6f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
                         Icon(Icons.Default.Close, contentDescription = "بستن", tint = Color.White.copy(alpha = 0.75f))
                     }
                 }
@@ -685,7 +693,7 @@ internal fun DynamicMentionPickerBottomSheet(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
+                        .weight(1f, fill = false),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     contentPadding = PaddingValues(bottom = 10.dp),
                 ) {

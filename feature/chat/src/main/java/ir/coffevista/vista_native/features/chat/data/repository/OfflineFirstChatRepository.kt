@@ -77,6 +77,7 @@ import ir.coffevista.vista_native.features.chat.domain.model.DuelPreview
 import ir.coffevista.vista_native.features.chat.domain.model.DuelPreviewPlayer
 import ir.coffevista.vista_native.features.chat.domain.model.MergeSource
 import ir.coffevista.vista_native.features.chat.domain.model.GroupInfo
+import ir.coffevista.vista_native.features.chat.domain.model.GroupInvitePreview
 import ir.coffevista.vista_native.features.chat.domain.model.GroupMember
 import ir.coffevista.vista_native.features.chat.domain.model.Message
 import ir.coffevista.vista_native.features.chat.domain.model.MessageContent
@@ -2372,10 +2373,28 @@ class OfflineFirstChatRepository(
         api.updateGroupInvite(conversationId, GroupInviteRequest()).inviteCode
     }
 
+    override suspend fun previewGroupInvite(inviteCode: String): ChatResult<GroupInvitePreview> {
+        val code = extractInviteCode(inviteCode)
+        if (code.isEmpty()) return ChatResult.Failure("کد یا لینک دعوت معتبر نیست", false)
+        return remoteCall {
+            val preview = api.previewGroupInvite(code)
+            GroupInvitePreview(
+                id = preview.id,
+                name = preview.name,
+                imageUrl = preview.image.resolvedAvatarUrl(),
+                inviteEnabled = preview.inviteEnabled,
+                memberCount = preview.memberCount,
+                maxMembers = preview.maxMembers,
+                isFull = preview.isFull,
+                isMember = preview.isMember,
+            )
+        }
+    }
+
     override suspend fun joinGroup(inviteCode: String): ChatResult<Conversation> {
         val account = sessionProvider.account.value ?: return loggedOut()
-        val code = inviteCode.trim().substringAfterLast('/').trim()
-        if (code.isEmpty()) return ChatResult.Failure("کد دعوت معتبر نیست", false)
+        val code = extractInviteCode(inviteCode)
+        if (code.isEmpty()) return ChatResult.Failure("کد یا لینک دعوت معتبر نیست", false)
         return remoteCall {
             val joined = api.joinGroup(code)
             val info = api.group(joined.id)
@@ -2388,6 +2407,15 @@ class OfflineFirstChatRepository(
             dao.upsertConversations(listOf(entity))
             entity.toDomain(cipher)
         }
+    }
+
+    private fun extractInviteCode(raw: String): String {
+        val cleaned = raw.trim()
+            .substringBefore('#')
+            .substringBefore('?')
+            .trimEnd('/')
+        if (cleaned.isEmpty()) return ""
+        return cleaned.substringAfterLast('/').trim()
     }
 
     override suspend fun leaveGroup(conversationId: String): ChatResult<Unit> {

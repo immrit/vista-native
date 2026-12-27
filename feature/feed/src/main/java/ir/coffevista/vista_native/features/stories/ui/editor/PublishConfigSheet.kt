@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -71,8 +73,8 @@ internal fun PublishConfigSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
                 text = "تنظیمات انتشار استوری",
@@ -81,6 +83,13 @@ internal fun PublishConfigSheet(
                 fontWeight = FontWeight.ExtraBold,
             )
 
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
             // Audience section
             Text(
                 text = "مخاطبان",
@@ -298,7 +307,7 @@ internal fun PublishConfigSheet(
                 }
             }
 
-            Spacer(Modifier.height(4.dp))
+            }
 
             VistaGlassPillButton(
                 text = "تأیید",
@@ -307,7 +316,7 @@ internal fun PublishConfigSheet(
                 fillMaxWidth = true,
                 onClick = onDismiss,
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
         }
     }
 }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -19,10 +20,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -101,7 +104,7 @@ fun VistaGlassSheet(
                 backgroundBlurRadius = 26.dp,
             )
         }
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .background(if (isLiveMediaBackdrop) GlassSheetScrimLive else GlassSheetScrimStatic)
@@ -112,32 +115,42 @@ fun VistaGlassSheet(
                 ),
             contentAlignment = Alignment.BottomCenter,
         ) {
-            Column(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .clip(sheetShape)
-                    .background(if (isLiveMediaBackdrop) GlassSheetSurfaceLive else GlassSheetSurfaceStatic, sheetShape)
-                    .border(width = 0.9.dp, brush = GlassSpecularRim, shape = sheetShape)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    )
-                    .navigationBarsPadding()
+            val usableMaxHeight = maxHeight
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
                     .imePadding(),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                contentAlignment = Alignment.BottomCenter,
             ) {
-                if (showHandle) {
-                    Spacer(Modifier.height(10.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(width = 38.dp, height = 4.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.28f)),
-                    )
-                    Spacer(Modifier.height(8.dp))
+                Column(
+                    modifier = modifier
+                        .fillMaxWidth()
+                        .heightIn(max = usableMaxHeight * 0.88f)
+                        .clip(sheetShape)
+                        .background(if (isLiveMediaBackdrop) GlassSheetSurfaceLive else GlassSheetSurfaceStatic, sheetShape)
+                        .border(width = 0.9.dp, brush = GlassSpecularRim, shape = sheetShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        )
+                        .navigationBarsPadding()
+                        .padding(bottom = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    if (showHandle) {
+                        Spacer(Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(width = 38.dp, height = 4.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.28f)),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    content()
                 }
-                content()
             }
         }
     }
@@ -169,7 +182,7 @@ fun VistaGlassDialog(
                 backgroundBlurRadius = 26.dp,
             )
         }
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .background(if (isLiveMediaBackdrop) GlassSheetScrimLive else GlassSheetScrimStatic)
@@ -178,13 +191,17 @@ fun VistaGlassDialog(
                     indication = null,
                     onClick = onDismiss,
                 )
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .imePadding()
-                .padding(horizontal = 24.dp),
+                .padding(horizontal = 20.dp, vertical = 16.dp),
             contentAlignment = Alignment.Center,
         ) {
+            val maxDialogHeight = maxHeight * 0.92f
             Column(
                 modifier = modifier
                     .fillMaxWidth()
+                    .heightIn(max = maxDialogHeight)
                     .clip(cardShape)
                     .background(if (isLiveMediaBackdrop) GlassSheetSurfaceLive else GlassSheetSurfaceStatic, cardShape)
                     .border(width = 1.dp, brush = GlassSpecularRim, shape = cardShape)

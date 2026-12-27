@@ -19,6 +19,7 @@ import ir.coffevista.vista_native.features.chat.domain.model.ProfileNote
 import ir.coffevista.vista_native.features.chat.domain.model.SharedPostDraft
 import ir.coffevista.vista_native.features.chat.domain.model.PresenceState
 import ir.coffevista.vista_native.features.chat.domain.model.GroupInfo
+import ir.coffevista.vista_native.features.chat.domain.model.GroupInvitePreview
 import ir.coffevista.vista_native.features.chat.domain.model.GroupMember
 import ir.coffevista.vista_native.features.chat.domain.model.DownloadTask
 import ir.coffevista.vista_native.features.chat.domain.model.DuelPreview
@@ -106,6 +107,8 @@ interface ChatRepository {
     suspend fun groupInvite(conversationId: String): ChatResult<String?> = ChatResult.Failure("دعوت گروه در دسترس نیست", false)
     suspend fun setGroupInviteEnabled(conversationId: String, enabled: Boolean): ChatResult<String?> = ChatResult.Failure("دعوت گروه در دسترس نیست", false)
     suspend fun regenerateGroupInvite(conversationId: String): ChatResult<String?> = ChatResult.Failure("دعوت گروه در دسترس نیست", false)
+    suspend fun previewGroupInvite(inviteCode: String): ChatResult<GroupInvitePreview> =
+        ChatResult.Failure("پیش‌نمایش گروه در دسترس نیست", false)
     suspend fun joinGroup(inviteCode: String): ChatResult<Conversation> = ChatResult.Failure("عضویت گروه در دسترس نیست", false)
     suspend fun leaveGroup(conversationId: String): ChatResult<Unit> = ChatResult.Failure("ترک گروه در دسترس نیست", false)
     suspend fun deleteGroup(conversationId: String): ChatResult<Unit> = ChatResult.Failure("حذف گروه در دسترس نیست", false)

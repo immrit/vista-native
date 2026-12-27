@@ -33,6 +33,23 @@ data class ShellLocationPostsRequest(
 )
 
 /** Feature UI supplied by the app composition root; Shell owns navigation only. */
+data class ShellTopGroupPreview(
+    val id: String,
+    val name: String,
+    val imageUrl: String?,
+    val inviteEnabled: Boolean,
+    val memberCount: Int,
+    val maxMembers: Int,
+    val isFull: Boolean,
+    val isMember: Boolean,
+)
+
+data class ShellTopGroupsActions(
+    val onBack: () -> Unit,
+    val onOpenGroupChat: (conversationId: String, title: String) -> Unit,
+    val onCreateGroup: () -> Unit,
+)
+
 data class ShellFeatureContent(
     val feedRoot: @Composable (ShellFeedRootActions) -> Unit,
     val appeal: (@Composable (postId: String, onBack: () -> Unit) -> Unit),
@@ -212,7 +229,7 @@ data class ShellFeatureContent(
         onSectionRoute: (String) -> Unit,
     ) -> Unit),
     val servicesContacts: (@Composable (() -> Unit, (String) -> Unit) -> Unit),
-    val servicesTopGroups: (@Composable (() -> Unit, (String) -> Unit) -> Unit),
+    val servicesTopGroups: (@Composable (ShellTopGroupsActions) -> Unit),
     val servicesGameLaunch: (@Composable (String?, () -> Unit, (String, String) -> Unit) -> Unit),
     val servicesNearby: (@Composable (
         onBack: () -> Unit,

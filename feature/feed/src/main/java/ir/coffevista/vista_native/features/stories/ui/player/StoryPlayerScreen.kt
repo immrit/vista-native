@@ -294,17 +294,48 @@ fun StoryPlayerScreen(
     val safeMediaUrl = remember(activeStory.mediaUrl) {
         StorySecurityGuard.normalizeSafeHttpUrl(activeStory.mediaUrl)
     }
-    val musicElement = remember(activeStory.id) {
+    val musicElement = remember(activeStory.id, activeStory.interactiveElements) {
         activeStory.interactiveElements.firstOrNull { it.type == "music" }?.music
     }
     val safeMusicUrl = remember(activeStory.musicUrl, musicElement?.musicUrl) {
         StorySecurityGuard.normalizeSafeHttpUrl(activeStory.musicUrl ?: musicElement?.musicUrl)
     }
+    val musicStartMs = musicElement?.startMs ?: 0
+    val musicEndMs = musicElement?.endMs ?: 0
     val hasMusic = safeMusicUrl != null
     val hasAudio = hasMusic || activeStory.mediaType == StoryMediaType.Video
     val musicLabel = remember(activeStory.musicTitle, musicElement) {
         activeStory.musicTitle?.takeIf { it.isNotBlank() }
             ?: musicElement?.let { "${it.title} — ${it.artist}" }
+    }
+    val expectedMusicKey = remember(activeStory.id, safeMusicUrl, musicStartMs, musicEndMs) {
+        if (safeMusicUrl != null) {
+            val (s, e) = StoryVideoPoolController.computeExactClipWindow(musicStartMs, musicEndMs)
+            "${activeStory.id}|$safeMusicUrl|$s|$e"
+        } else null
+    }
+    val latestExpectedMusicKey by rememberUpdatedState(expectedMusicKey)
+
+    var isMusicReady by remember(activeStory.id, expectedMusicKey) { mutableStateOf(!hasMusic) }
+    var isMusicBuffering by remember(activeStory.id, expectedMusicKey) { mutableStateOf(hasMusic) }
+    var musicFailed by remember(activeStory.id, expectedMusicKey) { mutableStateOf(false) }
+    var musicClipDurationMs by remember(activeStory.id, expectedMusicKey) {
+        val (s, e) = StoryVideoPoolController.computeExactClipWindow(musicStartMs, musicEndMs)
+        mutableStateOf(if (e > s) e - s else 0L)
+    }
+
+    val isWaitingForMusic = hasMusic && !isMusicReady && !musicFailed
+    val isMediaPausedOrLoading = isPlaybackPaused || isWaitingForMusic || (hasMusic && isMusicBuffering && !musicFailed)
+
+    // Safety timeout so a stalled/unreachable audio URL never freezes a story permanently
+    LaunchedEffect(activeStory.id, expectedMusicKey, isMusicReady, musicFailed) {
+        if (hasMusic && !isMusicReady && !musicFailed) {
+            delay(10_000L)
+            if (!isMusicReady) {
+                isMusicBuffering = false
+                musicFailed = true
+            }
+        }
     }
 
     // Bounded 2-slot video pool + dedicated music audio player
@@ -320,6 +351,22 @@ fun StoryPlayerScreen(
             onVideoError = { url, _ ->
                 if (url == safeMediaUrl) videoFailed = true
             },
+            onMusicBufferingChanged = { key, buffering ->
+                if (key == latestExpectedMusicKey) isMusicBuffering = buffering
+            },
+            onMusicReady = { key, clipDur ->
+                if (key == latestExpectedMusicKey) {
+                    isMusicBuffering = false
+                    isMusicReady = true
+                    if (clipDur > 0L) musicClipDurationMs = clipDur
+                }
+            },
+            onMusicError = { key, _ ->
+                if (key == latestExpectedMusicKey) {
+                    isMusicBuffering = false
+                    musicFailed = true
+                }
+            },
         )
     }
 
@@ -330,7 +377,7 @@ fun StoryPlayerScreen(
             videoPool.bindActiveVideo(
                 url = safeMediaUrl,
                 volume = if (isMuted || hasMusic) 0f else 1f,
-                playWhenReady = !isPlaybackPaused,
+                playWhenReady = !isMediaPausedOrLoading,
             )
         } else {
             videoPool.pauseActiveVideo()
@@ -338,12 +385,13 @@ fun StoryPlayerScreen(
         }
     }
 
-    LaunchedEffect(activeStory.id, safeMusicUrl, isMuted, isPlaybackPaused) {
+    LaunchedEffect(activeStory.id, safeMusicUrl, musicStartMs, musicEndMs, isMuted, isPlaybackPaused) {
         if (safeMusicUrl != null) {
             videoPool.prepareMusic(
+                storyId = activeStory.id,
                 url = safeMusicUrl,
-                startMs = musicElement?.startMs ?: 0,
-                endMs = musicElement?.endMs ?: 0,
+                startMs = musicStartMs,
+                endMs = musicEndMs,
                 muted = isMuted,
                 playWhenReady = !isPlaybackPaused,
             )
@@ -357,13 +405,17 @@ fun StoryPlayerScreen(
         videoPool.setMusicMuted(isMuted)
     }
 
-    LaunchedEffect(isPlaybackPaused, activeVideoPlayer) {
+    LaunchedEffect(isPlaybackPaused, isWaitingForMusic, isMusicBuffering, musicFailed, activeVideoPlayer) {
         if (isPlaybackPaused) {
             videoPool.pauseActiveVideo()
             videoPool.setMusicPlaying(false)
         } else {
-            activeVideoPlayer?.playWhenReady = true
             videoPool.setMusicPlaying(true)
+            if (isWaitingForMusic || (hasMusic && isMusicBuffering && !musicFailed)) {
+                videoPool.pauseActiveVideo()
+            } else {
+                activeVideoPlayer?.playWhenReady = true
+            }
         }
     }
 
@@ -412,6 +464,12 @@ fun StoryPlayerScreen(
                 context.imageLoader.enqueue(ImageRequest.Builder(context).data(url).build())
             } else {
                 videoPool.preloadVideoBytes(url)
+            }
+            val candidateMusicUrl = StorySecurityGuard.normalizeSafeHttpUrl(
+                candidate.musicUrl ?: candidate.interactiveElements.firstOrNull { it.type == "music" }?.music?.musicUrl,
+            )
+            if (candidateMusicUrl != null) {
+                videoPool.preloadMusicBytes(candidateMusicUrl)
             }
         }
     }
@@ -467,23 +525,42 @@ fun StoryPlayerScreen(
         }
     }
 
-    // Smooth auto-advance timer
-    val storyDurationMs = if (activeStory.mediaType == StoryMediaType.Video) 15_000L else 5_000L
-    LaunchedEffect(activeStory.id, isPlaybackPaused, activeVideoPlayer) {
-        if (isPlaybackPaused) return@LaunchedEffect
+    // Smooth auto-advance timer synced to exact video or clipped music window;
+    // holds cleanly at 0% until attached music finishes buffering.
+    val storyDurationMs = when {
+        activeStory.mediaType == StoryMediaType.Video -> 15_000L
+        hasMusic -> (musicClipDurationMs.takeIf { it > 0L } ?: 15_000L).coerceIn(1_000L, 60_000L)
+        else -> 5_000L
+    }
+    LaunchedEffect(activeStory.id, isMediaPausedOrLoading, activeVideoPlayer, hasMusic, musicClipDurationMs, musicFailed) {
+        if (isMediaPausedOrLoading) return@LaunchedEffect
         var lastTick = System.currentTimeMillis()
+        var lastMusicPosMs = 0L
         while (isActive) {
             delay(32L)
             val now = System.currentTimeMillis()
             val dt = (now - lastTick).coerceAtLeast(0L)
             lastTick = now
-            val next = if (activeVideoPlayer != null && activeVideoPlayer.duration > 0L) {
-                (activeVideoPlayer.currentPosition.toFloat() / activeVideoPlayer.duration.toFloat()).coerceIn(0f, 1f)
-            } else {
-                (currentProgressState.floatValue + dt.toFloat() / storyDurationMs.toFloat()).coerceIn(0f, 1f)
+            var musicCompletedWindow = false
+            val next = when {
+                activeVideoPlayer != null && activeVideoPlayer.duration > 0L ->
+                    (activeVideoPlayer.currentPosition.toFloat() / activeVideoPlayer.duration.toFloat()).coerceIn(0f, 1f)
+                hasMusic && !musicFailed && videoPool.musicClipDurationMs() > 0L -> {
+                    val effectiveDur = videoPool.musicClipDurationMs().coerceIn(1_000L, 60_000L)
+                    val curPos = videoPool.musicCurrentPositionMs()
+                    if (curPos >= effectiveDur - 120L || (lastMusicPosMs > 1_000L && curPos + 1_000L < lastMusicPosMs)) {
+                        musicCompletedWindow = true
+                        1f
+                    } else {
+                        lastMusicPosMs = curPos
+                        (curPos.toFloat() / effectiveDur.toFloat()).coerceIn(0f, 1f)
+                    }
+                }
+                else ->
+                    (currentProgressState.floatValue + dt.toFloat() / storyDurationMs.toFloat()).coerceIn(0f, 1f)
             }
             currentProgressState.floatValue = next
-            if (next >= 1f) {
+            if (musicCompletedWindow || next >= 1f) {
                 goToNextStory(1080f, 1920f)
                 break
             }
@@ -601,6 +678,7 @@ fun StoryPlayerScreen(
                             videoFailed = isActivePage && videoFailed,
                             onImageSuccess = { isImageReady = true },
                             onImageError = { imageFailed = true },
+                            isMusicLoading = isActivePage && (isWaitingForMusic || (hasMusic && isMusicBuffering && !musicFailed)),
                             overlayContent = {
                                 // Gesture arbitration layer: hold (>=200ms) pauses & hides HUD;
                                 // taps use locked Persian RTL (left 68% = Next, right 32% = Previous).

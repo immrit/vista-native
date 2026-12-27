@@ -356,10 +356,19 @@ fun MusicPickerBottomSheet(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 460.dp, max = 640.dp)
+                            .heightIn(max = 640.dp)
+                            .fillMaxHeight(0.86f)
                             .navigationBarsPadding()
-                            .padding(horizontal = 16.dp),
+                            .padding(top = 12.dp, start = 16.dp, end = 16.dp, bottom = 10.dp),
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .padding(bottom = 10.dp)
+                                .size(width = 38.dp, height = 4.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.28f)),
+                        )
                 // Header
                 Row(
                     modifier = Modifier
@@ -848,11 +857,18 @@ fun MusicPickerBottomSheet(
                             )
                             val totalMs = activeTrack.durationMs.takeIf { it > 0L }
                                 ?: exoPlayer.duration.takeIf { it > 0L }
-                                ?: 180_000L
-                            val winMs = (clipDurationSec * 1_000L).coerceAtMost(totalMs)
-                            val maxStartMs = (totalMs - winMs).coerceAtLeast(0L)
-                            val computedStartMs = (clipStartFraction * maxStartMs).roundToInt()
-                            val computedEndMs = (computedStartMs + winMs.toInt()).coerceAtMost(totalMs.toInt())
+                                ?: 0L
+                            val computedStartMs: Int
+                            val computedEndMs: Int
+                            if (totalMs > 0L) {
+                                val winMs = (clipDurationSec * 1_000L).coerceAtMost(totalMs)
+                                val maxStartMs = (totalMs - winMs).coerceAtLeast(0L)
+                                computedStartMs = (clipStartFraction * maxStartMs).roundToInt()
+                                computedEndMs = (computedStartMs + winMs.toInt()).coerceAtMost(totalMs.toInt())
+                            } else {
+                                computedStartMs = 0
+                                computedEndMs = clipDurationSec * 1_000
+                            }
 
                             if (onRichMusicSelected != null) {
                                 onRichMusicSelected(

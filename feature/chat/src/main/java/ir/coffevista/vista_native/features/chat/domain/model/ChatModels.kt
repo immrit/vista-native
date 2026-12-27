@@ -134,6 +134,18 @@ data class ProfileNote(
 }
 
 @Immutable
+data class GroupInvitePreview(
+    val id: String,
+    val name: String,
+    val imageUrl: String?,
+    val inviteEnabled: Boolean,
+    val memberCount: Int,
+    val maxMembers: Int,
+    val isFull: Boolean,
+    val isMember: Boolean,
+)
+
+@Immutable
 data class GroupInfo(
     val id: String,
     val name: String,

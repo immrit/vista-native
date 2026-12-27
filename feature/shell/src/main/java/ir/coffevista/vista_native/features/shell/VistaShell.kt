@@ -172,7 +172,8 @@ fun VistaShell(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val isInChatScreen = currentRoute == ShellRoutes.ChatDetailRoute ||
-        currentRoute == ShellRoutes.ChatNewMessage
+        currentRoute == ShellRoutes.ChatNewMessage ||
+        currentRoute == ShellRoutes.ChatNewMessageRoute
     val showUpdateBar = updateBarState != null && !isInChatScreen
     var activeStoryOverlayUserId by rememberSaveable { mutableStateOf<String?>(null) }
     var activeStoryOverlayIndex by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -384,7 +385,7 @@ fun VistaShell(
             ShellDeferredKind.CHAT -> {
                 selectTab(ShellTab.Chat)
                 if (request.reference == "share") {
-                    navController.navigate(ShellRoutes.ChatNewMessage) {
+                    navController.navigate(ShellRoutes.chatNewMessage(groupMode = false)) {
                         launchSingleTop = true
                     }
                 } else {
@@ -883,11 +884,18 @@ fun VistaShell(
                 }
                 composable(ShellRoutes.ServicesTopGroups) {
                     content.servicesTopGroups(
-                        { navController.popBackStack() },
-                        { groupId ->
-                            selectTab(ShellTab.Chat)
-                            navController.navigate(ShellRoutes.chatDetail(groupId))
-                        },
+                        ShellTopGroupsActions(
+                            onBack = { navController.popBackStack() },
+                            onOpenGroupChat = { groupId, title ->
+                                activeChatTitle = title.ifBlank { "گروه" }
+                                selectTab(ShellTab.Chat)
+                                navController.navigate(ShellRoutes.chatDetail(groupId))
+                            },
+                            onCreateGroup = {
+                                selectTab(ShellTab.Chat)
+                                navController.navigate(ShellRoutes.chatNewMessage(groupMode = true))
+                            },
+                        ),
                     )
                 }
                 composable(
@@ -939,14 +947,22 @@ fun VistaShell(
                                 activeChatTitle = title.ifBlank { "پیام‌ها" }
                                 navController.navigate(ShellRoutes.chatDetail(reference))
                             },
-                            { navController.navigate(ShellRoutes.ChatNewMessage) },
+                            { navController.navigate(ShellRoutes.chatNewMessage(groupMode = false)) },
                     )
                 }
-                composable(ShellRoutes.ChatNewMessage) {
+                composable(
+                    route = ShellRoutes.ChatNewMessageRoute,
+                    arguments = listOf(
+                        navArgument("group") {
+                            type = NavType.BoolType
+                            defaultValue = false
+                        },
+                    ),
+                ) {
                     content.chatNewMessage(navController::popBackStack) { reference, title ->
                             activeChatTitle = title.ifBlank { "پیام‌ها" }
                             navController.navigate(ShellRoutes.chatDetail(reference)) {
-                                popUpTo(ShellRoutes.ChatNewMessage) { inclusive = true }
+                                popUpTo(ShellRoutes.ChatNewMessageRoute) { inclusive = true }
                             }
                     }
                 }
