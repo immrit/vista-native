@@ -40,10 +40,6 @@ data class ConversationEntity(
     val otherUserId: String?
 )
 
-fun ConversationEntity.withEncryptedSensitiveFields(): ConversationEntity = copy(
-    lastMessage = DatabaseFieldCipher.encryptOrNull(lastMessage, "conv|$id"),
-)
-
 fun ConversationEntity.asExternalModel() = Conversation(
     id = id,
     createdAt = createdAt,

@@ -72,11 +72,6 @@ fun parseToInstant(raw: String?): Instant? {
     return null
 }
 
-fun formatJalaliFull(raw: String?, zone: ZoneId = TehranZone): String? {
-    val instant = parseToInstant(raw) ?: return raw?.take(10)?.toPersianDigits()
-    return instant.atZone(zone).toJalali().display()
-}
-
 fun persianRelativeTime(
     raw: String?,
     now: Instant = Instant.now(),

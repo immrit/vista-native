@@ -33,17 +33,6 @@ data class ShellLocationPostsRequest(
 )
 
 /** Feature UI supplied by the app composition root; Shell owns navigation only. */
-data class ShellTopGroupPreview(
-    val id: String,
-    val name: String,
-    val imageUrl: String?,
-    val inviteEnabled: Boolean,
-    val memberCount: Int,
-    val maxMembers: Int,
-    val isFull: Boolean,
-    val isMember: Boolean,
-)
-
 data class ShellTopGroupsActions(
     val onBack: () -> Unit,
     val onOpenGroupChat: (conversationId: String, title: String) -> Unit,

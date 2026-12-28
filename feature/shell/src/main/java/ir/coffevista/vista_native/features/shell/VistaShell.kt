@@ -121,8 +121,6 @@ import ir.coffevista.vista_native.core.designsystem.component.VistaBadgedBox
 import ir.coffevista.vista_native.core.designsystem.component.VistaBottomSheet
 import ir.coffevista.vista_native.core.designsystem.component.VistaButton
 import ir.coffevista.vista_native.core.designsystem.component.VistaButtonVariant
-import ir.coffevista.vista_native.core.designsystem.component.VistaDialog
-import ir.coffevista.vista_native.core.designsystem.component.VistaDivider
 import ir.coffevista.vista_native.core.designsystem.component.VistaEmptyState
 import ir.coffevista.vista_native.core.designsystem.component.VistaMediaCard
 import ir.coffevista.vista_native.core.designsystem.component.VistaNotificationBadge
@@ -1985,63 +1983,6 @@ private fun VistaBottomIslandTabContent(
     }
 }
 
-
-@Composable
-private fun ServicesPlaceholderScreen(onDetails: () -> Unit) {
-    var showInfo by rememberSaveable { mutableStateOf(false) }
-    PlaceholderLayout(
-        title = "زیرساخت خدمات آماده است",
-        message = "هیچ سرویس محصولی در DSN-01 پیاده‌سازی نشده است.",
-        onDetails = onDetails,
-    ) {
-        VistaButton(
-            onClick = { showInfo = true },
-            variant = VistaButtonVariant.Outline,
-            modifier = Modifier.padding(top = VistaSpacing.Large),
-        ) { Text("درباره این placeholder") }
-    }
-    VistaBottomSheet(
-        visible = showInfo,
-        title = "محدوده DSN-01",
-        onDismiss = { showInfo = false },
-    ) {
-        Text("این تب فقط مالکیت navigation و Design System را اثبات می‌کند.")
-    }
-}
-
-@Composable
-private fun ChatPlaceholderScreen(onDetails: () -> Unit) {
-    PlaceholderLayout(
-        title = "زیرساخت گفت‌وگو آماده است",
-        message = "پیام، WebSocket و repository خارج از محدوده این فاز هستند.",
-        onDetails = onDetails,
-    )
-}
-
-@Composable
-private fun PlaceholderLayout(
-    title: String,
-    message: String,
-    onDetails: () -> Unit,
-    content: @Composable () -> Unit = {},
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(VistaLayout.ScreenHorizontal),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        VistaEmptyState(title = title, message = message)
-        content()
-        VistaButton(
-            onClick = onDetails,
-            variant = VistaButtonVariant.Text,
-            modifier = Modifier.padding(top = VistaSpacing.Medium),
-        ) { Text("بررسی back stack کنترل‌شده") }
-    }
-}
-
 @Composable
 private fun ControlledDetailScreen(tab: ShellTab) {
     VistaSurface(
@@ -2109,11 +2050,3 @@ private fun ShellTab.graphRoute(): String = when (this) {
     ShellTab.Profile -> ShellRoutes.ProfileGraph
 }
 
-private fun ShellTab.rootRoute(): String = when (this) {
-    ShellTab.Feed -> ShellRoutes.FeedRoot
-    ShellTab.Search -> ShellRoutes.SearchRoot
-    ShellTab.Ai -> ShellRoutes.AiRoot
-    ShellTab.Services -> ShellRoutes.ServicesRoot
-    ShellTab.Chat -> ShellRoutes.ChatRoot
-    ShellTab.Profile -> ShellRoutes.ProfileRoot
-}

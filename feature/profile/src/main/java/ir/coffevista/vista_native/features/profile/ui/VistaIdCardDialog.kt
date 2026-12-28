@@ -59,7 +59,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
-import ir.coffevista.vista_native.features.profile.R
+import ir.coffevista.vista_native.core.designsystem.R as DesignSystemR
 
 /**
  * Vista ID Card - Premium 3D Interactive Digital Business Card
@@ -277,7 +277,7 @@ private fun VistaIdCardFront(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     // Vista Logo (Flutter asset)
                     Image(
-                        painter = painterResource(R.drawable.ic_vista_logo_white),
+                        painter = painterResource(DesignSystemR.drawable.ic_vista_logo_white),
                         contentDescription = "Vista Logo",
                         modifier = Modifier.size(32.dp),
                     )
@@ -499,7 +499,7 @@ private fun VistaIdCardBack(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Image(
-                        painter = painterResource(R.drawable.ic_vista_logo_white),
+                        painter = painterResource(DesignSystemR.drawable.ic_vista_logo_white),
                         contentDescription = "Vista",
                         modifier = Modifier.size(18.dp),
                         colorFilter = ColorFilter.tint(Color(0xFF9E9E9E)),

@@ -49,84 +49,8 @@ fun VistaSurface(
 }
 
 @Composable
-fun VistaScaffold(
-    modifier: Modifier = Modifier,
-    topBar: @Composable () -> Unit = {},
-    bottomBar: @Composable () -> Unit = {},
-    snackbarHostState: SnackbarHostState? = null,
-    content: @Composable (PaddingValues) -> Unit,
-) {
-    Scaffold(
-        modifier = modifier,
-        topBar = topBar,
-        bottomBar = bottomBar,
-        snackbarHost = {
-            snackbarHostState?.let { VistaSnackbarHost(it) }
-        },
-        content = content,
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun VistaTopAppBar(
-    title: String,
-    modifier: Modifier = Modifier,
-    navigationIcon: @Composable () -> Unit = {},
-) {
-    TopAppBar(
-        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
-        modifier = modifier,
-        navigationIcon = navigationIcon,
-    )
-}
-
-@Composable
-fun VistaDivider(modifier: Modifier = Modifier) {
-    HorizontalDivider(
-        modifier = modifier,
-        color = MaterialTheme.colorScheme.outlineVariant,
-    )
-}
-
-@Composable
 fun VistaSnackbarHost(hostState: SnackbarHostState, modifier: Modifier = Modifier) {
     SnackbarHost(hostState = hostState, modifier = modifier)
-}
-
-@Composable
-fun VistaDialog(
-    visible: Boolean,
-    title: String,
-    message: String,
-    confirmLabel: String,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    if (visible) {
-        val blurSupported = rememberVistaGlassBlurSupported()
-        AlertDialog(
-            onDismissRequest = onDismiss,
-            containerColor = MaterialTheme.colorScheme.surface.copy(
-                alpha = if (blurSupported) 0.84f else 0.97f,
-            ),
-            title = {
-                VistaWindowBlurEffect()
-                Text(title)
-            },
-            text = { Text(message) },
-            confirmButton = {
-                VistaButton(onClick = onConfirm, variant = VistaButtonVariant.Destructive) {
-                    Text(confirmLabel)
-                }
-            },
-            dismissButton = {
-                VistaButton(onClick = onDismiss, variant = VistaButtonVariant.Text) {
-                    Text("انصراف")
-                }
-            },
-        )
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

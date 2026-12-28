@@ -402,12 +402,6 @@ class BootstrapStatusClient @Inject constructor(
         }
     }
 
-    private fun parseIsoEpochSeconds(raw: String?): Long? {
-        val trimmed = raw?.trim()?.takeIf(String::isNotEmpty) ?: return null
-        return runCatching { Instant.parse(trimmed).epochSecond }.getOrNull()
-            ?: runCatching { OffsetDateTime.parse(trimmed).toEpochSecond() }.getOrNull()
-    }
-
     private suspend fun Call.await(): Response = suspendCancellableCoroutine { continuation ->
         continuation.invokeOnCancellation { cancel() }
         enqueue(object : Callback {

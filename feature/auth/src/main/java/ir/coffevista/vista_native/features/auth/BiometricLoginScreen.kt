@@ -30,11 +30,6 @@ import androidx.fragment.app.FragmentActivity
 import ir.coffevista.vista_native.core.security.BiometricAuthenticator
 import ir.coffevista.vista_native.core.security.BiometricAvailability
 
-data class BiometricLoginUiState(
-    val isAuthenticating: Boolean = false,
-    val error: String? = null,
-)
-
 @Composable
 fun BiometricLoginScreen(
     onAuthenticated: () -> Unit,

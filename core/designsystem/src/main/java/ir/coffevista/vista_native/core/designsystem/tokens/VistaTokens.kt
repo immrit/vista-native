@@ -125,28 +125,11 @@ object VistaElevation {
     val High = 12.dp
 }
 
-object VistaBorder {
-    val Hairline = 1.dp
-    val Strong = 2.dp
-}
-
-object VistaIconSize {
-    val Small = 18.dp
-    val Medium = 24.dp
-    val Large = 32.dp
-}
-
 object VistaMotionDuration {
     const val Instant = 0
     const val Fast = 150
     const val Standard = 250
     const val Emphasized = 400
-}
-
-object VistaAlpha {
-    const val Disabled = 0.38f
-    const val Secondary = 0.66f
-    const val Subtle = 0.12f
 }
 
 object VistaComponentSize {

@@ -535,14 +535,6 @@ object MicroContractCodec {
         }.getOrNull()
     }
 
-    private val TERMINAL_STATUSES = setOf(
-        MicroContractPayload.STATUS_COMPLETED,
-        MicroContractPayload.STATUS_TERMINATED,
-        MicroContractPayload.STATUS_WITHDRAWN,
-        MicroContractPayload.STATUS_REJECTED,
-        MicroContractPayload.STATUS_EXPIRED,
-    )
-
     private val SEALED_OR_LATER_STATUSES = setOf(
         MicroContractPayload.STATUS_SEALED,
         MicroContractPayload.STATUS_COMPLETED,

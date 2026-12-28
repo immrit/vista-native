@@ -3178,26 +3178,6 @@ internal fun VerifiedMark(
 }
 
 @Composable
-private fun VideoIndicator(modifier: Modifier = Modifier) {
-    Surface(
-        modifier = modifier.size(30.dp),
-        shape = CircleShape,
-        color = Color.Black.copy(alpha = 0.62f),
-        contentColor = Color.White,
-    ) {
-        Canvas(Modifier.padding(8.dp)) {
-            val path = Path().apply {
-                moveTo(size.width * 0.25f, size.height * 0.12f)
-                lineTo(size.width * 0.88f, size.height * 0.5f)
-                lineTo(size.width * 0.25f, size.height * 0.88f)
-                close()
-            }
-            drawPath(path, Color.White)
-        }
-    }
-}
-
-@Composable
 private fun HeartIcon(
     filled: Boolean,
     inactiveColor: Color,
@@ -3286,16 +3266,6 @@ private fun BookmarkIcon(
         if (filled) drawPath(path, color) else {
             drawPath(path, color, style = Stroke(width = size.minDimension * .09f))
         }
-    }
-}
-
-@Composable
-private fun MoreDots(color: Color, vertical: Boolean = false, modifier: Modifier = Modifier) {
-    Canvas(modifier.semantics { contentDescription = "گزینه‌های بیشتر" }) {
-        val radius = size.minDimension * .08f
-        drawCircle(color, radius, if (vertical) Offset(size.width * .5f, size.height * .22f) else Offset(size.width * .22f, size.height * .5f))
-        drawCircle(color, radius, Offset(size.width * .5f, size.height * .5f))
-        drawCircle(color, radius, if (vertical) Offset(size.width * .5f, size.height * .78f) else Offset(size.width * .78f, size.height * .5f))
     }
 }
 

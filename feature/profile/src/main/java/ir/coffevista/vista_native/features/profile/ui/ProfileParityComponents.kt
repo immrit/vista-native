@@ -802,14 +802,6 @@ internal fun MemberOrderBadge(
     }
 }
 
-private data class Tuple5<A, B, C, D, E>(
-    val a: A,
-    val b: B,
-    val c: C,
-    val d: D,
-    val e: E,
-)
-
 @Composable
 fun ProfileNoteBubble(
     note: ProfileNoteDto?,
@@ -2083,7 +2075,6 @@ private fun ProfileHeart(filled: Boolean, modifier: Modifier = Modifier) {
     }
 }
 
-private val TehranZone: ZoneId = ZoneId.of("Asia/Tehran")
 private const val PersianDigits = "۰۱۲۳۴۵۶۷۸۹"
 
 private fun Long.toPersianDigits(): String = toString().toPersianDigits()

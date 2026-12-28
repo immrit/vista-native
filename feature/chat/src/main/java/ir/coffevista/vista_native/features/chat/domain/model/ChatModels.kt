@@ -447,25 +447,6 @@ data class ChatAttachmentDraft(
 )
 
 @Immutable
-data class Reaction(
-    val messageId: String,
-    val userId: String,
-    val emoji: String,
-)
-
-@Immutable
-data class TransferTask(
-    val accountId: String,
-    val conversationId: String,
-    val clientId: String,
-    val localUri: String,
-    val objectKey: String,
-    val progress: Float,
-    val state: TransferState,
-    val attempts: Int,
-)
-
-@Immutable
 data class TypingState(
     val conversationId: String,
     val userId: String,
@@ -489,13 +470,6 @@ data class ReadReceipt(
 )
 
 @Immutable
-data class DeliveryReceipt(
-    val conversationId: String,
-    val messageId: String,
-    val deliveredAtEpochMillis: Long,
-)
-
-@Immutable
 data class PaginationCursor(val value: String?)
 
 @Immutable
@@ -506,16 +480,6 @@ data class Page<T>(
 )
 
 enum class PendingOperationType { SEND_TEXT, SEND_ATTACHMENT, MARK_READ }
-
-@Immutable
-data class PendingOperation(
-    val accountId: String,
-    val conversationId: String,
-    val clientId: String,
-    val type: PendingOperationType,
-    val attempts: Int,
-    val createdAtEpochMillis: Long,
-)
 
 enum class RealtimeConnectionState {
     DISCONNECTED,

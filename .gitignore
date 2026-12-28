@@ -69,8 +69,5 @@ package*.json
 pnpm-lock.yaml
 yarn.lock
 *.flutter-reference.json
-feature/chat/src/main/java/ir/coffevista/vista_native/features/chat/presentation/components/TelegramMessageContextMenu.kt
-feature/chat/src/main/java/ir/coffevista/vista_native/features/chat/presentation/components/TelegramEmojiText.kt
-feature/chat/src/main/java/ir/coffevista/vista_native/features/chat/presentation/components/TelegramXMediaPanel.kt
 
 

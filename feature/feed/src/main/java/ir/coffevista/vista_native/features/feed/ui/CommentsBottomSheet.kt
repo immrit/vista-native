@@ -1035,8 +1035,6 @@ private fun ClickableCommentText(
 
 private const val HASHTAG_ANNOTATION = "comment_hashtag"
 private const val MENTION_ANNOTATION = "comment_mention"
-private val HASHTAG = Regex("#[\\p{L}\\p{N}_]+")
-
 @Composable
 internal fun CommentVerificationBadge(
     isVerified: Boolean,
@@ -1069,29 +1067,6 @@ private fun CustomReplyIcon(modifier: Modifier = Modifier, tint: Color = Color.U
             strokeWidth = stroke,
             cap = StrokeCap.Round,
         )
-    }
-}
-
-@Composable
-private fun CustomFlagIcon(modifier: Modifier = Modifier, tint: Color = MaterialTheme.colorScheme.onSurface) {
-    Canvas(modifier = modifier) {
-        val stroke = size.width * 0.1f
-        // Flag pole
-        drawLine(
-            color = tint,
-            start = Offset(size.width * 0.25f, size.height * 0.15f),
-            end = Offset(size.width * 0.25f, size.height * 0.85f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
-        // Flag banner
-        val flagPath = Path().apply {
-            moveTo(size.width * 0.25f, size.height * 0.2f)
-            lineTo(size.width * 0.8f, size.height * 0.35f)
-            lineTo(size.width * 0.25f, size.height * 0.5f)
-            close()
-        }
-        drawPath(flagPath, color = tint)
     }
 }
 

@@ -153,8 +153,6 @@ private enum class ReviewMode {
 
 private val ReviewAccentBlue = Color(0xFF1FB6E8)
 private val ReviewAccentBlueDeep = Color(0xFF0097C7)
-private val ReviewPillBackground = Color(0xFF1E232F)
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ChatAttachmentReviewSheet(

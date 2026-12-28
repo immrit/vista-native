@@ -1067,47 +1067,6 @@ private fun GifPickerPage(
     }
 }
 
-@Suppress("unused")
-@Composable
-private fun StickerPickerPage(
-    onStickerSelected: (String) -> Unit,
-    accentColor: Color,
-    cardBg: Color,
-) {
-    val defaultStickers = remember {
-        listOf(
-            "🌟", "🚀", "🎉", "🔥", "💎", "❤️", "😍", "🥳",
-            "🐱", "🐶", "🐼", "🦊", "🦁", "🦄", "🐸", "🐻",
-            "👏", "🙌", "✨", "💯", "😎", "🤩", "👑", "🌈",
-            "☕", "🍕", "🧁", "🍿", "🍔", "🍓", "🍩", "🍦",
-        )
-    }
-
-    Column(Modifier.fillMaxSize()) {
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(4),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(10.dp),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            items(defaultStickers) { sticker ->
-                Box(
-                    modifier = Modifier
-                        .aspectRatio(1f)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(cardBg)
-                        .clickable { onStickerSelected(sticker) }
-                        .padding(6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    VistaEmoji(emoji = sticker, size = 44.dp)
-                }
-            }
-        }
-    }
-}
-
 @Composable
 private fun BackspaceButton(
     onBackspace: () -> Unit,

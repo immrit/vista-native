@@ -9,6 +9,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import ir.coffevista.vista_native.R
+import ir.coffevista.vista_native.core.designsystem.R as DesignSystemR
 
 enum class VistaBrandAsset {
     MARK,
@@ -21,7 +22,7 @@ fun VistaBrandMark(
     asset: VistaBrandAsset = VistaBrandAsset.MARK,
 ) {
     @DrawableRes val drawable = when (asset) {
-        VistaBrandAsset.MARK -> R.drawable.vista_logo_mark
+        VistaBrandAsset.MARK -> DesignSystemR.drawable.vista_logo_mark
         VistaBrandAsset.SPLASH -> R.drawable.vista_logo_splash
     }
     Image(

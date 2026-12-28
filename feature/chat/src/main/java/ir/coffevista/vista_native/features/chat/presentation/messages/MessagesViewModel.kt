@@ -522,8 +522,6 @@ class MessagesViewModel @Inject constructor(
         private const val INITIAL_MESSAGE_WINDOW = 80
         private const val MESSAGE_WINDOW_STEP = 50
         private const val MAX_MESSAGE_WINDOW = 1000
-        private const val REFRESH_TTL_MILLIS = 15_000L
-
         fun computeUnreadSignature(
             conversationId: String,
             messages: List<Message>,

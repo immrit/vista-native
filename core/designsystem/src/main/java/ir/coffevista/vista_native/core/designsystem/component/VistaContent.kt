@@ -181,28 +181,6 @@ fun VistaErrorState(
 }
 
 @Composable
-fun VistaLoadingState(
-    label: String,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(VistaLayout.ScreenHorizontal)
-            .semantics { contentDescription = label },
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        CircularProgressIndicator()
-        Text(
-            label,
-            modifier = Modifier.padding(top = VistaSpacing.Large),
-            textAlign = TextAlign.Center,
-        )
-    }
-}
-
-@Composable
 private fun VistaStateLayout(
     title: String,
     message: String,
