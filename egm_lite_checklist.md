@@ -2104,3 +2104,16 @@
   - `vista-manager`: `/login` → `200`, `backup/approvals` و `backup/restore` unauth → `401`, `err_markers=0` (همچنین `vista-web err_markers=0`).
   - Baseline نهایی: `users=550, profiles=550, posts=235, del_cancelled=1, del_completed=1, del_scheduled=3`، `676Mi` RAM آزاد (`Swap: 801Mi / 2.0Gi`)، `14G` دیسک آزاد (`81%`).
   - موارد صادقانه تاییدنشده در این اجرا: `go test -race` (`SKIPPED_CGO`), تست WS close code `4002`/`4001` و SSE `>95s` (`BLOCKED_NEEDS_AUTH_TOKEN`).
+
+---
+
+## یادداشت برنچ محلی wave5-hardening (ادغام‌نشده در main)
+
+موارد زیر روی برنچ محلی wave5-hardening پیاده‌سازی و تست شدند (بدون push / بدون تغییر روی main یا سرور زنده):
+- ista-backend (91096b9، 5e21d8):
+  - NEW-06: presigned GET کوتاه‌مدت (10m + ttachment) با fail-closed و حذف document_url خام از snapshot ادمین (has_document).
+  - NEW-33: اجبار https:// برای ARVAN_ENDPOINT و ARVAN_PUBLIC_BASE_URL فقط در APP_ENV=production.
+  - INFRA-11: جایگزینی wildcard *.coffevista.ir/*.cafevista.ir با WS_ALLOWED_ORIGINS دقیق (پیش‌فرض شامل دامنه‌های زنده تاییدشده؛ نیازمند به‌روزرسانی .env VPS پیش از دیپلوی).
+  - ۶ شکاف Telegram-parity: reuse detection واقعی روی refresh token، پاس دادن username/phone در ChangePassword، cooldown ۲۴ ساعته SESSION_TOO_NEW روی ۶ عملیات حساس (با معافیت کاربر تک‌نشستی)، ابطال سایر نشست‌ها در Set2FAPassword (immediate) و Remove2FAPassword، رد device_id mismatch در RotateRefreshToken، و لاگ خطاهای revocation/alert.
+- ista_native (daa4774b):
+  - INFRA-16: محدودسازی poolakey فقط به azaarImplementation از طریق BazaarBillingBridge؛ کامپایل هر ۳ flavor (productionDirect، productionMyket، productionBazaar) و تست‌های :feature:profile:testDebugUnitTest + :app:testProductionDirectDebugUnitTest pass.
