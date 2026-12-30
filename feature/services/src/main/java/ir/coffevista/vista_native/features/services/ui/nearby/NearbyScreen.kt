@@ -117,12 +117,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import ir.cafebazaar.poolakey.Connection
-import ir.cafebazaar.poolakey.ConnectionState
-import ir.cafebazaar.poolakey.Payment
-import ir.cafebazaar.poolakey.config.PaymentConfiguration
-import ir.cafebazaar.poolakey.config.SecurityCheck
-import ir.cafebazaar.poolakey.request.PurchaseRequest
 import ir.coffevista.vista_native.core.common.StoreChannel
 import ir.coffevista.vista_native.core.common.toPersianDigits
 import ir.coffevista.vista_native.core.designsystem.R as DesignSystemR
@@ -183,34 +177,21 @@ fun NearbyScreen(
     val isDark = isSystemInDarkTheme()
     val canvasBg = if (isDark) Color(0xFF0F1218) else Color(0xFFF6F7F9)
 
-    val payment = remember(context, state.storeChannel) {
-        if (state.storeChannel == StoreChannel.Bazaar) {
-            Payment(
+    val bazaarSession = remember(context, state.storeChannel, viewModel.storeBillingConfig.bazaarBillingBridge) {
+        if (state.storeChannel == StoreChannel.Bazaar && viewModel.storeBillingConfig.bazaarBillingBridge.isAvailable) {
+            viewModel.storeBillingConfig.bazaarBillingBridge.createSession(
                 context = context.applicationContext,
-                config = PaymentConfiguration(
-                    localSecurityCheck = SecurityCheck.Enable(rsaPublicKey = NEARBY_BAZAAR_RSA_PUBLIC_KEY),
-                ),
+                rsaPublicKey = NEARBY_BAZAAR_RSA_PUBLIC_KEY,
             )
         } else {
             null
         }
     }
-    var bazaarConnection by remember { mutableStateOf<Connection?>(null) }
 
-    DisposableEffect(payment) {
-        val connection = payment?.let { paymentClient ->
-            runCatching {
-                paymentClient.connect {
-                    connectionSucceed {}
-                    connectionFailed {}
-                    disconnected {}
-                }
-            }.getOrNull()
-        }
-        bazaarConnection = connection
+    DisposableEffect(bazaarSession) {
+        bazaarSession?.connect()
         onDispose {
-            runCatching { bazaarConnection?.disconnect() }
-            bazaarConnection = null
+            bazaarSession?.disconnect()
         }
     }
 
@@ -298,59 +279,46 @@ fun NearbyScreen(
     }
 
     fun launchBazaarCoinPurchase(packageId: String) {
-        val paymentClient = payment
+        val session = bazaarSession
         val activity = context.findNearbyComponentActivity()
-        if (paymentClient == null || activity == null) {
+        if (session == null || activity == null) {
             viewModel.onBazaarCoinPurchaseFailed("امکان باز کردن درگاه پرداخت کافه‌بازار وجود ندارد.")
             return
         }
         viewModel.onBazaarCoinPurchaseStarted(packageId)
         val executePurchase = {
-            runCatching {
-                paymentClient.purchaseProduct(
-                    registry = activity.activityResultRegistry,
-                    request = PurchaseRequest(
-                        productId = packageId,
-                        payload = "vista_coins",
-                    ),
-                ) {
-                    purchaseSucceed { info ->
-                        viewModel.verifyBazaarCoinPurchase(
-                            productId = packageId,
-                            purchaseToken = info.purchaseToken,
-                            packageName = info.packageName.ifBlank { context.packageName },
-                        )
-                    }
-                    purchaseCanceled { viewModel.onBazaarCoinPurchaseCanceled() }
-                    purchaseFailed { throwable -> viewModel.onBazaarCoinPurchaseFailed(throwable.message) }
-                    failedToBeginFlow { throwable ->
-                        viewModel.onBazaarCoinPurchaseFailed(
-                            throwable.message
-                                ?: "برنامه کافه‌بازار روی دستگاه یافت نشد یا به‌روز نیست. لطفاً بازار را بررسی کنید.",
-                        )
-                    }
-                }
-            }.onFailure { throwable ->
-                viewModel.onBazaarCoinPurchaseFailed(throwable.message)
-            }
+            session.purchase(
+                activity = activity,
+                productId = packageId,
+                payload = "vista_coins",
+                isSubscription = false,
+                onSuccess = { info ->
+                    viewModel.verifyBazaarCoinPurchase(
+                        productId = info.productId,
+                        purchaseToken = info.purchaseToken,
+                        packageName = info.packageName,
+                    )
+                },
+                onCanceled = { viewModel.onBazaarCoinPurchaseCanceled() },
+                onFailed = { message -> viewModel.onBazaarCoinPurchaseFailed(message) },
+                onFailedToBegin = { message ->
+                    viewModel.onBazaarCoinPurchaseFailed(
+                        message ?: "برنامه کافه‌بازار روی دستگاه یافت نشد یا به‌روز نیست. لطفاً بازار را بررسی کنید.",
+                    )
+                },
+            )
         }
-        if (bazaarConnection?.getState() == ConnectionState.Connected) {
+        if (session.isConnected) {
             executePurchase()
         } else {
-            runCatching {
-                bazaarConnection?.disconnect()
-                bazaarConnection = paymentClient.connect {
-                    connectionSucceed { executePurchase() }
-                    connectionFailed { throwable ->
-                        viewModel.onBazaarCoinPurchaseFailed(
-                            throwable.message ?: "اتصال به درگاه کافه‌بازار برقرار نشد.",
-                        )
-                    }
-                    disconnected {}
-                }
-            }.onFailure { throwable ->
-                viewModel.onBazaarCoinPurchaseFailed(throwable.message)
-            }
+            session.connect(
+                onConnected = { executePurchase() },
+                onFailed = { message ->
+                    viewModel.onBazaarCoinPurchaseFailed(
+                        message ?: "اتصال به درگاه کافه‌بازار برقرار نشد.",
+                    )
+                },
+            )
         }
     }
 

@@ -40,7 +40,6 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.retrofit)
     implementation(libs.coil.compose)
-    implementation(libs.poolakey)
 
     testImplementation(project(":core:testing"))
     testImplementation(libs.junit)

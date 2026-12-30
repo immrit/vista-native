@@ -22,6 +22,7 @@ import ir.coffevista.vista_native.core.datastore.AppPreferenceStores
 import ir.coffevista.vista_native.core.datastore.OnboardingStore
 import ir.coffevista.vista_native.core.datastore.OnboardingStoreFactory
 import ir.coffevista.vista_native.core.datastore.SettingsPreferenceStore
+import ir.coffevista.vista_native.core.common.BazaarBillingBridge
 import ir.coffevista.vista_native.core.datastore.PrivacySettingsCache
 import ir.coffevista.vista_native.core.logging.AndroidLogSink
 import ir.coffevista.vista_native.core.network.AppEnvironment
@@ -63,9 +64,12 @@ object FoundationModule {
 
     @Provides
     @Singleton
-    fun provideStoreBillingConfig(): StoreBillingConfig = StoreBillingConfig(
+    fun provideStoreBillingConfig(
+        bazaarBillingBridge: BazaarBillingBridge,
+    ): StoreBillingConfig = StoreBillingConfig(
         channel = StoreChannel.fromWire(BuildConfig.STORE_CHANNEL),
         myketPublicKey = BuildConfig.MYKET_RSA_PUBLIC_KEY,
+        bazaarBillingBridge = bazaarBillingBridge,
     )
 
     @Provides

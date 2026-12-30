@@ -1,11 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="ir.mservices.market.BILLING" />
-    <uses-permission
-        android:name="com.farsitel.bazaar.permission.PAY_THROUGH_BAZAAR"
-        tools:node="remove" />
 
     <queries>
         <package android:name="ir.mservices.market" />
@@ -13,14 +9,5 @@
             <action android:name="ir.mservices.market.InAppBillingService.BIND" />
             <data android:mimeType="*/*" />
         </intent>
-        <package
-            android:name="com.farsitel.bazaar"
-            tools:node="remove" />
     </queries>
-
-    <application>
-        <receiver
-            android:name="ir.cafebazaar.poolakey.receiver.BillingReceiver"
-            tools:node="remove" />
-    </application>
 </manifest>

@@ -25,4 +25,5 @@ enum class StoreChannel(val wireName: String) {
 data class StoreBillingConfig(
     val channel: StoreChannel = StoreChannel.Bazaar,
     val myketPublicKey: String = "",
+    val bazaarBillingBridge: BazaarBillingBridge = NoOpBazaarBillingBridge,
 )

@@ -83,12 +83,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import ir.cafebazaar.poolakey.Connection
-import ir.cafebazaar.poolakey.ConnectionState
-import ir.cafebazaar.poolakey.Payment
-import ir.cafebazaar.poolakey.config.PaymentConfiguration
-import ir.cafebazaar.poolakey.config.SecurityCheck
-import ir.cafebazaar.poolakey.request.PurchaseRequest
 import ir.coffevista.vista_native.core.designsystem.billing.MyketActivityParseResult
 import ir.coffevista.vista_native.core.designsystem.billing.MyketBillingClient
 import ir.coffevista.vista_native.core.designsystem.billing.MyketBuyLaunchResult
@@ -237,35 +231,22 @@ fun PricingScreen(
     val selectedPlan = plans.getOrNull(selectedPlanIndex.coerceAtLeast(0)) ?: plans.firstOrNull()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    // CafeBazaar billing (only initialized in Bazaar store flavor)
-    val bazaarPayment = remember(context, storeChannel) {
-        if (storeChannel == StoreChannel.Bazaar) {
-            Payment(
+    // CafeBazaar billing (only initialized in Bazaar store flavor via BazaarBillingBridge)
+    val bazaarSession = remember(context, storeChannel, viewModel.storeBillingConfig.bazaarBillingBridge) {
+        if (storeChannel == StoreChannel.Bazaar && viewModel.storeBillingConfig.bazaarBillingBridge.isAvailable) {
+            viewModel.storeBillingConfig.bazaarBillingBridge.createSession(
                 context = context.applicationContext,
-                config = PaymentConfiguration(
-                    localSecurityCheck = SecurityCheck.Enable(rsaPublicKey = BAZAAR_RSA_PUBLIC_KEY),
-                ),
+                rsaPublicKey = BAZAAR_RSA_PUBLIC_KEY,
             )
         } else {
             null
         }
     }
-    var bazaarConnection by remember { mutableStateOf<Connection?>(null) }
 
-    DisposableEffect(bazaarPayment) {
-        val connection = bazaarPayment?.let { paymentClient ->
-            runCatching {
-                paymentClient.connect {
-                    connectionSucceed {}
-                    connectionFailed {}
-                    disconnected {}
-                }
-            }.getOrNull()
-        }
-        bazaarConnection = connection
+    DisposableEffect(bazaarSession) {
+        bazaarSession?.connect()
         onDispose {
-            runCatching { bazaarConnection?.disconnect() }
-            bazaarConnection = null
+            bazaarSession?.disconnect()
         }
     }
 
@@ -318,82 +299,46 @@ fun PricingScreen(
     }
 
     fun launchBazaarProduct(productId: String, isSubscription: Boolean) {
-        val paymentClient = bazaarPayment
+        val session = bazaarSession
         val activity = context.findComponentActivity()
-        if (paymentClient == null || activity == null) {
+        if (session == null || activity == null) {
             viewModel.onBazaarPurchaseFailed("امکان باز کردن درگاه پرداخت کافه‌بازار وجود ندارد.")
             return
         }
         viewModel.onBazaarPurchaseStarted()
         val executePurchase = {
-            runCatching {
-                if (isSubscription) {
-                    paymentClient.subscribeProduct(
-                        registry = activity.activityResultRegistry,
-                        request = PurchaseRequest(
-                            productId = productId,
-                            payload = viewModel.resolveBazaarPayload(),
-                        ),
-                    ) {
-                        purchaseSucceed { info ->
-                            viewModel.verifyBazaarPurchase(
-                                productId = productId,
-                                purchaseToken = info.purchaseToken,
-                                packageName = info.packageName.ifBlank { context.packageName },
-                            )
-                        }
-                        purchaseCanceled { viewModel.onBazaarPurchaseCanceled() }
-                        purchaseFailed { throwable -> viewModel.onBazaarPurchaseFailed(throwable.message) }
-                        failedToBeginFlow { throwable ->
-                            viewModel.onBazaarPurchaseFailed(
-                                throwable.message ?: "برنامه کافه‌بازار روی دستگاه یافت نشد یا به‌روز نیست. لطفاً برنامه بازار را نصب یا به‌روزرسانی کنید.",
-                            )
-                        }
-                    }
-                } else {
-                    paymentClient.purchaseProduct(
-                        registry = activity.activityResultRegistry,
-                        request = PurchaseRequest(
-                            productId = productId,
-                            payload = viewModel.resolveBazaarPayload(),
-                        ),
-                    ) {
-                        purchaseSucceed { info ->
-                            viewModel.verifyBazaarPurchase(
-                                productId = productId,
-                                purchaseToken = info.purchaseToken,
-                                packageName = info.packageName.ifBlank { context.packageName },
-                            )
-                        }
-                        purchaseCanceled { viewModel.onBazaarPurchaseCanceled() }
-                        purchaseFailed { throwable -> viewModel.onBazaarPurchaseFailed(throwable.message) }
-                        failedToBeginFlow { throwable ->
-                            viewModel.onBazaarPurchaseFailed(
-                                throwable.message ?: "برنامه کافه‌بازار روی دستگاه یافت نشد یا به‌روز نیست. لطفاً برنامه بازار را نصب یا به‌روزرسانی کنید.",
-                            )
-                        }
-                    }
-                }
-            }.onFailure { throwable ->
-                viewModel.onBazaarPurchaseFailed(throwable.message)
-            }
+            session.purchase(
+                activity = activity,
+                productId = productId,
+                payload = viewModel.resolveBazaarPayload(),
+                isSubscription = isSubscription,
+                onSuccess = { info ->
+                    viewModel.verifyBazaarPurchase(
+                        productId = info.productId,
+                        purchaseToken = info.purchaseToken,
+                        packageName = info.packageName,
+                    )
+                },
+                onCanceled = { viewModel.onBazaarPurchaseCanceled() },
+                onFailed = { message -> viewModel.onBazaarPurchaseFailed(message) },
+                onFailedToBegin = { message ->
+                    viewModel.onBazaarPurchaseFailed(
+                        message ?: "برنامه کافه‌بازار روی دستگاه یافت نشد یا به‌روز نیست. لطفاً برنامه بازار را نصب یا به‌روزرسانی کنید.",
+                    )
+                },
+            )
         }
-        if (bazaarConnection?.getState() == ConnectionState.Connected) {
+        if (session.isConnected) {
             executePurchase()
         } else {
-            runCatching {
-                bazaarConnection = paymentClient.connect {
-                    connectionSucceed { executePurchase() }
-                    connectionFailed { throwable ->
-                        viewModel.onBazaarPurchaseFailed(
-                            throwable.message ?: "اتصال به درگاه کافه‌بازار برقرار نشد. از نصب و ورود به برنامه بازار اطمینان حاصل کنید.",
-                        )
-                    }
-                    disconnected {}
-                }
-            }.onFailure { throwable ->
-                viewModel.onBazaarPurchaseFailed(throwable.message)
-            }
+            session.connect(
+                onConnected = { executePurchase() },
+                onFailed = { message ->
+                    viewModel.onBazaarPurchaseFailed(
+                        message ?: "اتصال به درگاه کافه‌بازار برقرار نشد. از نصب و ورود به برنامه بازار اطمینان حاصل کنید.",
+                    )
+                },
+            )
         }
     }
 
@@ -478,13 +423,8 @@ fun PricingScreen(
             if (consumeChannel == StoreChannel.Myket && myketClient != null) {
                 myketClient.consumePurchase(token)
                 viewModel.onPurchaseConsumed()
-            } else if (bazaarPayment != null) {
-                runCatching {
-                    bazaarPayment.consumeProduct(token) {
-                        consumeSucceed { viewModel.onPurchaseConsumed() }
-                        consumeFailed { viewModel.onPurchaseConsumed() }
-                    }
-                }.onFailure { viewModel.onPurchaseConsumed() }
+            } else if (bazaarSession != null) {
+                bazaarSession.consume(token) { viewModel.onPurchaseConsumed() }
             } else {
                 viewModel.onPurchaseConsumed()
             }

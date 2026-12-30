@@ -379,6 +379,7 @@ tasks.named("preBuild") {
 
 dependencies {
     coreLibraryDesugaring(libs.desugar.jdk.libs)
+    "bazaarImplementation"(libs.poolakey)
 
     implementation(project(":core:common"))
     implementation(project(":core:designsystem"))
