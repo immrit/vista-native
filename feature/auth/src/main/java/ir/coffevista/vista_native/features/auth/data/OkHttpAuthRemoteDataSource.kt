@@ -11,9 +11,9 @@ import ir.coffevista.vista_native.core.model.auth.OtpVerification
 import ir.coffevista.vista_native.core.model.auth.TwoFactorChallenge
 import ir.coffevista.vista_native.core.model.auth.TwoFactorRecoveryChallenge
 import ir.coffevista.vista_native.core.model.auth.TwoFactorResetResult
+import ir.coffevista.vista_native.core.network.AuthApi as AuthApiQualifier
 import ir.coffevista.vista_native.core.network.BackendErrorParser
 import ir.coffevista.vista_native.core.network.BootstrapStatusClient
-import ir.coffevista.vista_native.core.network.InternalApi
 import ir.coffevista.vista_native.core.network.RemoteFailure
 import ir.coffevista.vista_native.core.security.expiryFromJwt
 import kotlinx.coroutines.delay
@@ -86,7 +86,7 @@ interface AuthApi {
 }
 
 class OkHttpAuthRemoteDataSource @Inject constructor(
-    @InternalApi retrofit: Retrofit,
+    @AuthApiQualifier retrofit: Retrofit,
     private val bootstrapStatusClient: BootstrapStatusClient,
 ) : AuthRemoteDataSource {
     private val api = retrofit.create(AuthApi::class.java)

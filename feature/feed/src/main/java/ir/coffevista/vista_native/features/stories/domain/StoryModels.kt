@@ -352,8 +352,10 @@ data class StoryQuestionAnswersResponseDto(
     val answers: List<StoryQuestionAnswerDto> = emptyList(),
 )
 
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @Serializable
 data class StorySettingsDto(
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.ALWAYS)
     @SerialName("reply_permission") val replyPermission: String = "everyone",
 )
 

@@ -26,7 +26,7 @@ data class ShellNavigationSlotOverride(
 
 @Serializable
 @Keep
-enum class ShellDeferredKind { POST, PROFILE, GROUP, CHAT, GAME, NOTIFICATIONS, NEARBY }
+enum class ShellDeferredKind { FEED, POST, PROFILE, GROUP, CHAT, GAME, NOTIFICATIONS, NEARBY }
 
 data class ShellDeepLinkRequest(
     val deliveryId: Long,
@@ -36,7 +36,7 @@ data class ShellDeepLinkRequest(
 )
 
 fun ShellDeferredKind.targetTab(): ShellTab = when (this) {
-    ShellDeferredKind.POST, ShellDeferredKind.GROUP, ShellDeferredKind.NOTIFICATIONS -> ShellTab.Feed
+    ShellDeferredKind.FEED, ShellDeferredKind.POST, ShellDeferredKind.GROUP, ShellDeferredKind.NOTIFICATIONS -> ShellTab.Feed
     ShellDeferredKind.PROFILE -> ShellTab.Profile
     ShellDeferredKind.CHAT -> ShellTab.Chat
     ShellDeferredKind.GAME, ShellDeferredKind.NEARBY -> ShellTab.Services

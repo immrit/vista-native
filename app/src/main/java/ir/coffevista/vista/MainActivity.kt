@@ -625,16 +625,16 @@ class MainActivity : FragmentActivity() {
                 updateBarState = ir.coffevista.vista_native.features.shell.ShellUpdateBarState(
                     versionCode = result.versionCode,
                     versionName = result.versionName ?: "جدید",
-                    fileSizeBytes = 0L,
+                    fileSizeBytes = result.fileSizeBytes.coerceAtLeast(0L),
                     releaseNotes = result.releaseNotes.orEmpty(),
                     isMandatory = result.isMandatory,
                     stage = ir.coffevista.vista_native.features.shell.ShellUpdateStage.Available,
                     progress = 0f,
                     downloadedBytes = 0L,
-                    totalBytes = 0L,
+                    totalBytes = result.fileSizeBytes.coerceAtLeast(0L),
                 )
                 if (showUpToDateToast) {
-                    vistaUpdateManager.openStoreForUpdate()
+                    vistaUpdateManager.openStoreForUpdate(result.downloadUrl)
                 }
             } else {
                 availableUpdate = null

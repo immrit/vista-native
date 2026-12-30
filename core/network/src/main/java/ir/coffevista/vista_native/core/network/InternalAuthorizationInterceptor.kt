@@ -37,6 +37,8 @@ class InternalAuthorizationInterceptor @Inject constructor(
 
         val builder = request.newBuilder()
 
+        builder.header(REQUEST_ID, resolveRequestId(request.headers(REQUEST_ID).firstOrNull()))
+
         if (request.header(HEADER_DEVICE_ID) == null) {
             val deviceId = deviceIdProvider.deviceId()
                 ?: DeviceIdProvider.current?.deviceId()
@@ -122,6 +124,7 @@ class InternalAuthorizationInterceptor @Inject constructor(
 
     companion object {
         const val AUTHORIZATION = "Authorization"
+        const val REQUEST_ID = "X-Request-ID"
         const val HEADER_DEVICE_ID = "X-Device-ID"
         const val HEADER_SESSION_ID = "X-Session-ID"
         const val HEADER_VISTA_CLIENT = "X-Vista-Client"
@@ -132,6 +135,17 @@ class InternalAuthorizationInterceptor @Inject constructor(
         const val HEADER_APP_VERSION = "X-App-Version"
         const val HEADER_APP_VERSION_CODE = "X-App-Version-Code"
         const val HEADER_USER_AGENT = "User-Agent"
+
+        private val REQUEST_ID_REGEX = Regex("^[A-Za-z0-9._-]{8,64}$")
+
+        internal fun resolveRequestId(raw: String?): String {
+            val candidate = raw?.substringBefore(',')?.trim().orEmpty()
+            return if (REQUEST_ID_REGEX.matches(candidate)) {
+                candidate
+            } else {
+                UUID.randomUUID().toString()
+            }
+        }
 
         @Volatile
         private var cachedFallbackDeviceId: String? = null

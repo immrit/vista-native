@@ -53,6 +53,13 @@ class PushNotificationTest {
         assertEquals("sample_fcm_token_12345", dto.token)
         assertEquals("android", dto.platform)
         assertEquals("mobile", dto.deviceType)
+
+        val encoded = PushTokenJson.encodeToString(
+            FcmTokenRegistrationDto.serializer(),
+            FcmTokenRegistrationDto(token = "sample_fcm_token_12345"),
+        )
+        org.junit.Assert.assertTrue("platform must be encoded by default: $encoded", encoded.contains("\"platform\":\"android\""))
+        org.junit.Assert.assertTrue("device_type must be encoded by default: $encoded", encoded.contains("\"device_type\":\"mobile\""))
     }
 
     @Test

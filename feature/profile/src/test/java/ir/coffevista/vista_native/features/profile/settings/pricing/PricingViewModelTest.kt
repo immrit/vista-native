@@ -15,6 +15,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
+import okhttp3.ResponseBody.Companion.toResponseBody
 import retrofit2.Response
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -206,6 +207,41 @@ class PricingViewModelTest {
         assertNull(viewModel.uiState.value.pendingZibalTrackId)
         assertEquals("پرداخت با موفقیت انجام شد.", viewModel.uiState.value.successMessage)
         assertEquals(1, ownProfileRepository.fetchCount)
+    }
+
+    @Test
+    fun fallbackCoinPackages_matchLivePricingConfig() = runTest {
+        val fakeApi = FakePricingPlansApi(bazaarResponse = BazaarVerifyResponseDto())
+        val viewModel = PricingViewModel(fakeApi, authStateProvider, ownProfileRepository)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val pkgs = viewModel.uiState.value.coinPackages
+        assertEquals(listOf("coins_1000", "coins_5000", "coins_12000"), pkgs.map { it.id })
+        assertEquals(listOf(1000L, 5000L, 12000L), pkgs.map { it.coins })
+        assertEquals(listOf(0L, 500L, 2000L), pkgs.map { it.bonus })
+        assertEquals(listOf(29000L, 129000L, 249000L), pkgs.map { it.priceToman })
+        assertEquals(listOf(290000L, 1290000L, 2490000L), pkgs.map { it.amountRial })
+    }
+
+    @Test
+    fun catalogFailure_surfacesErrorMessageAndDoesNotSubstituteHardcodedPrices() = runTest {
+        val failingApi = object : PricingPlansApi {
+            override suspend fun getPlans(): Response<PricingPlansResponseDto> =
+                Response.error(503, "{}".toResponseBody(null))
+            override suspend fun getCoinPackages(): Response<CoinPackagesResponseDto> =
+                Response.error(503, "{}".toResponseBody(null))
+            override suspend fun verifyBazaar(request: BazaarVerifyRequestDto) = error("unused")
+            override suspend fun verifyMyket(request: BazaarVerifyRequestDto) = error("unused")
+            override suspend fun requestZibal(request: ZibalRequestDto) = error("unused")
+            override suspend fun verifyZibal(request: ZibalVerifyRequestDto) = error("unused")
+        }
+        val viewModel = PricingViewModel(failingApi, authStateProvider, ownProfileRepository)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(PricingViewModel.CATALOG_UNAVAILABLE_MESSAGE, state.errorMessage)
+        assertEquals(emptyList<PricingPlanUiModel>(), state.plans)
+        assertEquals(emptyList<CoinPackageDto>(), state.coinPackages)
     }
 }
 

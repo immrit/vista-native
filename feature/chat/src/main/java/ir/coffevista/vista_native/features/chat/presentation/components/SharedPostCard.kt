@@ -33,9 +33,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -463,13 +463,16 @@ private fun SharedPostMusicPlayer(
         )
     }
 
-    val playerState by ChatAudioPlayer.state.collectAsState()
-    val positionMs by ChatAudioPlayer.position.collectAsState()
+    val playerState by ChatAudioPlayer.state.collectAsStateWithLifecycle()
     val isActive = playerState.isActive(trackId)
     val isPlaying = isActive && playerState.isPlaying
     val isBuffering = isActive && playerState.isBuffering
     val durationMs = if (isActive && playerState.durationMs > 0L) playerState.durationMs else 0L
-    val activePosMs = if (isActive) positionMs else ChatAudioPlayer.savedPositionMs(trackId)
+    val activePosMs = if (isActive) {
+        ChatAudioPlayer.position.collectAsStateWithLifecycle().value
+    } else {
+        ChatAudioPlayer.savedPositionMs(trackId)
+    }
     val progress = if (durationMs > 0L) (activePosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
 
     val isDark = isChatDarkTheme()

@@ -30,19 +30,26 @@ fun normalizeIranPhone(input: String): String? {
     return normalized.takeIf(iranPhonePattern::matches)
 }
 
-fun validatePassword(password: String, phone: String? = null): String? {
-    if (password.length < 8) return "رمز عبور باید حداقل ۸ کاراکتر باشد"
-    if (password.any { it.isWhitespace() || it.isISOControl() }) {
+fun validatePassword(
+    password: String,
+    phone: String? = null,
+    username: String? = null,
+): String? {
+    val value = normalizeDigits(password)
+    if (value.isBlank()) return "رمز عبور نمی‌تواند خالی باشد"
+    if (value.length < 8) return "رمز عبور باید حداقل ۸ کاراکتر باشد"
+    if (value.any { it.isWhitespace() || it.isISOControl() }) {
         return "رمز عبور شامل کاراکتر نامعتبر است"
     }
     val categories = listOf(
-        password.any { it in 'a'..'z' },
-        password.any { it in 'A'..'Z' },
-        password.any(Char::isDigit),
-        password.any { !it.isLetterOrDigit() || it.code > 127 },
+        value.any { it in 'a'..'z' },
+        value.any { it in 'A'..'Z' },
+        value.any(Char::isDigit),
+        value.any { !it.isLetterOrDigit() || it.code > 127 },
     ).count { it }
     if (categories < 2) return "رمز عبور باید ترکیبی از حروف و اعداد باشد"
-    if (password.lowercase() in setOf(
+    val lowerPassword = value.lowercase()
+    if (lowerPassword in setOf(
             "password",
             "password123",
             "qwerty123",
@@ -53,8 +60,20 @@ fun validatePassword(password: String, phone: String? = null): String? {
     ) {
         return "رمز عبور انتخاب‌شده ضعیف است"
     }
-    if (phone != null && password.contains(phone.takeLast(4))) {
-        return "رمز عبور نباید شامل بخش پایانی شماره موبایل باشد"
+    val normalizedUsername = username?.trim()?.lowercase().orEmpty()
+    if (normalizedUsername.length >= 3 && lowerPassword.contains(normalizedUsername)) {
+        return "رمز عبور نباید شامل نام کاربری باشد"
     }
+    val normalizedPhone = phone?.let(::normalizeIranPhone)
+    if (normalizedPhone != null && normalizedPhone.length >= 4 && value.contains(normalizedPhone.takeLast(4))) {
+        return "رمز عبور نباید شامل بخش قابل حدس از شماره موبایل باشد"
+    }
+    return null
+}
+
+fun validateTwoFactorPassword(password: String): String? {
+    val value = normalizeDigits(password)
+    if (value.isBlank()) return "رمز عبور تایید دومرحله‌ای نمی‌تواند خالی باشد"
+    if (value.length < 6) return "رمز عبور تایید دومرحله‌ای باید حداقل ۶ کاراکتر باشد"
     return null
 }

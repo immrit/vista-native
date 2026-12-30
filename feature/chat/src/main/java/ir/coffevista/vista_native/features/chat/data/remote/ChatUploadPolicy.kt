@@ -123,7 +123,11 @@ internal class ChatUploadPolicy(
             if (extension == "gif") AttachmentKind.GIF else AttachmentKind.IMAGE
         extension in VIDEO_EXTENSIONS && isVideo(header) -> AttachmentKind.VIDEO
         extension in AUDIO_EXTENSIONS && isAudio(header, extension) -> AttachmentKind.AUDIO
-        extension in DOCUMENT_EXTENSIONS && (header.isEmpty() || header.startsWith(PDF)) -> AttachmentKind.DOCUMENT
+        extension in DOCUMENT_EXTENSIONS && (
+            (extension == "pdf" && (header.isEmpty() || header.startsWith(PDF))) ||
+                (extension == "zip" && (header.isEmpty() || header.startsWith(ZIP))) ||
+                (extension == "txt")
+            ) -> AttachmentKind.DOCUMENT
         else -> AttachmentKind.UNKNOWN
     }
 
@@ -135,7 +139,6 @@ internal class ChatUploadPolicy(
         header.isRiff("WEBP") -> "webp"
         header.isRiff("WAVE") -> "wav"
         header.startsWith(OGG) -> "ogg"
-        header.startsWith(FLAC) -> "flac"
         header.startsWith(ID3) -> "mp3"
         header.isIsoBaseMedia() -> "m4a"
         else -> ""
@@ -146,8 +149,6 @@ internal class ChatUploadPolicy(
         "png" -> header.startsWith(PNG)
         "gif" -> header.startsWith(GIF)
         "webp" -> header.isRiff("WEBP")
-        "bmp" -> header.startsWith(BMP)
-        "heic", "heif" -> header.isIsoBaseMedia(HEIF_BRANDS)
         else -> false
     }
 
@@ -157,8 +158,8 @@ internal class ChatUploadPolicy(
     private fun isAudio(header: ByteArray, extension: String): Boolean = when (extension) {
         "mp3" -> header.startsWith(ID3) || header.hasMpegFrameSync()
         "wav" -> header.isRiff("WAVE")
-        "ogg" -> header.startsWith(OGG)
-        "flac" -> header.startsWith(FLAC)
+        "ogg", "opus" -> header.startsWith(OGG)
+        "weba" -> header.startsWith(EBML)
         "m4a" -> header.isIsoBaseMedia()
         "aac" -> header.hasAacFrameSync() || header.isIsoBaseMedia()
         else -> false
@@ -180,37 +181,19 @@ internal class ChatUploadPolicy(
         "png" -> "image/png"
         "gif" -> "image/gif"
         "webp" -> "image/webp"
-        "bmp" -> "image/bmp"
-        "heic" -> "image/heic"
-        "heif" -> "image/heif"
         "mp4" -> "video/mp4"
         "mov" -> "video/quicktime"
-        "webm", "mkv" -> "video/webm"
-        "3gp" -> "video/3gpp"
-        "m4v" -> "video/x-m4v"
+        "webm" -> "video/webm"
         "mp3" -> "audio/mpeg"
         "m4a" -> "audio/mp4"
         "aac" -> "audio/aac"
         "wav" -> "audio/wav"
         "ogg" -> "audio/ogg"
-        "flac" -> "audio/flac"
+        "opus" -> "audio/ogg"
+        "weba" -> "audio/webm"
         "pdf" -> "application/pdf"
-        "doc" -> "application/msword"
-        "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        "xls" -> "application/vnd.ms-excel"
-        "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        "ppt" -> "application/vnd.ms-powerpoint"
-        "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
         "txt" -> "text/plain"
-        "csv" -> "text/csv"
-        "json" -> "application/json"
-        "xml" -> "application/xml"
         "zip" -> "application/zip"
-        "rar" -> "application/x-rar-compressed"
-        "7z" -> "application/x-7z-compressed"
-        "tar" -> "application/x-tar"
-        "gz" -> "application/gzip"
-        "apk" -> "application/vnd.android.package-archive"
         else -> when (kind) {
             AttachmentKind.IMAGE, AttachmentKind.GIF -> "image/*"
             AttachmentKind.VIDEO -> "video/*"
@@ -223,27 +206,26 @@ internal class ChatUploadPolicy(
         const val NORMAL_MAX_BYTES = 10L * 1024L * 1024L
         const val PREMIUM_MAX_BYTES = 50L * 1024L * 1024L
         const val BLUE_MAX_BYTES = 100L * 1024L * 1024L
-        private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif")
-        private val VIDEO_EXTENSIONS = setOf("mp4", "mov", "webm", "mkv", "3gp", "m4v")
-        private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "wav", "ogg", "flac")
+        // Exact backend allowlist synced with internal/httpapi/router.go (PDF-only documents per FileSecurityScanner)
+        private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp")
+        private val VIDEO_EXTENSIONS = setOf("mp4", "mov", "webm")
+        private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "wav", "ogg", "opus", "weba")
         private val DOCUMENT_EXTENSIONS = setOf("pdf")
         private val BLUE_BADGES = setOf("bluetick", "blue", "bluebadge", "official", "identity")
         private val GOLD_BADGES = setOf("goldtick", "gold", "goldbadge", "premium", "vip")
         private val BLACK_BADGES = setOf("blacktick", "black", "blackbadge", "dark", "creator", "founder")
-        private val HEIF_BRANDS = setOf("heic", "heix", "hevc", "heif", "mif1")
         private val VIDEO_BRANDS = setOf(
             "isom", "iso2", "iso4", "iso5", "iso6",
             "mp41", "mp42", "avc1", "qt  ", "mmp4",
-            "3gp4", "3gp5", "3gp6", "3g2a", "hevc", "hev1", "hvc1",
+            "hevc", "hev1", "hvc1",
             "dash", "cmf2", "msf1", "av01", "vp09", "mp4v",
         )
         private val PDF = byteArrayOf(0x25, 0x50, 0x44, 0x46)
+        private val ZIP = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
         private val JPEG = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())
         private val PNG = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)
         private val GIF = byteArrayOf(0x47, 0x49, 0x46)
-        private val BMP = byteArrayOf(0x42, 0x4D)
         private val OGG = byteArrayOf(0x4F, 0x67, 0x67, 0x53)
-        private val FLAC = byteArrayOf(0x66, 0x4C, 0x61, 0x43)
         private val ID3 = byteArrayOf(0x49, 0x44, 0x33)
         private val EBML = byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())
         private val VE2F = byteArrayOf(0x56, 0x45, 0x32, 0x46)

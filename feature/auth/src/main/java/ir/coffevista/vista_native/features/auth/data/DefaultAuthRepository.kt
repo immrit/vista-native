@@ -12,6 +12,7 @@ import ir.coffevista.vista_native.core.common.RedactingLogger
 import ir.coffevista.vista_native.core.common.SecureLogger
 import ir.coffevista.vista_native.core.network.ErrorClassifier
 import ir.coffevista.vista_native.features.auth.domain.AuthRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
@@ -82,6 +83,7 @@ class DefaultAuthRepository @Inject constructor(
             try {
                 Outcome.Success(block())
             } catch (throwable: Throwable) {
+                if (throwable is CancellationException) throw throwable
                 val error = ErrorClassifier.classify(throwable, contextFa)
                 telemetry.record(
                     FoundationSignal(

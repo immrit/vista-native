@@ -12,12 +12,15 @@ import ir.coffevista.vista_native.features.chat.domain.repository.ChatAccount
 import ir.coffevista.vista_native.features.chat.domain.repository.ChatSessionProvider
 import kotlin.math.min
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -39,8 +42,10 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -107,9 +112,24 @@ sealed interface RealtimeEvent {
         override val eventId: String? = null,
         val sessionId: String? = null,
         val deviceId: String? = null,
+        val fromCloseFrame: Boolean = false,
     ) : RealtimeEvent {
         override val conversationId: String? = null
     }
+
+    data class ConnectionEvicted(
+        override val eventId: String? = null,
+        val reason: String? = null,
+    ) : RealtimeEvent {
+        override val conversationId: String? = null
+    }
+
+    data class GroupJoinRequest(
+        override val eventId: String?,
+        override val conversationId: String?,
+        val userId: String?,
+        val status: String?,
+    ) : RealtimeEvent
 
     data class GroupKeyRotate(
         override val eventId: String?,
@@ -139,6 +159,8 @@ private data class EnvelopeDto(
     val type: String,
     val event_id: String? = null,
     val conversation_id: String? = null,
+    val target_session_id: String? = null,
+    val target_device_id: String? = null,
     val occurred_at: String? = null,
     val data: JsonElement? = null,
 )
@@ -226,8 +248,24 @@ object RealtimeEventParser {
             }
             "session_terminated", "force_logout" -> RealtimeEvent.SessionTerminated(
                 eventId = envelope.event_id,
-                sessionId = data.string("session_id"),
-                deviceId = data.string("device_id"),
+                sessionId = envelope.target_session_id
+                    ?: data.string("target_session_id")
+                    ?: data.string("session_id"),
+                deviceId = envelope.target_device_id
+                    ?: data.string("target_device_id")
+                    ?: data.string("device_id"),
+                fromCloseFrame = data.string("from_close_frame") == "true" ||
+                    (data["from_close_frame"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "true",
+            )
+            "kicked" -> RealtimeEvent.ConnectionEvicted(
+                eventId = envelope.event_id,
+                reason = data.string("reason"),
+            )
+            "group_join_request" -> RealtimeEvent.GroupJoinRequest(
+                eventId = envelope.event_id,
+                conversationId = conversationId ?: data.string("conversation_id"),
+                userId = data.string("user_id"),
+                status = data.string("status"),
             )
             "group_key_rotate" -> RealtimeEvent.GroupKeyRotate(
                 eventId = envelope.event_id,
@@ -308,9 +346,20 @@ class OkHttpChatWebSocketFactory(
         // sending full JWTs as protocol tokens violates token syntax and triggers 502 on Nginx.
         val cleanHeaders = headers.filterKeys { !it.equals("Sec-WebSocket-Protocol", ignoreCase = true) }
 
-        // 1. Try primary websocket endpoint: /v1/chat/ws
+        return connectWithSseFallback(
+            primary = { connectWebSocket(url, cleanHeaders) },
+            fallback = { connectSse(url, headers) },
+        )
+    }
+
+    internal suspend fun connectWithSseFallback(
+        primary: suspend () -> ChatSocket,
+        fallback: suspend () -> ChatSocket,
+    ): ChatSocket {
         val firstError = try {
-            return connectWebSocket(url, cleanHeaders)
+            return primary()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (t: Throwable) {
             if (t is ChatSocketOpenException && t.statusCode == 401) {
                 throw t
@@ -319,11 +368,28 @@ class OkHttpChatWebSocketFactory(
         }
 
         // 2. Fall back to SSE stream: /v1/chat/stream
-        Log.w(
-            "VistaChatRealtime",
-            "WebSocket connection failed (${firstError.message}), falling back to SSE stream...",
-        )
-        return connectSse(url, headers)
+        runCatching {
+            Log.w(
+                "VistaChatRealtime",
+                "WebSocket connection failed (${firstError.javaClass.simpleName}), falling back to SSE stream...",
+            )
+        }
+        return fallback()
+    }
+
+    internal fun syntheticEventForCloseCode(code: Int, reason: String): String? = when (code) {
+        WS_CLOSE_CODE_KICKED -> buildJsonObject {
+            put("type", "kicked")
+            put("data", buildJsonObject { put("reason", reason.ifBlank { "ws_close_4002" }) })
+        }.toString()
+        WS_CLOSE_CODE_SESSION_REVOKED -> buildJsonObject {
+            put("type", "session_terminated")
+            put("data", buildJsonObject {
+                put("reason", reason.ifBlank { "ws_close_4001" })
+                put("from_close_frame", true)
+            })
+        }.toString()
+        else -> null
     }
 
     private suspend fun connectWebSocket(url: String, headers: Map<String, String>): ChatSocket {
@@ -333,12 +399,22 @@ class OkHttpChatWebSocketFactory(
         val request = Request.Builder().url(url).apply {
             headers.forEach { (name, value) -> header(name, value) }
         }.build()
+        val closeEventEmitted = AtomicBoolean(false)
         socket = callFactory.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 opened.complete(Unit)
             }
             override fun onMessage(webSocket: WebSocket, text: String) { channel.trySend(text) }
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                if (closeEventEmitted.compareAndSet(false, true)) {
+                    syntheticEventForCloseCode(code, reason)?.let { channel.trySend(it) }
+                }
+                webSocket.close(code, reason)
+            }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (closeEventEmitted.compareAndSet(false, true)) {
+                    syntheticEventForCloseCode(code, reason)?.let { channel.trySend(it) }
+                }
                 channel.close()
             }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -348,7 +424,13 @@ class OkHttpChatWebSocketFactory(
                 channel.close(t)
             }
         })
-        opened.await()
+        try {
+            opened.await()
+        } catch (cancelled: CancellationException) {
+            socket.cancel()
+            channel.close()
+            throw cancelled
+        }
         return object : ChatSocket {
             override val incoming: Flow<String> = channel.receiveAsFlow()
             override suspend fun send(text: String): Boolean = socket.send(text)
@@ -386,7 +468,10 @@ class OkHttpChatWebSocketFactory(
             .build()
 
         val call = callFactory.newStreamCall(request)
-        val job = CoroutineScope(Dispatchers.IO).launch {
+        val parentJob = currentCoroutineContext()[Job]
+        val sseJob = SupervisorJob(parentJob)
+        val sseScope = CoroutineScope(Dispatchers.IO + sseJob)
+        val job = sseScope.launch {
             try {
                 val response = call.execute()
                 if (!response.isSuccessful) {
@@ -411,6 +496,11 @@ class OkHttpChatWebSocketFactory(
                         }
                     }
                 }
+            } catch (cancelled: CancellationException) {
+                if (!opened.isCompleted) {
+                    opened.completeExceptionally(cancelled)
+                }
+                throw cancelled
             } catch (t: Throwable) {
                 if (!opened.isCompleted) {
                     opened.completeExceptionally(ChatSocketOpenException(null, t))
@@ -419,17 +509,32 @@ class OkHttpChatWebSocketFactory(
             } finally {
                 call.cancel()
                 channel.close()
+                sseJob.cancel()
             }
         }
-        opened.await()
+        try {
+            opened.await()
+        } catch (cancelled: CancellationException) {
+            job.cancel()
+            sseJob.cancel()
+            call.cancel()
+            channel.close()
+            throw cancelled
+        }
         return object : ChatSocket {
             override val incoming: Flow<String> = channel.receiveAsFlow()
             override suspend fun close() {
                 job.cancel()
+                sseJob.cancel()
                 call.cancel()
                 channel.close()
             }
         }
+    }
+
+    companion object {
+        const val WS_CLOSE_CODE_SESSION_REVOKED = 4001
+        const val WS_CLOSE_CODE_KICKED = 4002
     }
 }
 
@@ -447,6 +552,8 @@ class ChatRealtimeCoordinator(
     private val mutableEvents = MutableSharedFlow<RealtimeEvent>(extraBufferCapacity = 64)
     private val wakeUpTrigger = Channel<Unit>(Channel.CONFLATED)
     private var runner: Job? = null
+    private var networkMonitorJob: Job? = null
+    @Volatile
     private var activeSocket: ChatSocket? = null
     private var syncHandler: (suspend () -> Unit)? = null
     private var syncCheckHandler: (suspend () -> Boolean)? = null
@@ -508,7 +615,8 @@ class ChatRealtimeCoordinator(
     fun start() {
         if (runner?.isActive == true) return
         if (networkMonitor != null) {
-            scope.launch {
+            networkMonitorJob?.cancel()
+            networkMonitorJob = scope.launch {
                 networkMonitor.state.collect { netState ->
                     if (netState == NetworkState.OFFLINE) {
                         mutableState.value = RealtimeConnectionState.DISCONNECTED
@@ -567,6 +675,8 @@ class ChatRealtimeCoordinator(
     suspend fun stop() {
         runner?.cancel()
         runner = null
+        networkMonitorJob?.cancel()
+        networkMonitorJob = null
         stopPolling()
         lastRestReachableAtMs = 0L
         presenceJob?.cancel()
@@ -666,9 +776,19 @@ class ChatRealtimeCoordinator(
                 activeSocket = socket
                 mutableState.value = RealtimeConnectionState.CONNECTED
                 attempt = 0
+                var evicted = false
                 socket.incoming.collect { payload ->
                     val event = RealtimeEventParser.parse(payload) ?: return@collect
                     if (deduplicator.accept(event.eventId)) mutableEvents.emit(event)
+                    if (event is RealtimeEvent.ConnectionEvicted) {
+                        evicted = true
+                        stopPolling()
+                        mutableState.value = RealtimeConnectionState.DISCONNECTED
+                        socket.close()
+                    }
+                }
+                if (evicted) {
+                    return
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

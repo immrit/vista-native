@@ -20,7 +20,10 @@ import ir.coffevista.vista_native.core.designsystem.R as DesignSystemR
 import ir.coffevista.vista_native.core.model.session.AuthenticationState
 import ir.coffevista.vista_native.core.model.session.AuthenticationStateProvider
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileNotFoundException
 
 @HiltWorker
 class PostUploadWorker @AssistedInject constructor(
@@ -106,7 +109,9 @@ class PostUploadWorker @AssistedInject constructor(
                 val videoFile = if (!videoPath.isNullOrBlank() && File(videoPath).exists()) {
                     File(videoPath)
                 } else {
-                    val uri = Uri.parse(videoUriRaw!!)
+                    val safeUriRaw = videoUriRaw?.takeIf(String::isNotBlank)
+                        ?: throw FileNotFoundException("فایل موقت ویدیو یافت نشد")
+                    val uri = Uri.parse(safeUriRaw)
                     val temp = File(context.cacheDir, "work_upload_video_${System.currentTimeMillis()}.mp4")
                     temporaryVideoFile = temp
                     context.contentResolver.openInputStream(uri)?.use { input ->
@@ -228,9 +233,10 @@ class PostUploadWorker @AssistedInject constructor(
             updateProgressState(1f, "پست با موفقیت منتشر شد")
             Result.success(workDataOf(KEY_POST_ID to postDto.id, KEY_USER_ID to userId))
         } catch (cancelled: CancellationException) {
-            cleanupOrphanFiles(uploadedObjectKeys)
-            val userId = inputData.getString(KEY_USER_ID)
-            Result.failure(workDataOf(KEY_ERROR to "ارسال پست لغو شد", KEY_USER_ID to userId))
+            withContext(NonCancellable) {
+                cleanupOrphanFiles(uploadedObjectKeys)
+            }
+            throw cancelled
         } catch (e: Throwable) {
             cleanupOrphanFiles(uploadedObjectKeys)
             val userId = inputData.getString(KEY_USER_ID)

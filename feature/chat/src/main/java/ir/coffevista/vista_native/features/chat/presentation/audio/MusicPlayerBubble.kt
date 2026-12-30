@@ -44,12 +44,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -148,8 +148,7 @@ fun MusicPlayerBubble(
 
     val coverBitmap = AudioCoverArtCache.rememberCoverArt(effectiveUrl, attachment.remoteUrl)
 
-    val playerState by ChatAudioPlayer.state.collectAsState()
-    val positionMs by ChatAudioPlayer.position.collectAsState()
+    val playerState by ChatAudioPlayer.state.collectAsStateWithLifecycle()
 
     val isActive = playerState.isActive(messageId)
     val isPlaying = isActive && playerState.isPlaying
@@ -160,7 +159,11 @@ fun MusicPlayerBubble(
         (attachment.durationSeconds ?: 0) > 0 -> (attachment.durationSeconds ?: 0) * 1000L
         else -> 0L
     }
-    val currentPosMs = if (isActive) positionMs else ChatAudioPlayer.savedPositionMs(messageId)
+    val currentPosMs = if (isActive) {
+        ChatAudioPlayer.position.collectAsStateWithLifecycle().value
+    } else {
+        ChatAudioPlayer.savedPositionMs(messageId)
+    }
 
     var isScrubbing by remember(messageId) { mutableStateOf(false) }
     var scrubFraction by remember(messageId) { mutableFloatStateOf(0f) }

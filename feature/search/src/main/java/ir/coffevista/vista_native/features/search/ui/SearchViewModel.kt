@@ -375,7 +375,7 @@ class SearchViewModel @Inject constructor(
                     it
                 } else {
                     it.copy(
-                        explorePosts = posts,
+                        explorePosts = posts.distinctBy { post -> post.id },
                         isLoadingExplore = false,
                         hasMoreExplore = posts.size >= 30,
                     )

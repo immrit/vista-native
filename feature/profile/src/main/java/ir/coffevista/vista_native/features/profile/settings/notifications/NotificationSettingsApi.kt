@@ -4,6 +4,8 @@ import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 /** Mirrors Flutter's authenticated `/me/notification-settings` contract. */
@@ -17,23 +19,24 @@ interface NotificationSettingsApi {
     ): Response<Unit>
 }
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class NotificationSettingsDto(
-    val push_notifications: Boolean = true,
-    val message_notifications: Boolean = true,
-    val mention_notifications: Boolean = true,
-    val like_notifications: Boolean = true,
-    val comment_notifications: Boolean = true,
-    val follow_notifications: Boolean = true,
-    val story_notifications: Boolean = true,
-    val suggest_notifications: Boolean = true,
-    val show_message_preview: Boolean = true,
-    val in_app_chat_sounds: Boolean = true,
-    val sound_enabled: Boolean = true,
-    val vibration_enabled: Boolean = true,
-    val quiet_hours_enabled: Boolean = false,
-    val quiet_hours_start: String = "22:00",
-    val quiet_hours_end: String = "08:00",
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val push_notifications: Boolean = true,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val message_notifications: Boolean = true,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val mention_notifications: Boolean = true,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val like_notifications: Boolean = true,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val comment_notifications: Boolean = true,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val follow_notifications: Boolean = true,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val story_notifications: Boolean = true,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val suggest_notifications: Boolean = true,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val show_message_preview: Boolean = true,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val in_app_chat_sounds: Boolean = true,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val sound_enabled: Boolean = true,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val vibration_enabled: Boolean = true,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val quiet_hours_enabled: Boolean = false,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val quiet_hours_start: String = "22:00",
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val quiet_hours_end: String = "08:00",
 ) {
     val socialEnabled: Boolean
         get() = like_notifications && comment_notifications && follow_notifications && story_notifications

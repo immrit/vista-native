@@ -11,6 +11,7 @@ import ir.coffevista.vista_native.features.profile.data.OwnProfileRepository
 import java.text.NumberFormat
 import java.util.Locale
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -71,65 +72,46 @@ class PricingViewModel @Inject constructor(
             remotePaymentGateway = SystemGateMonitor.remoteConfig.value?.paymentGateway ?: "store",
         )
         viewModelScope.launch {
-            val plansDeferred = runCatching { api.getPlans() }
-            val packagesDeferred = runCatching { api.getCoinPackages() }
+            val plansResult = try {
+                api.getPlans()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                null
+            }
+            val packagesResult = try {
+                api.getCoinPackages()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                null
+            }
 
-            val plansBody = plansDeferred.getOrNull()
-                ?.takeIf { it.isSuccessful }
-                ?.body()
+            val plansBody = plansResult?.takeIf { it.isSuccessful }?.body()
+            val packagesBody = packagesResult?.takeIf { it.isSuccessful }?.body()
+            val plansFetchFailed = plansBody == null
+            val packagesFetchFailed = packagesBody == null
 
             val remoteCfg = SystemGateMonitor.remoteConfig.value
-            val plans = plansBody?.plans
-                .orEmpty()
-                .ifEmpty {
-                    listOf(
-                        PricingPlanDto(
-                            planType = "monthly",
-                            priceToman = 299000L,
-                            meta = PricingPlanMetaDto(enabled = true),
-                        ),
-                        PricingPlanDto(
-                            planType = "three_monthly",
-                            priceToman = 749000L,
-                            meta = PricingPlanMetaDto(
-                                enabled = true,
-                                originalPriceToman = 897000L,
-                                badgeText = "پیشنهاد ویستا",
-                                recommended = true,
-                            ),
-                        ),
-                        PricingPlanDto(
-                            planType = "yearly",
-                            priceToman = 2490000L,
-                            meta = PricingPlanMetaDto(
-                                enabled = true,
-                                originalPriceToman = 3588000L,
-                                badgeText = "۳۰٪ صرفه‌جویی",
-                                recommended = false,
-                            ),
-                        ),
-                    )
-                }
-                .filter { it.priceToman > 0L }
-                .mapNotNull(::toUiPlan)
+            val plans = if (plansFetchFailed) {
+                emptyList()
+            } else {
+                plansBody.plans
+                    .filter { it.priceToman > 0L }
+                    .mapNotNull(::toUiPlan)
+            }
 
             val dynamicFeatures = plansBody?.premiumFeatures
                 ?.takeIf { it.isNotEmpty() }
                 ?: remoteCfg?.premiumFeatures.orEmpty()
 
-            val packages = packagesDeferred.getOrNull()
-                ?.takeIf { it.isSuccessful }
-                ?.body()
-                ?.packages
-                .orEmpty()
-                .ifEmpty {
-                    listOf(
-                        CoinPackageDto(id = "coins_100", coins = 100, bonus = 0, priceToman = 29000, amountRial = 290000),
-                        CoinPackageDto(id = "coins_500", coins = 500, bonus = 50, priceToman = 129000, amountRial = 1290000),
-                        CoinPackageDto(id = "coins_1000", coins = 1000, bonus = 150, priceToman = 249000, amountRial = 2490000),
-                    )
-                }
+            val packages = if (packagesFetchFailed) {
+                emptyList()
+            } else {
+                packagesBody.packages.ifEmpty { FALLBACK_COIN_PACKAGES }
+            }
 
+            val catalogUnavailable = plansFetchFailed || packagesFetchFailed || (plans.isEmpty() && packages.isEmpty())
             mutableUiState.update {
                 it.copy(
                     plans = plans,
@@ -137,7 +119,7 @@ class PricingViewModel @Inject constructor(
                     remotePremiumFeatures = dynamicFeatures,
                     remotePaymentGateway = remoteCfg?.paymentGateway ?: "store",
                     isLoading = false,
-                    errorMessage = if (plans.isEmpty() && packages.isEmpty()) "کاتالوگ در دسترس نیست. دوباره تلاش کنید" else null,
+                    errorMessage = if (catalogUnavailable) CATALOG_UNAVAILABLE_MESSAGE else null,
                 )
             }
         }
@@ -422,5 +404,11 @@ class PricingViewModel @Inject constructor(
 
     companion object {
         const val ZIBAL_MOBILE_CALLBACK_URL = "https://cafevista.ir/payment/callback"
+        const val CATALOG_UNAVAILABLE_MESSAGE = "کاتالوگ در دسترس نیست. دوباره تلاش کنید"
+        val FALLBACK_COIN_PACKAGES = listOf(
+            CoinPackageDto(id = "coins_1000", coins = 1000, bonus = 0, priceToman = 29000, amountRial = 290000),
+            CoinPackageDto(id = "coins_5000", coins = 5000, bonus = 500, priceToman = 129000, amountRial = 1290000),
+            CoinPackageDto(id = "coins_12000", coins = 12000, bonus = 2000, priceToman = 249000, amountRial = 2490000),
+        )
     }
 }

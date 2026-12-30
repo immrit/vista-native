@@ -178,6 +178,20 @@ fun VistaApp(
                 .localDatabaseWiper()
         }.getOrNull()
     }
+    val chatDatabaseWiper = remember(appContext) {
+        runCatching {
+            EntryPointAccessors.fromApplication(appContext, ActiveSessionEntryPoint::class.java)
+                .chatDatabaseWiper()
+        }.getOrNull()
+    }
+    // Register synchronously so wipes firing before LaunchedEffect still clear ChatDatabase.
+    remember(localDatabaseWiper, chatDatabaseWiper) {
+        if (localDatabaseWiper != null && chatDatabaseWiper != null) {
+            localDatabaseWiper.registerAdditionalClearer(chatDatabaseWiper::clearAllTables)
+        }
+        true
+    }
+    val wipeMutex = remember { kotlinx.coroutines.sync.Mutex() }
     val storyRepository = remember(appContext) {
         runCatching {
             EntryPointAccessors.fromApplication(appContext, ActiveSessionEntryPoint::class.java)
@@ -198,6 +212,8 @@ fun VistaApp(
     }
 
     suspend fun performFullAccountWipe(userId: String?, runBeforeClear: Boolean) {
+        wipeMutex.lock()
+        try {
         if (runBeforeClear) {
             runCatching { onBeforeClearSession() }
         }
@@ -218,7 +234,11 @@ fun VistaApp(
         }
         runCatching {
             withContext(Dispatchers.IO) {
-                localDatabaseWiper?.clearAllTables()
+                if (localDatabaseWiper != null) {
+                    localDatabaseWiper.clearAllTables(userId)
+                } else {
+                    chatDatabaseWiper?.clearAllTables()
+                }
             }
         }
         withContext(Dispatchers.Main.immediate) {
@@ -234,6 +254,9 @@ fun VistaApp(
             }
             authenticationStateOwner.signOut()
             shellDeepLinkRequest = null
+        }
+        } finally {
+            wipeMutex.unlock()
         }
     }
 
@@ -304,10 +327,16 @@ fun VistaApp(
 
     LaunchedEffect(sessionTerminated) {
         if (sessionTerminated) {
-            SystemGateMonitor.reportSessionTerminated(false)
-            val currentUserId = (authState as? AuthenticationState.SignedIn)?.context?.userId
+            val currentUserId = SystemGateMonitor.terminatedAccountId.value
+                ?: (authState as? AuthenticationState.SignedIn)?.context?.userId
                 ?: sessionStore.read()?.userId
             performFullAccountWipe(userId = currentUserId, runBeforeClear = false)
+            // Clear terminal flag only AFTER wipe completes and only if still matching this account.
+            if (SystemGateMonitor.terminatedAccountId.value == currentUserId ||
+                SystemGateMonitor.terminatedAccountId.value == null
+            ) {
+                SystemGateMonitor.reportSessionTerminated(false)
+            }
             navController.navigate(AppRoute.Authentication) {
                 popUpTo(0) { inclusive = true }
                 launchSingleTop = true
@@ -317,7 +346,8 @@ fun VistaApp(
 
     LaunchedEffect(isBanned, bannedReasonFa) {
         if (isBanned) {
-            val currentUserId = (authState as? AuthenticationState.SignedIn)?.context?.userId
+            val currentUserId = SystemGateMonitor.terminatedAccountId.value
+                ?: (authState as? AuthenticationState.SignedIn)?.context?.userId
                 ?: sessionStore.read()?.userId
             performFullAccountWipe(userId = currentUserId, runBeforeClear = false)
             navController.navigate(AppRoute.Banned(bannedReasonFa)) {
@@ -446,7 +476,22 @@ fun VistaApp(
                     is StartupDestination.Banned -> AppRoute.Banned(destination.reasonFa)
                     StartupDestination.Onboarding -> AppRoute.Onboarding
                     StartupDestination.Authentication -> {
-                        authenticationStateOwner.signOut()
+                        val staleUserId = SystemGateMonitor.terminatedAccountId.value
+                            ?: (authState as? AuthenticationState.SignedIn)?.context?.userId
+                            ?: sessionStore.read()?.userId
+                        if (!staleUserId.isNullOrBlank() || SystemGateMonitor.sessionTerminated.value) {
+                            performFullAccountWipe(userId = staleUserId, runBeforeClear = false)
+                            if (SystemGateMonitor.terminatedAccountId.value == staleUserId ||
+                                SystemGateMonitor.terminatedAccountId.value == null
+                            ) {
+                                SystemGateMonitor.reportSessionTerminated(false)
+                            }
+                        } else {
+                            // Join any in-flight terminal wipe before exposing the login screen.
+                            wipeMutex.lock()
+                            wipeMutex.unlock()
+                            authenticationStateOwner.signOut()
+                        }
                         AppRoute.Authentication
                     }
                     is StartupDestination.Authenticated -> {
@@ -604,15 +649,7 @@ fun VistaApp(
                     },
                     onUsePasswordOrOtp = {
                         applicationScope.launch {
-                            runCatching { onBeforeClearSession() }
-                            sessionStore.clear()
-                            runCatching { sessionLifecycleManager?.clearLocalSession() }
-                            runCatching {
-                                withContext(Dispatchers.IO) {
-                                    localDatabaseWiper?.clearAllTables()
-                                }
-                            }
-                            authenticationStateOwner.signOut()
+                            performFullAccountWipe(userId = signedIn.context.userId, runBeforeClear = true)
                             navController.navigate(AppRoute.Authentication) {
                                 popUpTo<AppRoute.BiometricLogin> { inclusive = true }
                                 launchSingleTop = true
@@ -1811,6 +1848,7 @@ interface ActiveSessionEntryPoint {
     fun activeSessionLifecycleManager(): ActiveSessionLifecycleManager
     fun storyDynamicContextService(): ir.coffevista.vista_native.features.stories.data.StoryDynamicContextService
     fun localDatabaseWiper(): ir.coffevista.vista_native.core.database.LocalDatabaseWiper
+    fun chatDatabaseWiper(): ir.coffevista.vista_native.features.chat.data.di.ChatDatabaseWiper
     fun storyRepository(): ir.coffevista.vista_native.features.stories.data.StoryRepository
     fun storyUploadManager(): ir.coffevista.vista_native.features.stories.data.StoryUploadManager
     fun postUploadManager(): ir.coffevista.vista_native.features.feed.data.PostUploadManager

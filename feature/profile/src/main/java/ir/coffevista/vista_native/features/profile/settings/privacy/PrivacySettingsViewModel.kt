@@ -12,6 +12,7 @@ import ir.coffevista.vista_native.core.security.BiometricAuthenticator
 import ir.coffevista.vista_native.core.security.BiometricAvailability
 import ir.coffevista.vista_native.core.security.SessionStore
 import androidx.fragment.app.FragmentActivity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -229,11 +230,15 @@ class PrivacySettingsViewModel @Inject constructor(
     ) {
         viewModelScope.launch {
             mutableUiState.update { it.copy(isSaving = true, errorMessage = null) }
-            val res = runCatching {
+            val res = try {
                 api.remove2FA(Remove2FADto(currentPassword))
-            }.getOrNull()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                null
+            }
             mutableUiState.update { it.copy(isSaving = false) }
-            if (res?.isSuccessful == true) {
+            if (res?.isSuccessful == true && res.body()?.success != false) {
                 onSuccess()
             } else {
                 val msg = "رمز عبور فعلی نادرست است یا خطایی رخ داد"

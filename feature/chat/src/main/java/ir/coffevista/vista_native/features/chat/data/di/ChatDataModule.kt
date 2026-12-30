@@ -74,6 +74,11 @@ object ChatDataModule {
 
     @Provides
     @Singleton
+    fun provideChatDatabaseWiper(database: ChatDatabase): ChatDatabaseWiper =
+        ChatDatabaseWiper(database)
+
+    @Provides
+    @Singleton
     fun provideChatContentCipher(): ChatContentCipher = AndroidKeystoreChatContentCipher()
 
     @Provides
@@ -217,5 +222,14 @@ private class StoredSessionChatSessionProvider(
     private companion object {
         const val PREFERENCES = "vista_chat_runtime"
         const val DEVICE_ID = "device_id"
+    }
+}
+
+/** Exposes local ChatDatabase table wipe without leaking RoomDatabase onto downstream classpaths. */
+class ChatDatabaseWiper internal constructor(
+    private val database: ChatDatabase,
+) {
+    fun clearAllTables() {
+        database.clearAllTables()
     }
 }

@@ -63,6 +63,7 @@ import ir.coffevista.vista_native.features.services.data.ServicesRepository
 import ir.coffevista.vista_native.features.services.ui.ServicesActionIcon
 import ir.coffevista.vista_native.features.services.ui.ServicesActionKind
 import java.net.URLEncoder
+import kotlinx.coroutines.CancellationException
 import kotlin.math.sin
 
 private enum class GameLaunchPhase {
@@ -98,6 +99,7 @@ fun GameLaunchScreen(
                 val targetUrl = "https://cafevista.ir/game/sso?ticket=$encodedTicket$nextParam"
                 onLaunchSuccess(targetUrl, "ویستا کوییز")
             }.onFailure { error ->
+                if (error is CancellationException) throw error
                 errorMessage = mapGameError(error)
                 phase = GameLaunchPhase.ERROR
             }

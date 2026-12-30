@@ -542,7 +542,7 @@ private fun EmojiPickerPage(
                     verticalArrangement = Arrangement.spacedBy(0.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(searchResults) { emoji ->
+                    items(searchResults, key = { emoji -> "search_emoji_$emoji" }) { emoji ->
                         val base = remember(emoji) { EmojiCatalog.stripSkinTone(emoji) }
                         val displayed = preferredSkinTones[base] ?: emoji
                         EmojiCell(
@@ -648,7 +648,7 @@ private fun EmojiPickerPage(
                         )
                     }
                 }
-                items(EmojiCatalog.categories) { category ->
+                items(EmojiCatalog.categories, key = { category -> "cat_${category.id}" }) { category ->
                     CategoryChip(
                         icon = category.icon,
                         isSelected = searchQuery.isBlank() && activeCategoryId == category.id,
@@ -940,7 +940,7 @@ private fun GifPickerPage(
                 .padding(horizontal = 8.dp, vertical = 3.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            items(quickReactions) { (emoji, tag) ->
+            items(quickReactions, key = { (_, tag) -> "gif_reaction_$tag" }) { (emoji, tag) ->
                 val isSelected = selectedReaction == tag
                 Box(
                     modifier = Modifier

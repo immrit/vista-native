@@ -319,17 +319,23 @@ class PostMediaUploader @Inject constructor(
         val (audioFile, extension, mimeType) = if (trimmedAudio != null) {
             Triple(trimmedAudio, "m4a", "audio/mp4")
         } else {
-            val rawMime = resolver.getType(uri)
-            val mime = if (rawMime?.startsWith("audio/") == true) {
-                rawMime
+            val rawMime = resolver.getType(uri)?.lowercase()?.trim()
+            val normalizedRawMime = when (rawMime) {
+                "audio/x-m4a" -> "audio/mp4"
+                "audio/opus" -> "audio/ogg"
+                else -> rawMime
+            }
+            val mime = if (normalizedRawMime?.startsWith("audio/") == true && normalizedRawMime !in UNSUPPORTED_AUDIO_MIMES) {
+                normalizedRawMime
             } else {
                 val name = uri.lastPathSegment?.lowercase().orEmpty()
                 when {
                     name.endsWith(".m4a") -> "audio/mp4"
-                    name.endsWith(".ogg") -> "audio/ogg"
+                    name.endsWith(".ogg") || name.endsWith(".opus") -> "audio/ogg"
                     name.endsWith(".wav") -> "audio/wav"
                     name.endsWith(".aac") -> "audio/aac"
-                    name.endsWith(".flac") -> "audio/flac"
+                    name.endsWith(".weba") -> "audio/webm"
+                    name.endsWith(".flac") -> throw IOException("فرمت صوتی FLAC پشتیبانی نمی‌شود؛ لطفاً MP3 یا M4A انتخاب کنید")
                     else -> "audio/mpeg"
                 }
             }
@@ -338,8 +344,9 @@ class PostMediaUploader @Inject constructor(
                 "audio/ogg" -> "ogg"
                 "audio/wav", "audio/x-wav" -> "wav"
                 "audio/aac" -> "aac"
-                "audio/flac" -> "flac"
-                else -> "mp3"
+                "audio/webm" -> "weba"
+                "audio/mpeg", "audio/mp3" -> "mp3"
+                else -> throw IOException("فرمت فایل صوتی پشتیبانی نمی‌شود؛ فرمت‌های مجاز: MP3، M4A، AAC، OGG، WAV، WEBA")
             }
             val temp = File.createTempFile("post-audio-", ".$ext", cacheDir)
             val stream = openInputStream(uri)
@@ -521,6 +528,7 @@ class PostMediaUploader @Inject constructor(
         const val JPEG_QUALITY = 85
         const val JPEG_MIME = "image/jpeg"
         const val MP4_MIME = "video/mp4"
+        private val UNSUPPORTED_AUDIO_MIMES = setOf("audio/flac", "audio/x-flac")
     }
 }
 

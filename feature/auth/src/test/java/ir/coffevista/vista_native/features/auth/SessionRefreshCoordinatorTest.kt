@@ -9,6 +9,7 @@ import ir.coffevista.vista_native.core.model.auth.AuthUser
 import ir.coffevista.vista_native.core.model.auth.IdentifierLookup
 import ir.coffevista.vista_native.core.model.auth.OtpChallenge
 import ir.coffevista.vista_native.core.model.auth.OtpVerification
+import ir.coffevista.vista_native.core.network.SystemGateMonitor
 import ir.coffevista.vista_native.core.security.SessionStore
 import ir.coffevista.vista_native.core.security.StoredSession
 import ir.coffevista.vista_native.core.worker.AccountWorkController
@@ -58,17 +59,24 @@ class SessionRefreshCoordinatorTest {
     fun explicitUnauthorizedClearsWhileTransientFailureKeepsSession() = runTest {
         val terminalStore = RecordingSessionStore(storedUserId = "account-42")
         val workController = RecordingAccountWorkController()
-        val terminal = DirectSessionRefreshCoordinator(
-            FakeRefreshRepository(
-                Outcome.Failure(AppError(ErrorKind.UNAUTHORIZED, "expired")),
-            ),
-            terminalStore,
-            workController,
-        ).refresh("expired")
+        try {
+            val terminal = DirectSessionRefreshCoordinator(
+                FakeRefreshRepository(
+                    Outcome.Failure(AppError(ErrorKind.UNAUTHORIZED, "expired")),
+                ),
+                terminalStore,
+                workController,
+            ).refresh("expired")
 
-        assertEquals(RefreshResolution.TerminalSession, terminal)
-        assertEquals(1, terminalStore.clearCalls)
-        assertEquals(listOf("account-42"), workController.cancelledAccounts)
+            assertEquals(RefreshResolution.TerminalSession, terminal)
+            assertEquals(true, SystemGateMonitor.sessionTerminated.value)
+            assertEquals("account-42", SystemGateMonitor.terminatedAccountId.value)
+            assertTrue(terminalStore.sawTerminatedBeforeClear)
+            assertEquals(1, terminalStore.clearCalls)
+            assertEquals(listOf("account-42"), workController.cancelledAccounts)
+        } finally {
+            SystemGateMonitor.reportSessionTerminated(false)
+        }
 
         val transientStore = RecordingSessionStore()
         val transient = DirectSessionRefreshCoordinator(
@@ -88,6 +96,7 @@ private class RecordingSessionStore(
 ) : SessionStore {
     var saveCalls = 0
     var clearCalls = 0
+    var sawTerminatedBeforeClear = false
 
     override fun read(): StoredSession? = storedUserId?.let { userId ->
         StoredSession(
@@ -107,6 +116,9 @@ private class RecordingSessionStore(
     override fun isBiometricEnabled(): Boolean = false
     override fun setBiometricEnabled(enabled: Boolean) = Unit
     override fun clear() {
+        if (SystemGateMonitor.sessionTerminated.value && SystemGateMonitor.terminatedAccountId.value == storedUserId) {
+            sawTerminatedBeforeClear = true
+        }
         clearCalls += 1
     }
 }

@@ -1025,7 +1025,7 @@ private fun EmptyLocationState(
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = errorMessage ?: "هنوز پست یا استوری فعالی برای این موقعیت مکانی وجود ندارد.",
+            text = errorMessage ?: "مشاهدهٔ پست‌ها و استوری‌های بر اساس موقعیت مکانی در حال حاضر در دسترس نیست.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,

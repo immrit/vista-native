@@ -203,7 +203,10 @@ fun MusicPickerBottomSheet(
                 isExoPlaying = isPlaying
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                android.util.Log.e("MusicPicker", "ExoPlayer playback error: ${error.errorCodeName} - ${error.message}", error)
+                val safeMessage = ir.coffevista.vista_native.core.common.RedactingLogger.redactSensitiveText(
+                    error.message.orEmpty(),
+                )
+                android.util.Log.e("MusicPicker", "ExoPlayer playback error: ${error.errorCodeName} - $safeMessage")
             }
         }
         exoPlayer.addListener(listener)
@@ -229,7 +232,10 @@ fun MusicPickerBottomSheet(
             exoPlayer.play()
             playingTrackId = track.id
         }.onFailure { err ->
-            android.util.Log.e("MusicPicker", "playPreviewAt error: ${err.message}", err)
+            val safeMessage = ir.coffevista.vista_native.core.common.RedactingLogger.redactSensitiveText(
+                err.message.orEmpty(),
+            )
+            android.util.Log.e("MusicPicker", "playPreviewAt error: ${err.javaClass.simpleName} - $safeMessage")
         }
     }
 

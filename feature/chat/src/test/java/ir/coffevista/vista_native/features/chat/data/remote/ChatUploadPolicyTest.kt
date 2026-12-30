@@ -202,4 +202,32 @@ class ChatUploadPolicyTest {
             )
         }
     }
+
+    @Test
+    fun `unsupported backend extensions are rejected and allowed chat formats pass`() {
+        val rejectedCases = listOf(
+            Triple("photo.heic", "image/heic", AttachmentKind.IMAGE) to ftyp("heic"),
+            Triple("photo.bmp", "image/bmp", AttachmentKind.IMAGE) to byteArrayOf(0x42, 0x4D, 0, 0),
+            Triple("video.mkv", "video/webm", AttachmentKind.VIDEO) to byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte()),
+            Triple("video.3gp", "video/3gpp", AttachmentKind.VIDEO) to ftyp("3gp4"),
+            Triple("video.m4v", "video/x-m4v", AttachmentKind.VIDEO) to ftyp("mp42"),
+            Triple("track.flac", "audio/flac", AttachmentKind.AUDIO) to "fLaC".encodeToByteArray(),
+            Triple("archive.zip", "application/zip", AttachmentKind.DOCUMENT) to byteArrayOf(0x50, 0x4B, 0x03, 0x04),
+            Triple("note.txt", "text/plain", AttachmentKind.DOCUMENT) to "hello".encodeToByteArray(),
+        )
+        rejectedCases.forEach { (meta, header) ->
+            assertRejects {
+                policy.validate(meta.first, meta.second, meta.third, 128L, header, null)
+            }
+        }
+
+        assertEquals(
+            AttachmentKind.AUDIO,
+            validate("voice.opus", "audio/ogg", AttachmentKind.AUDIO, "OggS".encodeToByteArray()).kind,
+        )
+        assertEquals(
+            AttachmentKind.AUDIO,
+            validate("voice.weba", "audio/webm", AttachmentKind.AUDIO, byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())).kind,
+        )
+    }
 }

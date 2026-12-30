@@ -1,11 +1,14 @@
 package ir.coffevista.vista_native.core.database.security
 
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import java.nio.ByteBuffer
 import java.security.KeyStore
 import java.security.SecureRandom
+import java.security.Security
 import java.util.Base64
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -27,23 +30,11 @@ object DatabaseFieldCipher {
     private val secureRandom = SecureRandom()
     @Volatile
     private var jvmFallbackKey: SecretKey? = null
-    @Volatile
-    private var androidKeystoreUnavailable: Boolean = false
 
     fun encrypt(plainText: String, scope: String = "room"): String {
         if (plainText.isEmpty()) return plainText
         if (plainText.startsWith(PREFIX)) return plainText
-        return runCatching {
-            encryptWithKey(resolveKey(), plainText, scope)
-        }.getOrElse {
-            resetAndroidKey()
-            runCatching {
-                encryptWithKey(resolveKey(), plainText, scope)
-            }.getOrElse {
-                androidKeystoreUnavailable = true
-                encryptWithKey(fallbackKey(), plainText, scope)
-            }
-        }
+        return encryptWithKey(resolveKey(), plainText, scope)
     }
 
     private fun encryptWithKey(key: SecretKey, plainText: String, scope: String): String {
@@ -69,7 +60,7 @@ object DatabaseFieldCipher {
             // Legacy unencrypted row prior to field encryption rollout
             return stored
         }
-        return runCatching {
+        return try {
             val raw = Base64.getDecoder().decode(stored.removePrefix(PREFIX))
             val buf = ByteBuffer.wrap(raw)
             require(buf.remaining() > 2) { "Malformed VDB1 field" }
@@ -81,7 +72,13 @@ object DatabaseFieldCipher {
             cipher.init(Cipher.DECRYPT_MODE, resolveKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
             cipher.updateAAD("vista-room-field-v1|$scope".toByteArray(Charsets.UTF_8))
             String(cipher.doFinal(cipherAndTag), Charsets.UTF_8)
-        }.getOrDefault("")
+        } catch (_: AEADBadTagException) {
+            ""
+        } catch (_: IllegalArgumentException) {
+            ""
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            ""
+        }
     }
 
     fun encryptOrNull(value: String?, scope: String = "room"): String? {
@@ -95,34 +92,43 @@ object DatabaseFieldCipher {
     }
 
     @Synchronized
-    private fun resolveKey(): SecretKey {
-        if (androidKeystoreUnavailable) return fallbackKey()
-        val androidKey = runCatching {
-            val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-            val existing = runCatching {
-                ks.getKey(KEY_ALIAS, null) as? SecretKey
-            }.getOrElse {
-                runCatching { ks.deleteEntry(KEY_ALIAS) }
-                null
-            }
-            existing ?: run {
-                val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
-                generator.init(
-                    KeyGenParameterSpec.Builder(
-                        KEY_ALIAS,
-                        KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-                    )
-                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                        .setRandomizedEncryptionRequired(true)
-                        .build(),
-                )
-                generator.generateKey()
-            }
-        }.getOrNull()
-        if (androidKey != null) return androidKey
+    private fun resolveKey(): SecretKey =
+        resolveKeyForProvider(
+            androidKeystorePresent = Security.getProvider(KEYSTORE_PROVIDER) != null,
+            keyStoreSupplier = ::loadOrGenerateAndroidKey,
+        )
 
-        return fallbackKey()
+    internal fun resolveKeyForProvider(
+        androidKeystorePresent: Boolean,
+        keyStoreSupplier: () -> SecretKey,
+    ): SecretKey {
+        // Fallback strictly when the AndroidKeyStore provider itself is absent (host JVM tests).
+        // When AndroidKeyStore is present, NEVER fall back to an ephemeral key or delete existing keys.
+        if (!androidKeystorePresent) {
+            return fallbackKey()
+        }
+        return keyStoreSupplier()
+    }
+
+    private fun loadOrGenerateAndroidKey(): SecretKey {
+        val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+        if (ks.containsAlias(KEY_ALIAS)) {
+            val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
+            if (existing != null) return existing
+            throw IllegalStateException("AndroidKeyStore alias $KEY_ALIAS exists but did not yield a SecretKey")
+        }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true)
+                .build(),
+        )
+        return generator.generateKey()
     }
 
     @Synchronized
@@ -130,14 +136,4 @@ object DatabaseFieldCipher {
         jvmFallbackKey ?: SecretKeySpec(ByteArray(32).also(secureRandom::nextBytes), "AES").also {
             jvmFallbackKey = it
         }
-
-    @Synchronized
-    private fun resetAndroidKey() {
-        runCatching {
-            val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-            if (ks.containsAlias(KEY_ALIAS)) {
-                ks.deleteEntry(KEY_ALIAS)
-            }
-        }
-    }
 }

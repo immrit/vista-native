@@ -39,8 +39,8 @@ class ActiveSessionLifecycleManager @Inject constructor(
 
         var sessionId = SessionCredentialsProvider.current?.currentSessionId()
             ?: prefs.getString(SessionCredentialsProvider.KEY_SESSION_ID, null)?.takeIf(String::isNotBlank)
-        var sessionToken = SessionCredentialsProvider.current?.currentSessionToken()
-            ?: SessionCredentialsProvider.current?.currentSessionToken()?.takeIf(String::isNotBlank)
+        var sessionToken = SessionCredentialsProvider.current?.currentSessionToken()?.takeIf(String::isNotBlank)
+            ?: prefs.getString(SessionCredentialsProvider.KEY_SESSION_TOKEN, null)?.takeIf(String::isNotBlank)
 
         if (savedUserId != null && savedUserId != activeUserId) {
             sessionId = null
@@ -129,8 +129,8 @@ class ActiveSessionLifecycleManager @Inject constructor(
         val sessionId = SessionCredentialsProvider.current?.currentSessionId()
             ?: prefs.getString(SessionCredentialsProvider.KEY_SESSION_ID, null)?.takeIf(String::isNotBlank)
             ?: return
-        val sessionToken = SessionCredentialsProvider.current?.currentSessionToken()
-            ?: SessionCredentialsProvider.current?.currentSessionToken()?.takeIf(String::isNotBlank)
+        val sessionToken = SessionCredentialsProvider.current?.currentSessionToken()?.takeIf(String::isNotBlank)
+            ?: prefs.getString(SessionCredentialsProvider.KEY_SESSION_TOKEN, null)?.takeIf(String::isNotBlank)
             ?: return
         val fcmPrefs = context.getSharedPreferences("fcm_token_prefs", Context.MODE_PRIVATE)
         val cachedFcmToken = fcmPrefs.getString("last_synced_fcm_token", null)

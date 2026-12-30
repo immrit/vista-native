@@ -1,6 +1,7 @@
 package ir.coffevista.vista_native.features.auth
 
 import ir.coffevista.vista_native.core.common.TokenRefresher
+import ir.coffevista.vista_native.core.network.SystemGateMonitor
 import ir.coffevista.vista_native.core.security.SessionStore
 import kotlinx.coroutines.runBlocking
 import javax.inject.Inject
@@ -23,11 +24,13 @@ class DefaultTokenRefresher @Inject constructor(
         if (token.isBlank()) return null
         return when (val res = runBlocking { refreshCoordinator.refresh(token) }) {
             is RefreshResolution.Refreshed -> {
-                authenticationStateOwner?.refreshSession(res.payload)
+                authenticationStateOwner.refreshSession(res.payload)
                 res.payload.session.accessToken
             }
             RefreshResolution.TerminalSession -> {
-                authenticationStateOwner?.signOut()
+                // Signal terminal wipe with the captured userId BEFORE signing out auth state.
+                SystemGateMonitor.reportSessionTerminated(true, current.userId)
+                authenticationStateOwner.signOut()
                 null
             }
             else -> null

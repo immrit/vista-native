@@ -722,6 +722,9 @@ private fun InitialContent(
     onPost: (SearchPost) -> Unit,
     onLoadMoreExplore: () -> Unit,
 ) {
+    val exploreRows = remember(state.explorePosts) {
+        state.explorePosts.chunked(3)
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 104.dp),
@@ -764,10 +767,14 @@ private fun InitialContent(
         item {
             SectionHeader(title = "کاوش در ویستا")
         }
-        if (state.explorePosts.isNotEmpty()) {
-            val rows = state.explorePosts.chunked(3)
-            items(rows.size) { rowIndex ->
-                val rowPosts = rows[rowIndex]
+        if (exploreRows.isNotEmpty()) {
+            items(
+                count = exploreRows.size,
+                key = { rowIndex ->
+                    exploreRows[rowIndex].firstOrNull()?.id?.let { "explore_row_$it" } ?: "explore_row_$rowIndex"
+                },
+            ) { rowIndex ->
+                val rowPosts = exploreRows[rowIndex]
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -785,7 +792,7 @@ private fun InitialContent(
                         }
                     }
                 }
-                if (rowIndex >= rows.size - 2 && state.hasMoreExplore && !state.isLoadingExplore) {
+                if (rowIndex >= exploreRows.size - 2 && state.hasMoreExplore && !state.isLoadingExplore) {
                     LaunchedEffect(rowIndex) { onLoadMoreExplore() }
                 }
             }
@@ -923,7 +930,7 @@ private fun LoadingContent() {
             .testTag(SearchTestTags.Loading),
         contentPadding = PaddingValues(top = 12.dp, bottom = 110.dp),
     ) {
-        items(2) {
+        items(count = 2, key = { index -> "search_loading_skeleton_$index" }) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

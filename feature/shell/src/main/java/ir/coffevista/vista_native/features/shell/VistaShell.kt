@@ -348,6 +348,9 @@ fun VistaShell(
 
 
         when (request.kind) {
+            ShellDeferredKind.FEED -> {
+                selectTab(ShellTab.Feed)
+            }
             ShellDeferredKind.POST -> {
                 if (request.reference == "share") {
                     selectTab(ShellTab.Feed)

@@ -39,7 +39,21 @@ class InternalAuthenticator @Inject constructor(
             }
 
             // Otherwise, trigger refresh
-            val refreshedToken = runCatching { tokenRefresher.get().refreshToken() }.getOrNull()
+            val refreshedToken = try {
+                tokenRefresher.get().refreshToken()
+            } catch (t: Throwable) {
+                val safePath = ir.coffevista.vista_native.core.common.RedactingLogger.sanitizeUrl(path)
+                val safeErr = ir.coffevista.vista_native.core.common.RedactingLogger.redactSensitiveText(
+                    t.message.orEmpty(),
+                )
+                runCatching {
+                    android.util.Log.w(
+                        "InternalAuthenticator",
+                        "Token refresh failed on $safePath: ${t.javaClass.simpleName} ($safeErr)",
+                    )
+                }
+                null
+            }
             if (!refreshedToken.isNullOrBlank() && refreshedToken != currentBearer) {
                 return response.request.newBuilder()
                     .header("Authorization", "Bearer $refreshedToken")

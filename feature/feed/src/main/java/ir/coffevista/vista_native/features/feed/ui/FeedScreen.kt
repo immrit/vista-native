@@ -2179,7 +2179,6 @@ fun VistaFeedPostCard(
                             modifier = Modifier
                                 .padding(top = 2.dp)
                                 .clip(RoundedCornerShape(6.dp))
-                                .clickable { onLocationClick(location) }
                                 .padding(end = 4.dp, top = 1.dp, bottom = 1.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {

@@ -80,9 +80,31 @@ object DatabaseModule {
 
 /** Exposes local Room table wipe without leaking RoomDatabase onto downstream classpaths. */
 class LocalDatabaseWiper internal constructor(
-    private val database: VistaFoundationDatabase,
+    private val database: VistaFoundationDatabase?,
+    private val additionalClearers: java.util.concurrent.CopyOnWriteArrayList<() -> Unit> =
+        java.util.concurrent.CopyOnWriteArrayList(),
 ) {
+    /**
+     * Registers a secondary database wipe callback (e.g. `ChatDatabase`) so that
+     * full wipes clear both `VistaFoundationDatabase` and feature-local databases.
+     */
+    fun registerAdditionalClearer(clearer: () -> Unit) {
+        additionalClearers.addIfAbsent(clearer)
+    }
+
     fun clearAllTables() {
-        database.clearAllTables()
+        clearAllTables(userId = null)
+    }
+
+    /**
+     * Clears `VistaFoundationDatabase` and every registered secondary database (including
+     * `ChatDatabase`). Safe to call with null or empty [userId]: secondary databases are
+     * wiped unconditionally so prior-user data can never leak across accounts.
+     */
+    fun clearAllTables(userId: String?) {
+        database?.clearAllTables()
+        additionalClearers.forEach { clearer ->
+            runCatching { clearer() }
+        }
     }
 }

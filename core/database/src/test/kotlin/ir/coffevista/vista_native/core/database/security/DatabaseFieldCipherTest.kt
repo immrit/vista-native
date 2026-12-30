@@ -40,4 +40,42 @@ class DatabaseFieldCipherTest {
         assertEquals(12, raw[0].toInt() and 0xFF)
         assertEquals(phone, DatabaseFieldCipher.decryptOrNull(enc, "profile|u1"))
     }
+
+    @Test
+    fun `resolveKeyForProvider only falls back when AndroidKeyStore provider is absent`() {
+        var supplierCalled = false
+        val fallback = DatabaseFieldCipher.resolveKeyForProvider(
+            androidKeystorePresent = false,
+            keyStoreSupplier = {
+                supplierCalled = true
+                error("should not be called")
+            },
+        )
+        assertEquals("AES", fallback.algorithm)
+        assertEquals(false, supplierCalled)
+
+        var threw = false
+        try {
+            DatabaseFieldCipher.resolveKeyForProvider(
+                androidKeystorePresent = true,
+                keyStoreSupplier = { throw IllegalStateException("transient keystore error") },
+            )
+        } catch (e: IllegalStateException) {
+            threw = e.message == "transient keystore error"
+        }
+        assertTrue("Transient AndroidKeyStore failure must propagate instead of falling back", threw)
+    }
+
+    @Test
+    fun `tampered corrupt and truncated VDB1 payloads fail closed to empty string`() {
+        val enc = DatabaseFieldCipher.encrypt("secret value", "profile|u1")
+        val raw = java.util.Base64.getDecoder().decode(enc.removePrefix(DatabaseFieldCipher.PREFIX))
+        raw[raw.lastIndex] = (raw[raw.lastIndex].toInt() xor 0xFF).toByte()
+        val tampered = DatabaseFieldCipher.PREFIX + java.util.Base64.getEncoder().encodeToString(raw)
+
+        assertEquals("", DatabaseFieldCipher.decrypt(tampered, "profile|u1"))
+        assertEquals("", DatabaseFieldCipher.decrypt("${DatabaseFieldCipher.PREFIX}!!!invalid-b64!!!", "profile|u1"))
+        val invalidIv = DatabaseFieldCipher.PREFIX + java.util.Base64.getEncoder().encodeToString(byteArrayOf(3, 1, 2, 3))
+        assertEquals("", DatabaseFieldCipher.decrypt(invalidIv, "profile|u1"))
+    }
 }

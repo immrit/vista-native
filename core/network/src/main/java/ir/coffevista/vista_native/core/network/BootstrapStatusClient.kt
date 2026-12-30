@@ -51,6 +51,7 @@ data class RemoteTierLimits(
     val searchPriority: Int? = null,
     val adsFree: Boolean? = null,
     val maxGalleryImages: Int? = null,
+    val dailyAiProfileAnalyses: Int? = null,
 )
 
 data class RemoteAnnouncement(
@@ -227,6 +228,9 @@ object SystemGateMonitor {
     private val _sessionTerminated = MutableStateFlow(false)
     val sessionTerminated: StateFlow<Boolean> = _sessionTerminated.asStateFlow()
 
+    private val _terminatedAccountId = MutableStateFlow<String?>(null)
+    val terminatedAccountId: StateFlow<String?> = _terminatedAccountId.asStateFlow()
+
     private val _featureFlags = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     val featureFlags: StateFlow<Map<String, Boolean>> = _featureFlags.asStateFlow()
 
@@ -258,7 +262,14 @@ object SystemGateMonitor {
         _maintenanceActive.value = active
     }
 
-    fun reportSessionTerminated(terminated: Boolean = true) {
+    fun reportSessionTerminated(terminated: Boolean = true, accountId: String? = null) {
+        if (terminated) {
+            if (!accountId.isNullOrBlank()) {
+                _terminatedAccountId.value = accountId
+            }
+        } else {
+            _terminatedAccountId.value = null
+        }
         _sessionTerminated.value = terminated
     }
 
@@ -521,6 +532,7 @@ internal fun parseRemoteConfigSnapshot(obj: JsonObject): RemoteConfigSnapshot {
                     searchPriority = (item["search_priority"] as? JsonPrimitive)?.intOrNull,
                     adsFree = (item["ads_free"] as? JsonPrimitive)?.booleanOrNull,
                     maxGalleryImages = (item["max_gallery_images"] as? JsonPrimitive)?.intOrNull,
+                    dailyAiProfileAnalyses = (item["daily_ai_profile_analyses"] as? JsonPrimitive)?.intOrNull,
                 ),
             )
         }

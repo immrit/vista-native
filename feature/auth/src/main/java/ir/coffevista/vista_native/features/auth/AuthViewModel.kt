@@ -244,6 +244,15 @@ class AuthViewModel @Inject constructor(
             return
         }
 
+        if (twoFactorToken != null) {
+            // Legacy accounts created before the 6-char policy may still have 4- or 5-char
+            // 2FA cloud passwords; enforce min length 6 only when setting/changing the password.
+            if (password.isBlank()) {
+                showError("رمز تایید دومرحله‌ای را وارد کنید.")
+                return
+            }
+        }
+
         launchLoading {
             if (twoFactorToken != null) {
                 when (val result = repository.verifyTwoFactor(twoFactorToken, password)) {
@@ -404,7 +413,8 @@ class AuthViewModel @Inject constructor(
         val password = mutableState.value.password
         val phone = pendingAuthPayload?.user?.phoneNumber
             ?: mutableState.value.normalizedPhone
-        val validation = validatePassword(password, phone)
+        val username = pendingAuthPayload?.user?.username
+        val validation = validatePassword(password, phone, username)
         if (validation != null) {
             showError(validation)
             return

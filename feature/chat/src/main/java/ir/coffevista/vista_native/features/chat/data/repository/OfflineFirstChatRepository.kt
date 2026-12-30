@@ -108,6 +108,7 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
@@ -118,6 +119,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.combine
@@ -152,13 +154,13 @@ class OfflineFirstChatRepository(
     private val newId: () -> String = { UUID.randomUUID().toString() },
 ) : ChatRepository {
     private val typing = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
-    private val typingExpiry = mutableMapOf<String, Job>()
+    private val typingExpiry = ConcurrentHashMap<String, Job>()
     private val pendingRetryMutex = Mutex()
-    // Refresh and prepend pagination share the same cursor. Serializing them
-    // per account/conversation prevents a refresh from overwriting the cursor
-    // chosen by an in-flight older-page request.
-    private val messageFetchMutexes = ConcurrentHashMap<String, Mutex>()
-    private val reactionMutexes = ConcurrentHashMap<String, Mutex>()
+    // Refresh and prepend pagination share the same cursor. Striped mutexes
+    // serialize them per account/conversation with strictly bounded memory and
+    // zero map-eviction race between concurrent coroutines.
+    private val messageFetchMutexStripes = Array(MUTEX_STRIPE_COUNT) { Mutex() }
+    private val reactionMutexStripes = Array(MUTEX_STRIPE_COUNT) { Mutex() }
     private val secretHandshakeFramesInFlight = ConcurrentHashMap.newKeySet<String>()
     private val secretRedecryptionInFlight = ConcurrentHashMap.newKeySet<String>()
     private val secretRedecryptionKeyFingerprints = ConcurrentHashMap<String, Int>()
@@ -239,7 +241,7 @@ class OfflineFirstChatRepository(
 
     override fun observeConversations(includeArchived: Boolean): Flow<List<Conversation>> {
         sessionProvider.synchronize()
-        val accountId = requireAccount().accountId
+        val accountId = sessionProvider.account.value?.accountId ?: return flowOf(emptyList())
         val mappedConversations = dao.observeConversations(accountId, includeArchived)
             .distinctUntilChanged { previous, current ->
                 previous.size == current.size && previous.indices.all { index ->
@@ -384,7 +386,7 @@ class OfflineFirstChatRepository(
 
     override fun observeSuggestedUsers(): Flow<List<ChatUser>> {
         sessionProvider.synchronize()
-        val accountId = requireAccount().accountId
+        val accountId = sessionProvider.account.value?.accountId ?: return flowOf(emptyList())
         return dao.observeConversations(accountId, includeArchived = true).map { rows ->
             rows.toSuggestedUsers(accountId)
         }
@@ -736,7 +738,7 @@ class OfflineFirstChatRepository(
 
     override fun observeMessages(conversationId: String, limit: Int): Flow<List<Message>> {
         sessionProvider.synchronize()
-        val accountId = requireAccount().accountId
+        val accountId = sessionProvider.account.value?.accountId ?: return flowOf(emptyList())
         if (recoveredAccounts.add(accountId)) {
             mediaDownloader.recover(accountId)
         }
@@ -763,7 +765,7 @@ class OfflineFirstChatRepository(
 
     override fun observeTransferProgress(conversationId: String): Flow<Map<String, TransferProgressRow>> {
         sessionProvider.synchronize()
-        val accountId = requireAccount().accountId
+        val accountId = sessionProvider.account.value?.accountId ?: return flowOf(emptyMap())
         return dao.observeTransfers(accountId, conversationId)
             .map { rows -> rows.associateBy(TransferProgressRow::clientId) }
             .distinctUntilChanged()
@@ -772,7 +774,7 @@ class OfflineFirstChatRepository(
 
     override fun observeDownloads(conversationId: String): Flow<List<DownloadTask>> {
         sessionProvider.synchronize()
-        val accountId = requireAccount().accountId
+        val accountId = sessionProvider.account.value?.accountId ?: return flowOf(emptyList())
         if (recoveredAccounts.add(accountId)) {
             mediaDownloader.recover(accountId)
         }
@@ -887,7 +889,7 @@ class OfflineFirstChatRepository(
 
     override fun observeConversation(conversationId: String): Flow<Conversation?> {
         sessionProvider.synchronize()
-        val accountId = requireAccount().accountId
+        val accountId = sessionProvider.account.value?.accountId ?: return flowOf(null)
         return dao.observeConversation(accountId, conversationId)
             .distinctUntilChanged { previous, current ->
                 when {
@@ -1549,7 +1551,7 @@ class OfflineFirstChatRepository(
         sessionProvider.synchronize()
         val account = sessionProvider.account.value ?: return loggedOut()
         val fetchKey = "${account.accountId}:$conversationId"
-        val mutex = messageFetchMutexes.getOrPut(fetchKey) { Mutex() }
+        val mutex = stripedMutexFor(messageFetchMutexStripes, fetchKey)
         return mutex.withLock {
         val generation = sessionGeneration.snapshot()
         remoteCall {
@@ -2199,6 +2201,7 @@ class OfflineFirstChatRepository(
                 cancelReason = dto.cancelReason,
             )
             duelPreviewCache[cleanId] = now() to preview
+            pruneDuelPreviewCache(duelPreviewCache, now(), MAX_DUEL_PREVIEW_CACHE_SIZE, DUEL_PREVIEW_MAX_TTL_MILLIS)
             preview
         }
     }
@@ -3682,7 +3685,7 @@ class OfflineFirstChatRepository(
         val messageId = message.serverId ?: return ChatResult.Failure("پیام هنوز ارسال نشده است", retryable = false)
         val normalized = emoji.trim()
         if (normalized.isEmpty()) return ChatResult.Failure("واکنش معتبر نیست", retryable = false)
-        val mutex = reactionMutexes.getOrPut(messageId) { Mutex() }
+        val mutex = stripedMutexFor(reactionMutexStripes, messageId)
         return mutex.withLock {
             val freshEntity = dao.messageByIdentity(
                 accountId = account.accountId,
@@ -3792,13 +3795,17 @@ class OfflineFirstChatRepository(
     override suspend fun clearAccount(accountId: String) {
         sessionGeneration.invalidate()
         sessionProvider.clear()
-        typingExpiry.values.forEach(Job::cancel)
-        typingExpiry.clear()
+        val expiryJobs = ArrayList<Job>()
+        typingExpiry.keys.toList().forEach { key ->
+            typingExpiry.remove(key)?.let(expiryJobs::add)
+        }
+        expiryJobs.forEach(Job::cancel)
         secretAutoDeleteJobs.values.forEach(Job::cancel)
         secretAutoDeleteJobs.clear()
         typing.value = emptyMap()
         cancelledTransfers.clear()
         blockStatusCache.keys.removeIf { it.startsWith("$accountId:") }
+        duelPreviewCache.clear()
         preKeysSyncedAccounts.remove(accountId)
         recoveredAccounts.remove(accountId)
         realtime.stop()
@@ -3941,11 +3948,29 @@ class OfflineFirstChatRepository(
             }
             is RealtimeEvent.Connected -> retryPendingOperations(account.accountId)
             is RealtimeEvent.SessionTerminated -> {
-                val matchesDevice = event.deviceId.isNullOrBlank() || event.deviceId == account.deviceId
-                if (matchesDevice) {
+                val currentSessionId = ir.coffevista.vista_native.core.common.SessionCredentialsProvider.current
+                    ?.currentSessionId()
+                    ?.takeIf(String::isNotBlank)
+                if (
+                    shouldTerminateSession(
+                        eventSessionId = event.sessionId,
+                        eventDeviceId = event.deviceId,
+                        currentSessionId = currentSessionId,
+                        currentDeviceId = account.deviceId,
+                        fromCloseFrame = event.fromCloseFrame,
+                    )
+                ) {
                     clearAccount(account.accountId)
                     ir.coffevista.vista_native.core.network.SystemGateMonitor.reportSessionTerminated(true)
                 }
+            }
+            is RealtimeEvent.ConnectionEvicted -> {
+                // NEW-71: Duplicate connection eviction ("kicked" / WS close 4002) disconnects cleanly
+                // and must NEVER wipe the account or trigger reportSessionTerminated.
+                realtime.stop()
+            }
+            is RealtimeEvent.GroupJoinRequest -> {
+                // Parsed & tracked; avoid firing discarded remote fetches until wired to an observed StateFlow.
             }
             is RealtimeEvent.GroupKeyRotate -> {
                 val convId = event.conversationId
@@ -4074,14 +4099,23 @@ class OfflineFirstChatRepository(
 
     private fun applyTyping(conversationId: String, userId: String) {
         val key = "$conversationId:$userId"
-        typing.value = typing.value + (conversationId to (typing.value[conversationId].orEmpty() + userId))
-        typingExpiry.remove(key)?.cancel()
-        typingExpiry[key] = scope.launch {
-            delay(TYPING_TTL_MILLIS)
-            val remaining = typing.value[conversationId].orEmpty() - userId
-            typing.value = if (remaining.isEmpty()) typing.value - conversationId else typing.value + (conversationId to remaining)
-            typingExpiry.remove(key)
+        typing.update { current ->
+            current + (conversationId to (current[conversationId].orEmpty() + userId))
         }
+        typingExpiry.remove(key)?.cancel()
+        val newJob = scope.launch(start = CoroutineStart.LAZY) {
+            delay(TYPING_TTL_MILLIS)
+            typing.update { current ->
+                val remaining = current[conversationId].orEmpty() - userId
+                if (remaining.isEmpty()) current - conversationId else current + (conversationId to remaining)
+            }
+            val currentJob = currentCoroutineContext()[Job]
+            if (currentJob != null) {
+                typingExpiry.remove(key, currentJob)
+            }
+        }
+        typingExpiry.put(key, newJob)?.cancel()
+        newJob.start()
     }
 
     private suspend fun fetchSingleMessageReactionsBestEffort(
@@ -5025,6 +5059,7 @@ class OfflineFirstChatRepository(
         val result = remoteCall { api.blockStatus(userId).toDomainBlockStatus() }
         if (result is ChatResult.Success) {
             blockStatusCache[key] = CachedBlockStatus(result.value, now())
+            pruneBlockStatusCache(blockStatusCache, now(), MAX_BLOCK_STATUS_CACHE_SIZE, BLOCK_STATUS_CACHE_MILLIS)
             return result
         }
         return cached?.let { ChatResult.Success(it.status) } ?: result
@@ -5092,7 +5127,46 @@ class OfflineFirstChatRepository(
           const val PROFILE_NOTE_SCOPE = "profile-note"
         const val TYPING_TTL_MILLIS = 8_000L
         const val BLOCK_STATUS_CACHE_MILLIS = 5 * 60 * 1_000L
+        internal const val MUTEX_STRIPE_COUNT = 64
+        internal const val MAX_DUEL_PREVIEW_CACHE_SIZE = 128
+        internal const val MAX_BLOCK_STATUS_CACHE_SIZE = 256
+        internal const val DUEL_PREVIEW_MAX_TTL_MILLIS = 60_000L
     }
+}
+
+internal fun stripedMutexFor(stripes: Array<Mutex>, key: String): Mutex {
+    val index = (key.hashCode() and 0x7fffffff) % stripes.size
+    return stripes[index]
+}
+
+internal fun pruneDuelPreviewCache(
+    cache: ConcurrentHashMap<String, Pair<Long, DuelPreview>>,
+    nowMillis: Long,
+    maxSize: Int,
+    maxTtlMillis: Long,
+) {
+    cache.entries.removeIf { (_, entry) -> (nowMillis - entry.first) > maxTtlMillis }
+    if (cache.size <= maxSize) return
+    val excess = cache.size - maxSize
+    cache.entries
+        .sortedBy { it.value.first }
+        .take(excess)
+        .forEach { (key, value) -> cache.remove(key, value) }
+}
+
+internal fun pruneBlockStatusCache(
+    cache: ConcurrentHashMap<String, CachedBlockStatus>,
+    nowMillis: Long,
+    maxSize: Int,
+    maxTtlMillis: Long,
+) {
+    cache.entries.removeIf { (_, entry) -> (nowMillis - entry.cachedAtEpochMillis) >= maxTtlMillis }
+    if (cache.size <= maxSize) return
+    val excess = cache.size - maxSize
+    cache.entries
+        .sortedBy { it.value.cachedAtEpochMillis }
+        .take(excess)
+        .forEach { (key, value) -> cache.remove(key, value) }
 }
 internal suspend fun fetchCreatedGroupInfoBestEffort(
     fetch: suspend () -> GroupInfoDto,
@@ -5223,7 +5297,7 @@ internal fun String.toLocalVoiceCachePath(): String? {
     }
 }
 
-private data class CachedBlockStatus(
+internal data class CachedBlockStatus(
     val status: BlockStatus,
     val cachedAtEpochMillis: Long,
 )
@@ -5428,4 +5502,25 @@ internal fun mergeRemoteConversationSummary(
         lastMessageIsMine = resolvedIsMine,
         lastMessageStatus = resolvedStatus,
     )
+}
+
+internal fun shouldTerminateSession(
+    eventSessionId: String?,
+    eventDeviceId: String?,
+    currentSessionId: String?,
+    currentDeviceId: String,
+    fromCloseFrame: Boolean = false,
+): Boolean {
+    val normalizedEventSession = eventSessionId?.trim().takeUnless { it.isNullOrEmpty() }
+    val normalizedCurrentSession = currentSessionId?.trim().takeUnless { it.isNullOrEmpty() }
+    val normalizedEventDevice = eventDeviceId?.trim().takeUnless { it.isNullOrEmpty() }
+    val normalizedCurrentDevice = currentDeviceId.trim().takeUnless { it.isEmpty() }
+    if (normalizedEventSession == null && normalizedEventDevice == null) {
+        return fromCloseFrame
+    }
+    val matchesSession = normalizedEventSession == null ||
+        (normalizedCurrentSession != null && normalizedEventSession == normalizedCurrentSession)
+    val matchesDevice = normalizedEventDevice == null ||
+        (normalizedCurrentDevice != null && normalizedEventDevice == normalizedCurrentDevice)
+    return matchesSession && matchesDevice
 }

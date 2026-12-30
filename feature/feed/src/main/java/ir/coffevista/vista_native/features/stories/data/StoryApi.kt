@@ -33,6 +33,7 @@ interface StoryApi {
     @GET("v1/stories/active")
     suspend fun getActiveStories(): ActiveStoriesResponseDto
 
+    @Deprecated("Disabled on client: backend endpoint returns 400 (AND-05)")
     @GET("v1/stories/location")
     suspend fun getStoriesByLocation(
         @Query("location") location: String,

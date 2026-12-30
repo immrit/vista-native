@@ -38,6 +38,7 @@ sealed interface AppRoute {
 @Serializable
 @Keep
 enum class DeferredFeatureKind {
+    FEED,
     POST,
     PROFILE,
     GROUP,

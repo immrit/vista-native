@@ -99,6 +99,36 @@ class OfflineFirstChatRepositoryTest {
     }
 
     @Test
+    fun `ReportUserRequest serializes profile_id instead of user_id`() {
+        val json = kotlinx.serialization.json.Json.encodeToString(
+            ir.coffevista.vista_native.features.chat.data.remote.ReportUserRequest.serializer(),
+            ir.coffevista.vista_native.features.chat.data.remote.ReportUserRequest(
+                userId = "target-99",
+                reason = "spam",
+                additionalDetails = "details",
+            ),
+        )
+        assertTrue(json.contains(""""profile_id":"target-99""""))
+        assertFalse(json.contains(""""user_id""""))
+    }
+
+    @Test
+    fun `shouldTerminateSession guards session and device ids strictly`() {
+        // Matching session & device -> true
+        assertTrue(shouldTerminateSession("s1", "d1", "s1", "d1"))
+        // Different session -> false
+        assertFalse(shouldTerminateSession("s2", "d1", "s1", "d1"))
+        // Event targets a session when current session unknown -> false
+        assertFalse(shouldTerminateSession("s2", null, null, "d1"))
+        // Different device -> false
+        assertFalse(shouldTerminateSession("s1", "d2", "s1", "d1"))
+        // Untargeted wire event (both null) -> false (prevents accidental global wipe)
+        assertFalse(shouldTerminateSession(null, null, "s1", "d1"))
+        // Explicit server WS close frame 4001 (fromCloseFrame = true) -> true
+        assertTrue(shouldTerminateSession(null, null, "s1", "d1", fromCloseFrame = true))
+    }
+
+    @Test
     fun `parseBatchReactionsJson hydrates per-message reaction maps`() {
         val batch = parseBatchReactionsJson(
             """{"reactions":{"m1":[{"user_id":"u1","emoji":"👍"}],"m2":[]}}""",

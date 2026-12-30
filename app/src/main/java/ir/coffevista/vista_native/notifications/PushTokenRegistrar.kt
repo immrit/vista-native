@@ -34,6 +34,10 @@ data class FcmTokenRegistrationDto(
     @SerialName("os_version") val osVersion: String = runCatching { Build.VERSION.RELEASE }.getOrNull() ?: "14",
 )
 
+internal val PushTokenJson = Json {
+    encodeDefaults = true
+}
+
 @Singleton
 class PushTokenRegistrar @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -121,7 +125,7 @@ class PushTokenRegistrar @Inject constructor(
         }
 
         try {
-            val payload = Json.encodeToString(
+            val payload = PushTokenJson.encodeToString(
                 FcmTokenRegistrationDto(token = token),
             )
             val request = Request.Builder()

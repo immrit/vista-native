@@ -8,6 +8,10 @@ annotation class InternalApi
 
 @Qualifier
 @Retention(AnnotationRetention.BINARY)
+annotation class AuthApi
+
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
 annotation class InternalEnvironment
 
 @Qualifier

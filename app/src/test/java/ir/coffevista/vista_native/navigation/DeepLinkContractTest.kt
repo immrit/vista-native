@@ -23,6 +23,10 @@ class DeepLinkContractTest {
             "https://cafevista.ir/post/post_42" to DeferredFeatureKind.POST,
             "https://vista.me/profile/user-42" to DeferredFeatureKind.PROFILE,
             "https://www.cafevista.ir/group/invite_42" to DeferredFeatureKind.GROUP,
+            "https://cafevista.ir/feed" to DeferredFeatureKind.FEED,
+            "https://cafevista.ir/feed?utm_source=ig&ref=bio" to DeferredFeatureKind.FEED,
+            "https://cafevista.ir/post/post_42?utm_medium=social&share=copy" to DeferredFeatureKind.POST,
+            "https://cafevista.ir/profile/user-42?utm_campaign=launch&source=app" to DeferredFeatureKind.PROFILE,
             "https://cafevista.ir/game/duel/create?code=11111111-1111-4111-8111-111111111111" to DeferredFeatureKind.GAME,
             "https://www.cafevista.ir/game/match/11111111-1111-4111-8111-111111111111" to DeferredFeatureKind.GAME,
         )
@@ -65,7 +69,8 @@ class DeepLinkContractTest {
             "javascript://post/42",
             "vista://post/42?token=secret",
             "vista://unknown/42",
-            "https://cafevista.ir/feed",
+            "https://cafevista.ir/post/42?token=secret",
+            "https://cafevista.ir/feed?unexpected=1",
             "https://evil.example/post/42",
         )
         unsupported.forEach { uri ->
@@ -74,6 +79,28 @@ class DeepLinkContractTest {
                 DeepLinkParser.parse(uri),
             )
         }
+    }
+
+    @Test
+    fun trackingParamsAreDiscardedAndPaymentCallbackIsAllowlisted() {
+        val post = DeepLinkParser.parse(
+            "https://cafevista.ir/post/post_42?utm_source=tg&utm_term=x&utm_content=y",
+        ) as DeepLinkParseResult.Supported
+        assertEquals(DeferredFeatureKind.POST, post.destination.kind)
+        assertEquals("post_42", post.destination.reference)
+        assertEquals(null, post.destination.secondaryReference)
+
+        val callback = DeepLinkParser.parse(
+            "https://cafevista.ir/payment/callback?trackId=12345&success=1&status=2&orderId=ord_9&evil=injected&redirect=https://evil.test",
+        ) as DeepLinkParseResult.Supported
+        assertEquals(DeferredFeatureKind.PROFILE, callback.destination.kind)
+        assertEquals("payment_callback", callback.destination.reference)
+        assertEquals("trackId=12345&success=1&status=2&orderId=ord_9", callback.destination.secondaryReference)
+
+        val schemeCallback = DeepLinkParser.parse(
+            "vista://payment/callback?trackId=77&evil=1",
+        ) as DeepLinkParseResult.Supported
+        assertEquals("trackId=77", schemeCallback.destination.secondaryReference)
     }
 
     @Test
@@ -129,6 +156,30 @@ class DeepLinkContractTest {
 
         assertEquals(failure.id, coordinator.state.value.deliveryId())
         assertEquals(DeepLinkFailureReason.UNSUPPORTED, failure.reason)
+    }
+
+    @Test
+    fun gameUrlHelperRejectsEncodedTraversalAndDotsInIds() {
+        val rejected = listOf(
+            "/game/%2e%2e/admin",
+            "/game/match/%2e%2e",
+            "/game/match/foo%2fbar",
+            "/game/match/foo%5cbar",
+            "/game/match/abc.def",
+            "/game/profile/user%00name",
+            "/game/../game/lobby",
+        )
+        rejected.forEach { path ->
+            assertEquals(
+                "Expected rejection for $path",
+                null,
+                ir.coffevista.vista_native.core.model.navigation.VistaGameUrlHelper.sanitizeGameTargetPath(path),
+            )
+        }
+        assertEquals(
+            "/game/match/match-42_ok",
+            ir.coffevista.vista_native.core.model.navigation.VistaGameUrlHelper.sanitizeGameTargetPath("/game/match/match-42_ok"),
+        )
     }
 }
 

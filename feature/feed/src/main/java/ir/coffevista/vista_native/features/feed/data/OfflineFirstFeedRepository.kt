@@ -6,6 +6,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -23,6 +24,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -210,13 +212,15 @@ class OfflineFirstFeedRepository @Inject constructor(
                 if (accountId.isNotBlank() && accountId != "guest") {
                     try {
                         feedApi.getPersonalizedFeed(limit = limit, offset = offset, mediaType = mediaParam, tag = tagParam)
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
                         feedApi.getExploreFeed(limit = limit, offset = offset, mediaType = mediaParam, tag = tagParam)
                     }
                 } else {
                     feedApi.getExploreFeed(limit = limit, offset = offset, mediaType = mediaParam, tag = tagParam)
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 feedApi.getHashtagPosts(tag = tagParam, limit = limit, offset = offset)
             }
         }
@@ -229,7 +233,8 @@ class OfflineFirstFeedRepository @Inject constructor(
                     topic = topicParam,
                     tag = tagParam,
                 )
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 feedApi.getExploreFeed(
                     limit = limit,
                     offset = offset,
@@ -315,87 +320,22 @@ class OfflineFirstFeedRepository @Inject constructor(
         val normalized = location.trim()
         require(normalized.isNotBlank()) { "موقعیت مکانی نامعتبر است" }
         val safeOffset = offset.coerceAtLeast(0)
-        val storageKey = "$accountId${NAMESPACE_SEPARATOR}location$NAMESPACE_SEPARATOR${LocationMatcher.normalize(normalized)}"
-
-        val remoteResponse = try {
-            feedApi.getLocationPosts(normalized, hashtagLimit, safeOffset)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
-        }
-
-        if (remoteResponse != null) {
-            val fallbacks = resolveCachedLocationsForMissing(accountId, remoteResponse.posts)
-            val remotePosts = remoteResponse.posts.mapIndexed { index, post ->
-                post.asEntityPreservingLocation(storageKey, index.toLong(), fallbacks)
-                    .asExternalModel()
-            }
-            val mergedPosts = if (safeOffset == 0) {
-                val localMatching = feedDao.getPostsWithLocation(accountId, "$accountId$NAMESPACE_SEPARATOR")
-                    .asSequence()
-                    .map { it.asExternalModel() }
-                    .filter { LocationMatcher.matches(it.location, normalized) }
-                    .toList()
-                (localMatching + remotePosts)
-                    .distinctBy(FeedPost::id)
-                    .sortedByDescending(FeedPost::createdAt)
-            } else {
-                remotePosts
-            }
-            return FeedSnapshot(
-                posts = mergedPosts,
-                hasMore = remoteResponse.hasMore,
-                nextOffset = safeOffset + remoteResponse.posts.size,
-            )
-        }
-
+        // AND-04: `/v1/posts/location` is disabled to avoid guaranteed-400 requests.
+        // Return locally cached posts matching this location only.
         if (safeOffset > 0) {
             return FeedSnapshot(emptyList(), hasMore = false, nextOffset = safeOffset)
         }
-
-        val fallbackPosts = coroutineScope {
-            val cachedDeferred = async {
-                feedDao.getPostsWithLocation(accountId, "$accountId$NAMESPACE_SEPARATOR")
-                    .map { it.asExternalModel() }
-            }
-            val exploreDeferred = async {
-                try {
-                    val dtos = feedApi.getExploreFeed(50, 0).posts
-                    val fallbacks = resolveCachedLocationsForMissing(accountId, dtos)
-                    dtos.mapIndexed { idx, dto ->
-                        dto.asEntityPreservingLocation(storageKey, idx.toLong(), fallbacks).asExternalModel()
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    emptyList()
-                }
-            }
-            val followingDeferred = async {
-                try {
-                    val dtos = feedApi.getFollowingFeed(50, 0).posts
-                    val fallbacks = resolveCachedLocationsForMissing(accountId, dtos)
-                    dtos.mapIndexed { idx, dto ->
-                        dto.asEntityPreservingLocation(storageKey, idx.toLong(), fallbacks).asExternalModel()
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    emptyList()
-                }
-            }
-
-            (exploreDeferred.await() + followingDeferred.await() + cachedDeferred.await())
-                .distinctBy(FeedPost::id)
-                .filter { post -> LocationMatcher.matches(post.location, normalized) }
-                .sortedByDescending(FeedPost::createdAt)
-        }
-
+        val localMatching = feedDao.getPostsWithLocation(accountId, "$accountId$NAMESPACE_SEPARATOR")
+            .asSequence()
+            .map { it.asExternalModel() }
+            .filter { LocationMatcher.matches(it.location, normalized) }
+            .distinctBy(FeedPost::id)
+            .sortedByDescending(FeedPost::createdAt)
+            .toList()
         return FeedSnapshot(
-            posts = fallbackPosts,
+            posts = localMatching,
             hasMore = false,
-            nextOffset = fallbackPosts.size,
+            nextOffset = localMatching.size,
         )
     }
 
@@ -508,7 +448,9 @@ class OfflineFirstFeedRepository @Inject constructor(
                 val response = feedApi.toggleLike(postId, LikeRequestDto(ownerId = ownerId))
                 feedDao.updateLikeStateForAccount(accountId, namespacePrefix, postId, response.isLiked, response.likeCount)
             } catch (e: Exception) {
-                feedDao.updateLikeStateForAccount(accountId, namespacePrefix, postId, prevLiked, prevCount)
+                withContext(NonCancellable) {
+                    feedDao.updateLikeStateForAccount(accountId, namespacePrefix, postId, prevLiked, prevCount)
+                }
                 throw e
             }
         } finally {
@@ -523,7 +465,9 @@ class OfflineFirstFeedRepository @Inject constructor(
             val response = feedApi.toggleSave(postId)
             feedDao.updateSaveStateForAccount(accountId, namespacePrefix, postId, response.isSaved)
         } catch (e: Exception) {
-            feedDao.updateSaveStateForAccount(accountId, namespacePrefix, postId, !isSaved)
+            withContext(NonCancellable) {
+                feedDao.updateSaveStateForAccount(accountId, namespacePrefix, postId, !isSaved)
+            }
             throw e
         }
     }

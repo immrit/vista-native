@@ -344,9 +344,32 @@ val verifyMyketRsaPublicKey by tasks.registering {
     }
 }
 
+val requireMyketReleaseRsaPublicKey by tasks.registering {
+    group = "verification"
+    description = "Fails closed for Production Myket Release builds when MYKET_RSA_PUBLIC_KEY is missing or blank."
+    doLast {
+        val rawMyketKey = injectedValue("vista.myketPublicKey", "MYKET_RSA_PUBLIC_KEY", "myketPublicKey")
+            ?.trim()
+            .orEmpty()
+        check(rawMyketKey.isNotEmpty()) {
+            "Production Myket Release builds require MYKET_RSA_PUBLIC_KEY (or vista.myketPublicKey / key.properties myketPublicKey) to be configured."
+        }
+    }
+}
+
 tasks.configureEach {
-    if (name.contains("Myket") && name != "verifyMyketRsaPublicKey") {
+    if (name.contains("Myket") && name != "verifyMyketRsaPublicKey" && name != "requireMyketReleaseRsaPublicKey") {
         dependsOn(verifyMyketRsaPublicKey)
+    }
+    val isMyketReleasePackagingTask =
+        name.contains("Production") &&
+            name.contains("Myket") &&
+            name.contains("Release") &&
+            (name.startsWith("assemble") || name.startsWith("bundle") || name.startsWith("package")) &&
+            !name.contains("UnitTest") &&
+            name != "requireMyketReleaseRsaPublicKey"
+    if (isMyketReleasePackagingTask) {
+        dependsOn(requireMyketReleaseRsaPublicKey)
     }
 }
 

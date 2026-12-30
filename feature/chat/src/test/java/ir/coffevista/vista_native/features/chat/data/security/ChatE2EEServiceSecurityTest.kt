@@ -1,5 +1,6 @@
 package ir.coffevista.vista_native.features.chat.data.security
 
+import ir.coffevista.vista_native.core.security.FlutterSecureValue
 import java.security.SecureRandom
 import java.util.Base64
 import org.junit.Assert.assertArrayEquals
@@ -240,10 +241,132 @@ class ChatE2EEServiceSecurityTest {
         assertTrue(groups.all { it.length == 5 && it.all(Char::isDigit) })
     }
 
+    @Test
+    fun `parseGcmEnvelope enforces nonce 12-16, mac 16, and exact bounds`() {
+        val valid = byteArrayOf(12) + ByteArray(12) { 1 } + byteArrayOf(16) + ByteArray(16) { 2 } + byteArrayOf(3, 4)
+        val parsed = parseGcmEnvelope(valid, saltLength = 0, allowEmptyCipherText = false)
+        assertEquals(12, parsed.nonce.size)
+        assertEquals(16, parsed.mac.size)
+        assertEquals(2, parsed.cipherText.size)
+
+        val badMac = byteArrayOf(12) + ByteArray(12) + byteArrayOf(12) + ByteArray(12) + byteArrayOf(1)
+        assertTrue(runCatching { parseGcmEnvelope(badMac, saltLength = 0) }.isFailure)
+
+        val badNonce = byteArrayOf(250.toByte()) + ByteArray(12) + byteArrayOf(16) + ByteArray(16) + byteArrayOf(1)
+        assertTrue(runCatching { parseGcmEnvelope(badNonce, saltLength = 0) }.isFailure)
+
+        val emptyCipher = byteArrayOf(12) + ByteArray(12) + byteArrayOf(16) + ByteArray(16)
+        assertTrue(runCatching { parseGcmEnvelope(emptyCipher, saltLength = 0, allowEmptyCipherText = false) }.isFailure)
+    }
+
+    @Test
+    fun `decryptChaCha20Poly1305 fails cleanly on API below 28`() {
+        val res = runCatching {
+            decryptChaCha20Poly1305(ByteArray(40), ByteArray(32) { 1 }, sdkInt = 27)
+        }
+        assertTrue(res.exceptionOrNull() is UnsupportedOperationException)
+    }
+
+    @Test
+    fun `shouldClearAccountKey matches exact account-scoped keys only`() {
+        assertTrue(shouldClearAccountKey("e2e_priv_enc_u1", "u1"))
+        assertTrue(shouldClearAccountKey("e2e_v5_ratchet_u1_conv9", "u1"))
+        assertTrue(shouldClearAccountKey("group_sender_key_enc_g1_u1", "u1"))
+        assertFalse(shouldClearAccountKey("e2e_priv_enc_u10", "u1"))
+        assertFalse(shouldClearAccountKey("e2e_v5_ratchet_u10_conv9", "u1"))
+        assertFalse(shouldClearAccountKey("global_pref_u1_misc", "u1"))
+        assertFalse(shouldClearAccountKey("e2e_priv_enc_u1", ""))
+    }
+
     private fun hexToBytes(hex: String): ByteArray {
         val clean = hex.trim()
         return ByteArray(clean.length / 2) { i ->
             clean.substring(i * 2, i * 2 + 2).toInt(16).toByte()
         }
     }
+
+    @Test
+    fun `getOrGenerateMySenderKey fails closed when encrypted key exists but decrypt fails transiently`() {
+        val prefs = InMemoryPrefs()
+        prefs.edit().putString("group_sender_key_enc_g1_u1", "encrypted-blob").commit()
+        val failingCipher = object : ScopedSecretCipher {
+            override fun encrypt(aad: ByteArray, plain: ByteArray): String = "enc"
+            override fun decrypt(aad: ByteArray, encoded: String): ByteArray =
+                throw IllegalStateException("transient keystore error")
+        }
+        val svc = ChatE2EEService(prefs = prefs, secretCipher = failingCipher)
+        val res = runCatching { svc.getOrGenerateMySenderKey("g1", "u1") }
+        assertTrue(res.exceptionOrNull() is IllegalStateException)
+        assertEquals("encrypted-blob", prefs.getString("group_sender_key_enc_g1_u1", null))
+    }
+
+    @Test
+    fun `getOrGenerateKeyPair fails closed when FlutterSecureStorage reports Unavailable`() {
+        val prefs = InMemoryPrefs()
+        val cipher = object : ScopedSecretCipher {
+            override fun encrypt(aad: ByteArray, plain: ByteArray): String = "enc"
+            override fun decrypt(aad: ByteArray, encoded: String): ByteArray = plainStub()
+            private fun plainStub(): ByteArray = ByteArray(32)
+        }
+        val svc = ChatE2EEService(
+            prefs = prefs,
+            secretCipher = cipher,
+            flutterReader = { FlutterSecureValue.Unavailable },
+        )
+        val res = runCatching { svc.getOrGenerateKeyPair("u1") }
+        assertTrue(res.exceptionOrNull() is IllegalStateException)
+        assertEquals(null, prefs.getString("e2e_pub_u1", null))
+    }
+
+    @Test
+    fun `decryptMessage handles malformed e2ee v1 legacy payload safely without throwing`() {
+        val prefs = InMemoryPrefs()
+        val svc = ChatE2EEService(
+            prefs = prefs,
+            secretCipher = object : ScopedSecretCipher {
+                override fun encrypt(aad: ByteArray, plaintext: ByteArray): String =
+                    Base64.getEncoder().encodeToString(plaintext)
+                override fun decrypt(aad: ByteArray, encoded: String): ByteArray =
+                    Base64.getDecoder().decode(encoded)
+            },
+            base64Codec = JvmBase64Codec,
+        )
+        val secret = ByteArray(32) { 0x42 }
+        val badLegacy = "e2ee:v1:!!!not-valid-base64!!!"
+        val result = svc.decryptMessage(badLegacy, secret)
+        assertEquals(badLegacy, result)
+    }
+}
+
+private class InMemoryPrefs : android.content.SharedPreferences {
+    private val map = linkedMapOf<String, Any?>()
+    override fun getAll(): MutableMap<String, *> = map.toMutableMap()
+    override fun getString(key: String?, defValue: String?): String? = map[key] as? String ?: defValue
+    override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? =
+        @Suppress("UNCHECKED_CAST") (map[key] as? MutableSet<String> ?: defValues)
+    override fun getInt(key: String?, defValue: Int): Int = map[key] as? Int ?: defValue
+    override fun getLong(key: String?, defValue: Long): Long = map[key] as? Long ?: defValue
+    override fun getFloat(key: String?, defValue: Float): Float = map[key] as? Float ?: defValue
+    override fun getBoolean(key: String?, defValue: Boolean): Boolean = map[key] as? Boolean ?: defValue
+    override fun contains(key: String?): Boolean = map.containsKey(key)
+    override fun edit(): android.content.SharedPreferences.Editor = object : android.content.SharedPreferences.Editor {
+        private val pending = linkedMapOf<String, Any?>()
+        private var clearAll = false
+        override fun putString(key: String?, value: String?) = apply { if (key != null) pending[key] = value }
+        override fun putStringSet(key: String?, values: MutableSet<String>?) = apply { if (key != null) pending[key] = values }
+        override fun putInt(key: String?, value: Int) = apply { if (key != null) pending[key] = value }
+        override fun putLong(key: String?, value: Long) = apply { if (key != null) pending[key] = value }
+        override fun putFloat(key: String?, value: Float) = apply { if (key != null) pending[key] = value }
+        override fun putBoolean(key: String?, value: Boolean) = apply { if (key != null) pending[key] = value }
+        override fun remove(key: String?) = apply { if (key != null) pending[key] = null }
+        override fun clear() = apply { clearAll = true }
+        override fun commit(): Boolean {
+            if (clearAll) map.clear()
+            pending.forEach { (k, v) -> if (v == null) map.remove(k) else map[k] = v }
+            return true
+        }
+        override fun apply() { commit() }
+    }
+    override fun registerOnSharedPreferenceChangeListener(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+    override fun unregisterOnSharedPreferenceChangeListener(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
 }

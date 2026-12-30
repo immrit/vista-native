@@ -1,5 +1,7 @@
 package ir.coffevista.vista_native.features.profile.settings.privacy
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import retrofit2.Response
 import retrofit2.http.Body
@@ -30,7 +32,7 @@ interface PrivacySettingsApi {
     suspend fun confirmAccountDeletion(@Body request: ConfirmAccountDeletionDto): Response<ConfirmAccountDeletionResponseDto>
 
     @POST("v1/auth/2fa/remove")
-    suspend fun remove2FA(@Body request: Remove2FADto): Response<Map<String, Boolean>>
+    suspend fun remove2FA(@Body request: Remove2FADto): Response<TwoFAMessageDto>
 
     @POST("v1/auth/send-email-verification")
     suspend fun sendEmailVerification(@Body request: SendEmailVerificationDto): Response<SendEmailVerificationResponseDto>
@@ -99,20 +101,24 @@ data class Remove2FADto(
     @kotlinx.serialization.SerialName("current_password") val currentPassword: String,
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class StorySettingsDto(
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
     @kotlinx.serialization.SerialName("reply_permission") val reply_permission: String = "everyone",
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class PrivacySettingsDto(
-    val is_private: Boolean = false,
-    val last_seen_visibility: String = "everyone",
-    val message_privacy: String = "everyone",
-    val group_add_privacy: String = "everyone",
-    val read_receipts: Boolean = true,
-    val allow_profile_zoom: Boolean = true,
-    val inactive_account_ttl: String = "6_months",
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val is_private: Boolean = false,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val last_seen_visibility: String = "everyone",
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val message_privacy: String = "everyone",
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val group_add_privacy: String = "everyone",
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val read_receipts: Boolean = true,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val allow_profile_zoom: Boolean = true,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val inactive_account_ttl: String = "6_months",
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
     @kotlinx.serialization.SerialName("allow_ai_profile_analysis") val allow_ai_profile_analysis: Boolean = true,
 )
 

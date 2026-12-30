@@ -200,7 +200,8 @@ fun VistaFeedVideoPlayer(
 
             override fun onPlayerError(error: PlaybackException) {
                 val diagnostic = FeedVideoPlaybackCoordinator.formatPlaybackErrorDiagnostic(error)
-                Log.w("VistaFeedVideoPlayer", "Playback failed for $videoUrl: $diagnostic", error)
+                val safeUrl = ir.coffevista.vista_native.core.common.RedactingLogger.sanitizeUrl(videoUrl)
+                Log.w("VistaFeedVideoPlayer", "Playback failed for $safeUrl: $diagnostic")
                 FeedVideoPlaybackCoordinator.evictVideoCache(context, videoUrl)
                 isPlaying = false
                 isBuffering = false

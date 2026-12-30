@@ -396,4 +396,19 @@ class StoryRepositoryTest {
         assertFalse(access.canReply)
         assertEquals("فقط دنبال‌کنندگان می‌توانند پاسخ دهند", access.reason)
     }
+
+    @Test
+    fun `getStoriesByLocation never calls disabled backend endpoint`() = runTest {
+        var locationCalls = 0
+        val trackingApi = object : StoryApi by fakeApi {
+            override suspend fun getStoriesByLocation(location: String): ActiveStoriesResponseDto {
+                locationCalls++
+                error("should not be called")
+            }
+        }
+        val repo = StoryRepository(trackingApi)
+        val result = repo.getStoriesByLocation("تهران", "me").getOrThrow()
+        assertEquals(0, locationCalls)
+        assertTrue(result.isEmpty())
+    }
 }

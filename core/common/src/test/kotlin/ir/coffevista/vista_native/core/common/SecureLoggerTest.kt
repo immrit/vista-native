@@ -40,4 +40,34 @@ class SecureLoggerTest {
 
         assertEquals(emptyList<LogRecord>(), records)
     }
+
+    @Test
+    fun expandedRedactionCoversEmailsOtpCookiesE2eeAndSignedUrls() {
+        val raw = buildString {
+            append("user=alice@example.com ")
+            append("Set-Cookie: session_id=abc123; HttpOnly ")
+            append("Cookie: sid=xyz789\n")
+            append("otp_code=482910 ")
+            append("private_key=\"supersecretkey\" ")
+            append("VE2E4:AAAAbbbbCCCC1234+/== ")
+            append("https://dl.cafevista.ir/file.mp4?X-Amz-Signature=deadbeef&token=tok123&purchaseToken=pt999")
+        }
+        val redacted = RedactingLogger.redactSensitiveText(raw)
+        assertFalse(redacted.contains("alice@example.com"))
+        assertFalse(redacted.contains("abc123"))
+        assertFalse(redacted.contains("xyz789"))
+        assertFalse(redacted.contains("482910"))
+        assertFalse(redacted.contains("supersecretkey"))
+        assertFalse(redacted.contains("AAAAbbbbCCCC1234"))
+        assertFalse(redacted.contains("deadbeef"))
+        assertFalse(redacted.contains("tok123"))
+        assertFalse(redacted.contains("pt999"))
+        assertTrue(redacted.contains("[REDACTED]"))
+        assertTrue(redacted.contains("[REDACTED_E2EE]"))
+
+        assertEquals(
+            "https://dl.cafevista.ir/file.mp4",
+            RedactingLogger.sanitizeUrl("https://dl.cafevista.ir/file.mp4?X-Amz-Signature=deadbeef#frag"),
+        )
+    }
 }

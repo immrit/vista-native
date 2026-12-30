@@ -6,6 +6,7 @@ import android.util.LruCache
 import ir.coffevista.vista_native.features.chat.domain.repository.ChatContentCipher
 import java.nio.ByteBuffer
 import java.security.KeyStore
+import java.security.MessageDigest
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -95,7 +96,7 @@ class AndroidKeystoreChatContentCipher : ChatContentCipher {
     }
 
     private fun cacheKey(accountId: String, conversationId: String, recordId: String, ciphertext: ByteArray): String =
-        "$accountId:$conversationId:$recordId:${ciphertext.contentHashCode()}"
+        buildChatCipherCacheKey(accountId, conversationId, recordId, ciphertext)
 
     private fun aad(accountId: String, conversationId: String, recordId: String): ByteArray =
         "$accountId\u001f$conversationId\u001f$recordId".toByteArray(Charsets.UTF_8)
@@ -108,3 +109,22 @@ class AndroidKeystoreChatContentCipher : ChatContentCipher {
         const val ENVELOPE_VERSION: Byte = 1
     }
 }
+
+internal fun buildChatCipherCacheKey(
+    accountId: String,
+    conversationId: String,
+    recordId: String,
+    ciphertext: ByteArray,
+): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(ciphertext)
+    val hex = buildString(digest.size * 2) {
+        digest.forEach { b ->
+            val v = b.toInt() and 0xFF
+            append(HEX_CHARS[v ushr 4])
+            append(HEX_CHARS[v and 0x0F])
+        }
+    }
+    return "${accountId.length}:$accountId|${conversationId.length}:$conversationId|${recordId.length}:$recordId|$hex"
+}
+
+private const val HEX_CHARS = "0123456789abcdef"

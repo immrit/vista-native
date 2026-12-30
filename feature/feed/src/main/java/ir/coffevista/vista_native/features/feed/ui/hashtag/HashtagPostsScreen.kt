@@ -388,7 +388,6 @@ private fun HashtagPostCard(
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
-                                    .clickable { onLocationClick(loc) }
                                     .padding(horizontal = 3.dp, vertical = 1.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {

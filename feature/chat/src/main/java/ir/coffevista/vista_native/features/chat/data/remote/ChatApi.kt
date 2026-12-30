@@ -575,7 +575,7 @@ data class SendMessageRequest(
 @Serializable data class UnpinMessageRequest(val message_id: String)
 @Serializable data class TargetUserRequest(val target_user_id: String)
 @Serializable data class ReportUserRequest(
-    @SerialName("user_id") val userId: String,
+    @SerialName("profile_id") val userId: String,
     val reason: String,
     @SerialName("additional_details") val additionalDetails: String? = null,
 )

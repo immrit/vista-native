@@ -2,7 +2,9 @@ package ir.coffevista.vista_native.features.chat.data.security
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import ir.coffevista.vista_native.core.security.FlutterSecureStorageReader
@@ -18,6 +20,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.Mac
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
@@ -27,14 +30,57 @@ import javax.crypto.spec.SecretKeySpec
  *   2. Per-message AES-256 key derivation via HKDF-SHA256 (salt: 16-byte random, info: "vista-e2e-msg-v1").
  *   3. AES-256-GCM authenticated encryption (envelope prefixes: VE2E1:, VE2E2:, e2ee:v1:).
  */
-class ChatE2EEService(
-    private val context: Context,
+class ChatE2EEService private constructor(
+    private val context: Context?,
+    private val prefsOverride: SharedPreferences?,
+    private val secretCipherOverride: ScopedSecretCipher?,
+    private val sdkIntOverride: Int?,
+    private val flutterReaderOverride: ((String) -> FlutterSecureValue)?,
+    private val base64Codec: Base64Codec,
 ) {
+    constructor(context: Context) : this(
+        context = context,
+        prefsOverride = null,
+        secretCipherOverride = null,
+        sdkIntOverride = null,
+        flutterReaderOverride = null,
+        base64Codec = AndroidBase64Codec,
+    )
+
+    internal constructor(
+        prefs: SharedPreferences,
+        secretCipher: ScopedSecretCipher,
+        sdkInt: Int = Build.VERSION.SDK_INT,
+        flutterReader: (String) -> FlutterSecureValue = { FlutterSecureValue.Missing },
+        base64Codec: Base64Codec = JvmBase64Codec,
+    ) : this(
+        context = null,
+        prefsOverride = prefs,
+        secretCipherOverride = secretCipher,
+        sdkIntOverride = sdkInt,
+        flutterReaderOverride = flutterReader,
+        base64Codec = base64Codec,
+    )
+
     private val prefs: SharedPreferences by lazy {
-        context.getSharedPreferences("vista_e2e_keys", Context.MODE_PRIVATE)
+        prefsOverride ?: requireNotNull(context).getSharedPreferences("vista_e2e_keys", Context.MODE_PRIVATE)
     }
     private val secureRandom = SecureRandom()
-    private val flutterSecureStorage = FlutterSecureStorageReader(context)
+    private val flutterSecureStorage: FlutterSecureStorageReader by lazy {
+        FlutterSecureStorageReader(requireNotNull(context))
+    }
+    private val secretCipher: ScopedSecretCipher by lazy {
+        secretCipherOverride ?: KeystoreScopedSecretCipher(::privateKeyEncryptionKey)
+    }
+
+    private fun b64EncodeNoWrap(bytes: ByteArray): String = base64Codec.encodeNoWrap(bytes)
+    private fun b64Decode(encoded: String, flags: Int = Base64.DEFAULT): ByteArray =
+        base64Codec.decode(encoded, flags)
+
+    private fun currentSdkInt(): Int = sdkIntOverride ?: Build.VERSION.SDK_INT
+
+    private fun readFlutterValue(name: String): FlutterSecureValue =
+        flutterReaderOverride?.invoke(name) ?: flutterSecureStorage.read(name)
 
     /**
      * Retrieves the stored X25519 keypair for the given [userId], or generates and saves a new one.
@@ -42,20 +88,18 @@ class ChatE2EEService(
     @Synchronized
     fun getOrGenerateKeyPair(userId: String): KeyPair {
         val pubB64 = prefs.getString("e2e_pub_$userId", null)
-        val privateKey = runCatching {
-            readPrivateKey(userId) ?: importFlutterPrivateKey(userId)
-        }.getOrNull()
+        val privateKey = readPrivateKey(userId) ?: importFlutterPrivateKey(userId)
         if (privateKey != null) {
             val derivedPublicKey = X25519.scalarMultBase(privateKey)
             val storedPublicKey = runCatching {
-                Base64.decode(pubB64.orEmpty(), Base64.NO_WRAP)
+                b64Decode(pubB64.orEmpty(), Base64.NO_WRAP)
             }.getOrNull()
             if (storedPublicKey == null || !storedPublicKey.contentEquals(derivedPublicKey)) {
                 // The private key is the durable identity. Repair a missing or
                 // stale public half instead of silently rotating that identity.
                 runCatching {
                     prefs.edit()
-                        .putString("e2e_pub_$userId", Base64.encodeToString(derivedPublicKey, Base64.NO_WRAP))
+                        .putString("e2e_pub_$userId", b64EncodeNoWrap(derivedPublicKey))
                         .commit()
                 }
             }
@@ -64,16 +108,19 @@ class ChatE2EEService(
         return generateAndSaveKeyPair(userId)
     }
 
-    private fun importFlutterPrivateKey(userId: String): ByteArray? = runCatching {
+    private fun importFlutterPrivateKey(userId: String): ByteArray? {
         fun readPair(privateName: String, publicName: String): ByteArray? {
-            val privateValue = runCatching { flutterSecureStorage.read(privateName) }.getOrNull()
-            val publicValue = runCatching { flutterSecureStorage.read(publicName) }.getOrNull()
+            val privateValue = readFlutterValue(privateName)
+            val publicValue = readFlutterValue(publicName)
+            if (privateValue is FlutterSecureValue.Unavailable) {
+                throw IllegalStateException("Transient Flutter Keystore failure reading $privateName")
+            }
             if (privateValue !is FlutterSecureValue.Present) return null
             val encoded = privateValue.value
-            val privateKey = runCatching { Base64.decode(encoded, Base64.DEFAULT) }.getOrNull()
+            val privateKey = runCatching { b64Decode(encoded, Base64.DEFAULT) }.getOrNull()
                 ?.takeIf { it.size == X25519_KEY_LENGTH } ?: return null
             if (publicValue is FlutterSecureValue.Present) {
-                val publicKey = runCatching { Base64.decode(publicValue.value, Base64.DEFAULT) }.getOrNull()
+                val publicKey = runCatching { b64Decode(publicValue.value, Base64.DEFAULT) }.getOrNull()
                 if (publicKey != null && !publicKey.contentEquals(X25519.scalarMultBase(privateKey))) {
                     return null
                 }
@@ -84,9 +131,11 @@ class ChatE2EEService(
         val imported = readPair("e2e_priv_$userId", "e2e_pub_$userId")
             ?: readPair("e2ee_private_key", "e2ee_public_key")
             ?: return null
-        runCatching { writePrivateKey(userId, imported) }
-        imported
-    }.getOrNull()
+        if (!writePrivateKey(userId, imported)) {
+            throw IllegalStateException("Failed to persist imported Flutter E2EE private key for $userId")
+        }
+        return imported
+    }
 
     @Synchronized
     fun generateAndSaveKeyPair(userId: String): KeyPair {
@@ -97,10 +146,14 @@ class ChatE2EEService(
         privateKey[31] = (privateKey[31].toInt() or 64).toByte()
 
         val publicKey = X25519.scalarMultBase(privateKey)
-        val pubB64 = Base64.encodeToString(publicKey, Base64.NO_WRAP)
+        val pubB64 = b64EncodeNoWrap(publicKey)
 
-        writePrivateKey(userId, privateKey)
-        prefs.edit().putString("e2e_pub_$userId", pubB64).apply()
+        if (!writePrivateKey(userId, privateKey)) {
+            throw IllegalStateException("Failed to persist E2EE private key for $userId")
+        }
+        check(prefs.edit().putString("e2e_pub_$userId", pubB64).commit()) {
+            "Failed to persist E2EE public key for $userId"
+        }
 
         return KeyPair(privateKey, publicKey)
     }
@@ -258,11 +311,15 @@ class ChatE2EEService(
         if (groupId.isBlank() || senderId.isBlank()) return null
         val encKeyName = "group_sender_key_enc_${groupId}_$senderId"
         prefs.getString(encKeyName, null)?.let { encrypted ->
-            val decrypted = runCatching { decryptGroupSenderKeyFromStorage(groupId, senderId, encrypted) }.getOrNull()
-            if (!decrypted.isNullOrBlank()) {
-                return decrypted
+            try {
+                val decrypted = decryptGroupSenderKeyFromStorage(groupId, senderId, encrypted)
+                return decrypted.takeIf { it.isNotBlank() }
+            } catch (_: KeyPermanentlyInvalidatedException) {
+                runCatching { prefs.edit().remove(encKeyName).commit() }
+            } catch (_: Exception) {
+                // Transient Keystore failure or unreadable entry: preserve the encrypted key.
+                return null
             }
-            runCatching { prefs.edit().remove(encKeyName).apply() }
         }
 
         val legacyKeyName = "group_sender_key_${groupId}_$senderId"
@@ -271,66 +328,49 @@ class ChatE2EEService(
         return legacy
     }
 
-    fun saveGroupSenderKey(groupId: String, senderId: String, senderKeyB64: String) {
+    fun saveGroupSenderKey(groupId: String, senderId: String, senderKeyB64: String): Boolean {
         val trimmed = senderKeyB64.trim()
-        if (groupId.isBlank() || senderId.isBlank() || trimmed.isBlank()) return
+        if (groupId.isBlank() || senderId.isBlank() || trimmed.isBlank()) return false
         val encKeyName = "group_sender_key_enc_${groupId}_$senderId"
         val legacyKeyName = "group_sender_key_${groupId}_$senderId"
+        // Fail cleanly instead of ever persisting plaintext group sender keys.
         val encrypted = runCatching { encryptGroupSenderKeyForStorage(groupId, senderId, trimmed) }.getOrNull()
-        if (encrypted != null) {
-            prefs.edit()
-                .putString(encKeyName, encrypted)
-                .remove(legacyKeyName)
-                .apply()
-        } else {
-            prefs.edit().putString(legacyKeyName, trimmed).apply()
-        }
+            ?: return false
+        return prefs.edit()
+            .putString(encKeyName, encrypted)
+            .remove(legacyKeyName)
+            .commit()
     }
 
     private fun groupSenderKeyAad(groupId: String, senderId: String): ByteArray =
         "vista-e2ee-group-sender-key-v1|$groupId|$senderId".toByteArray(Charsets.UTF_8)
 
-    private fun encryptGroupSenderKeyForStorage(groupId: String, senderId: String, senderKeyB64: String): String {
-        val cipher = Cipher.getInstance(KEYSTORE_TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, privateKeyEncryptionKey())
-        cipher.updateAAD(groupSenderKeyAad(groupId, senderId))
-        val encrypted = cipher.doFinal(senderKeyB64.toByteArray(Charsets.UTF_8))
-        return Base64.encodeToString(
-            ByteBuffer.allocate(2 + cipher.iv.size + encrypted.size)
-                .put(PRIVATE_KEY_ENVELOPE_VERSION)
-                .put(cipher.iv.size.toByte())
-                .put(cipher.iv)
-                .put(encrypted)
-                .array(),
-            Base64.NO_WRAP,
-        )
-    }
+    private fun encryptGroupSenderKeyForStorage(groupId: String, senderId: String, senderKeyB64: String): String =
+        secretCipher.encrypt(groupSenderKeyAad(groupId, senderId), senderKeyB64.toByteArray(Charsets.UTF_8))
 
-    private fun decryptGroupSenderKeyFromStorage(groupId: String, senderId: String, encoded: String): String {
-        val buffer = ByteBuffer.wrap(Base64.decode(encoded, Base64.NO_WRAP))
-        require(buffer.remaining() > 2) { "Malformed encrypted sender key" }
-        require(buffer.get() == PRIVATE_KEY_ENVELOPE_VERSION) { "Unsupported encrypted sender key version" }
-        val ivSize = buffer.get().toInt() and 0xFF
-        require(ivSize in 12..16 && buffer.remaining() > ivSize) { "Malformed encrypted sender key IV" }
-        val iv = ByteArray(ivSize).also(buffer::get)
-        val encrypted = ByteArray(buffer.remaining()).also(buffer::get)
-        val cipher = Cipher.getInstance(KEYSTORE_TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, privateKeyEncryptionKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
-        cipher.updateAAD(groupSenderKeyAad(groupId, senderId))
-        return String(cipher.doFinal(encrypted), Charsets.UTF_8)
-    }
+    private fun decryptGroupSenderKeyFromStorage(groupId: String, senderId: String, encoded: String): String =
+        String(secretCipher.decrypt(groupSenderKeyAad(groupId, senderId), encoded), Charsets.UTF_8)
 
     fun getOrGenerateMySenderKey(groupId: String, myUserId: String): String {
         val existing = getGroupSenderKey(groupId, myUserId)
         if (!existing.isNullOrBlank()) return existing
+        // Fail closed if an encrypted sender key entry still exists (transient Keystore error)
+        // so we never overwrite a durable group sender key and break history decryption.
+        if (prefs.contains("group_sender_key_enc_${groupId}_$myUserId")) {
+            throw IllegalStateException("Group sender key exists but cannot be decrypted for $groupId")
+        }
         val generated = generateSenderKey()
-        saveGroupSenderKey(groupId, myUserId, generated)
+        if (!saveGroupSenderKey(groupId, myUserId, generated)) {
+            throw IllegalStateException("Failed to persist encrypted group sender key for $groupId")
+        }
         return generated
     }
 
     fun rotateMyGroupSenderKey(groupId: String, myUserId: String): String {
         val rotated = generateSenderKey()
-        saveGroupSenderKey(groupId, myUserId, rotated)
+        if (!saveGroupSenderKey(groupId, myUserId, rotated)) {
+            throw IllegalStateException("Failed to persist rotated group sender key for $groupId")
+        }
         return rotated
     }
 
@@ -414,37 +454,18 @@ class ChatE2EEService(
         }
         return try {
             val b64 = cipherText.removePrefix(PREFIX_GROUP_V1)
-            val raw = Base64.decode(b64, Base64.DEFAULT)
-            require(raw.size > SALT_LENGTH + 2 + 12 + 16) { "Group payload too short" }
+            val raw = b64Decode(b64, Base64.DEFAULT)
+            val parsed = parseGcmEnvelope(raw, saltLength = SALT_LENGTH, allowEmptyCipherText = true)
 
-            var offset = 0
-            val salt = ByteArray(SALT_LENGTH)
-            System.arraycopy(raw, offset, salt, 0, SALT_LENGTH)
-            offset += SALT_LENGTH
+            val cipherInput = ByteArray(parsed.cipherText.size + parsed.mac.size)
+            System.arraycopy(parsed.cipherText, 0, cipherInput, 0, parsed.cipherText.size)
+            System.arraycopy(parsed.mac, 0, cipherInput, parsed.cipherText.size, parsed.mac.size)
 
-            val nonceLength = raw[offset++].toInt() and 0xFF
-            val nonce = ByteArray(nonceLength)
-            System.arraycopy(raw, offset, nonce, 0, nonceLength)
-            offset += nonceLength
-
-            val macLength = raw[offset++].toInt() and 0xFF
-            val mac = ByteArray(macLength)
-            System.arraycopy(raw, offset, mac, 0, macLength)
-            offset += macLength
-
-            val cipherTextLength = raw.size - offset
-            val cipherTextBytes = ByteArray(cipherTextLength)
-            System.arraycopy(raw, offset, cipherTextBytes, 0, cipherTextLength)
-
-            val cipherInput = ByteArray(cipherTextBytes.size + mac.size)
-            System.arraycopy(cipherTextBytes, 0, cipherInput, 0, cipherTextBytes.size)
-            System.arraycopy(mac, 0, cipherInput, cipherTextBytes.size, mac.size)
-
-            val senderKeyBytes = Base64.decode(senderKeyB64, Base64.DEFAULT)
-            val messageKey = deriveGroupMessageKey(senderKeyBytes, salt)
+            val senderKeyBytes = b64Decode(senderKeyB64, Base64.DEFAULT)
+            val messageKey = deriveGroupMessageKey(senderKeyBytes, parsed.salt)
 
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            val spec = GCMParameterSpec(mac.size * 8, nonce)
+            val spec = GCMParameterSpec(128, parsed.nonce)
             cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(messageKey, "AES"), spec)
             val decrypted = cipher.doFinal(cipherInput)
             String(decrypted, Charsets.UTF_8)
@@ -466,68 +487,46 @@ class ChatE2EEService(
      */
     private fun readPrivateKey(userId: String): ByteArray? {
         prefs.getString("e2e_priv_enc_$userId", null)?.let { encrypted ->
-            val decrypted = runCatching { decryptPrivateKey(userId, encrypted) }.getOrNull()
-            if (decrypted != null && decrypted.size == X25519_KEY_LENGTH) {
-                return decrypted
+            try {
+                val decrypted = decryptPrivateKey(userId, encrypted)
+                if (decrypted.size == X25519_KEY_LENGTH) {
+                    return decrypted
+                }
+                throw IllegalStateException("Decrypted X25519 private key has invalid length for $userId")
+            } catch (_: KeyPermanentlyInvalidatedException) {
+                // Only permanent Keystore invalidation permits clearing the encrypted entry.
+                runCatching { prefs.edit().remove("e2e_priv_enc_$userId").commit() }
             }
-            // Corrupted or invalidated key in keystore - remove to allow regeneration
-            runCatching { prefs.edit().remove("e2e_priv_enc_$userId").apply() }
         }
 
         val legacy = prefs.getString("e2e_priv_$userId", null) ?: return null
-        val legacyKey = runCatching { Base64.decode(legacy, Base64.NO_WRAP) }.getOrNull()
+        val legacyKey = runCatching { b64Decode(legacy, Base64.NO_WRAP) }.getOrNull()
             ?.takeIf { it.size == X25519_KEY_LENGTH }
-        if (legacyKey != null) {
-            runCatching { writePrivateKey(userId, legacyKey) }
-            runCatching { prefs.edit().remove("e2e_priv_$userId").apply() }
-            return legacyKey
+            ?: throw IllegalStateException("Corrupt legacy X25519 private key for $userId")
+        if (!writePrivateKey(userId, legacyKey)) {
+            throw IllegalStateException("Failed to migrate legacy X25519 private key for $userId")
         }
-        runCatching { prefs.edit().remove("e2e_priv_$userId").apply() }
-        return null
+        return legacyKey
     }
 
-    private fun writePrivateKey(userId: String, privateKey: ByteArray) {
-        if (privateKey.size != X25519_KEY_LENGTH) return
-        runCatching {
+    internal fun writePrivateKey(userId: String, privateKey: ByteArray): Boolean {
+        if (privateKey.size != X25519_KEY_LENGTH) return false
+        return runCatching {
             val encrypted = encryptPrivateKey(userId, privateKey)
             prefs.edit()
                 .putString("e2e_priv_enc_$userId", encrypted)
                 .remove("e2e_priv_$userId")
-                .apply()
-        }
+                .commit()
+        }.getOrDefault(false)
     }
 
-    private fun encryptPrivateKey(userId: String, privateKey: ByteArray): String {
-        val cipher = Cipher.getInstance(KEYSTORE_TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, privateKeyEncryptionKey())
-        cipher.updateAAD(privateKeyAad(userId))
-        val encrypted = cipher.doFinal(privateKey)
-        return Base64.encodeToString(
-            ByteBuffer.allocate(2 + cipher.iv.size + encrypted.size)
-                .put(PRIVATE_KEY_ENVELOPE_VERSION)
-                .put(cipher.iv.size.toByte())
-                .put(cipher.iv)
-                .put(encrypted)
-                .array(),
-            Base64.NO_WRAP,
-        )
-    }
+    private fun encryptPrivateKey(userId: String, privateKey: ByteArray): String =
+        secretCipher.encrypt(privateKeyAad(userId), privateKey)
 
-    private fun decryptPrivateKey(userId: String, encoded: String): ByteArray {
-        val buffer = ByteBuffer.wrap(Base64.decode(encoded, Base64.NO_WRAP))
-        require(buffer.remaining() > 2) { "Malformed encrypted private key" }
-        require(buffer.get() == PRIVATE_KEY_ENVELOPE_VERSION) { "Unsupported encrypted private key" }
-        val ivSize = buffer.get().toInt() and 0xFF
-        require(ivSize in 12..16 && buffer.remaining() > ivSize) { "Malformed encrypted private key IV" }
-        val iv = ByteArray(ivSize).also(buffer::get)
-        val encrypted = ByteArray(buffer.remaining()).also(buffer::get)
-        val cipher = Cipher.getInstance(KEYSTORE_TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, privateKeyEncryptionKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
-        cipher.updateAAD(privateKeyAad(userId))
-        return cipher.doFinal(encrypted).also {
+    private fun decryptPrivateKey(userId: String, encoded: String): ByteArray =
+        secretCipher.decrypt(privateKeyAad(userId), encoded).also {
             require(it.size == X25519_KEY_LENGTH) { "Invalid decrypted X25519 private key" }
         }
-    }
 
     @Synchronized
     private fun privateKeyEncryptionKey(): SecretKey {
@@ -835,7 +834,7 @@ class ChatE2EEService(
         }.getOrNull()
     }
 
-    private fun loadOrInitRatchetState(
+    internal fun loadOrInitRatchetState(
         userId: String,
         conversationId: String,
         myPrivateKey: ByteArray?,
@@ -844,19 +843,28 @@ class ChatE2EEService(
         val prefKey = "e2e_v5_ratchet_${userId}_$conversationId"
         val enc = prefs.getString(prefKey, null)
         if (!enc.isNullOrBlank()) {
-            val raw = runCatching { decryptScopedSecret("v5ratchet|$userId|$conversationId", enc) }.getOrNull()
-            val decoded = raw?.let { runCatching { decodeRatchetState(it) }.getOrNull() }
-            if (decoded != null) return decoded
+            val raw = try {
+                decryptScopedSecret("v5ratchet|$userId|$conversationId", enc)
+            } catch (_: KeyPermanentlyInvalidatedException) {
+                runCatching { prefs.edit().remove(prefKey).commit() }
+                null
+            }
+            if (raw != null) {
+                val decoded = runCatching { decodeRatchetState(raw) }.getOrNull()
+                raw.fill(0)
+                if (decoded != null) return decoded
+                throw IllegalStateException("Corrupt VE2E5 ratchet state for $conversationId")
+            }
         }
         if (myPrivateKey == null || peerPublicKey == null) return null
         val init = initRatchetStateV5(myPrivateKey, peerPublicKey)
         val pendingSpkId = prefs.getLong("e2e_v5_peer_spk_id_${userId}_$conversationId", 0L)
         val pendingSpkPub = prefs.getString("e2e_v5_peer_spk_pub_${userId}_$conversationId", null)?.let {
-            runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull()?.takeIf { b -> b.size == X25519_KEY_LENGTH }
+            runCatching { b64Decode(it, Base64.NO_WRAP) }.getOrNull()?.takeIf { b -> b.size == X25519_KEY_LENGTH }
         }
         val pendingOpkId = prefs.getLong("e2e_v5_peer_opk_id_${userId}_$conversationId", 0L)
         val pendingOpkPub = prefs.getString("e2e_v5_peer_opk_pub_${userId}_$conversationId", null)?.let {
-            runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull()?.takeIf { b -> b.size == X25519_KEY_LENGTH }
+            runCatching { b64Decode(it, Base64.NO_WRAP) }.getOrNull()?.takeIf { b -> b.size == X25519_KEY_LENGTH }
         }
         if (pendingSpkId > 0L && pendingSpkPub != null) {
             init.peerSpkId = pendingSpkId
@@ -871,7 +879,7 @@ class ChatE2EEService(
             .remove("e2e_v5_peer_spk_pub_${userId}_$conversationId")
             .remove("e2e_v5_peer_opk_id_${userId}_$conversationId")
             .remove("e2e_v5_peer_opk_pub_${userId}_$conversationId")
-            .apply()
+            .commit()
         persistRatchetState(userId, conversationId, init)
         return init
     }
@@ -880,7 +888,7 @@ class ChatE2EEService(
         val raw = encodeRatchetState(state)
         val enc = encryptScopedSecret("v5ratchet|$userId|$conversationId", raw)
         raw.fill(0)
-        prefs.edit().putString("e2e_v5_ratchet_${userId}_$conversationId", enc).apply()
+        prefs.edit().putString("e2e_v5_ratchet_${userId}_$conversationId", enc).commit()
     }
 
     private fun envelopeDigestHex(envelope: String): String =
@@ -903,26 +911,30 @@ class ChatE2EEService(
         val pubB64 = prefs.getString("e2e_sig_pub_$userId", null)
         val encSeed = prefs.getString("e2e_sig_priv_enc_$userId", null)
         if (!encSeed.isNullOrBlank()) {
-            val seed = runCatching { decryptScopedSecret("sig|$userId", encSeed) }
-                .getOrNull()
-                ?.takeIf { it.size == 32 }
+            val seed = try {
+                decryptScopedSecret("sig|$userId", encSeed).takeIf { it.size == 32 }
+                    ?: throw IllegalStateException("Invalid decrypted Ed25519 signing seed for $userId")
+            } catch (_: KeyPermanentlyInvalidatedException) {
+                runCatching { prefs.edit().remove("e2e_sig_priv_enc_$userId").commit() }
+                null
+            }
             if (seed != null) {
                 val derivedPub = Ed25519Crypto.derivePublicKey(seed)
-                val storedPub = runCatching { Base64.decode(pubB64.orEmpty(), Base64.NO_WRAP) }.getOrNull()
+                val storedPub = runCatching { b64Decode(pubB64.orEmpty(), Base64.NO_WRAP) }.getOrNull()
                 if (storedPub == null || !storedPub.contentEquals(derivedPub)) {
-                    prefs.edit().putString("e2e_sig_pub_$userId", Base64.encodeToString(derivedPub, Base64.NO_WRAP)).apply()
+                    prefs.edit().putString("e2e_sig_pub_$userId", b64EncodeNoWrap(derivedPub)).commit()
                 }
                 return Ed25519Crypto.SigningKeyPair(seed = seed, publicKey = derivedPub)
             }
         }
         val kp = Ed25519Crypto.generateKeyPair(secureRandom)
-        val encrypted = runCatching { encryptScopedSecret("sig|$userId", kp.seed) }.getOrNull()
-        if (encrypted != null) {
+        val encrypted = encryptScopedSecret("sig|$userId", kp.seed)
+        check(
             prefs.edit()
                 .putString("e2e_sig_priv_enc_$userId", encrypted)
-                .putString("e2e_sig_pub_$userId", Base64.encodeToString(kp.publicKey, Base64.NO_WRAP))
-                .apply()
-        }
+                .putString("e2e_sig_pub_$userId", b64EncodeNoWrap(kp.publicKey))
+                .commit(),
+        ) { "Failed to persist Ed25519 signing identity for $userId" }
         return kp
     }
 
@@ -944,10 +956,19 @@ class ChatE2EEService(
     fun consumeOneTimePreKeyPrivate(userId: String, keyId: Long): ByteArray? {
         val prefKey = "e2e_otpk_priv_enc_${userId}_$keyId"
         val enc = prefs.getString(prefKey, null) ?: return null
-        val decrypted = runCatching { decryptScopedSecret("otpk|$userId|$keyId", enc) }
-            .getOrNull()
-            ?.takeIf { it.size == X25519_KEY_LENGTH }
-        prefs.edit().remove(prefKey).apply()
+        val decrypted = try {
+            decryptScopedSecret("otpk|$userId|$keyId", enc)
+                .takeIf { it.size == X25519_KEY_LENGTH }
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            runCatching { prefs.edit().remove(prefKey).commit() }
+            return null
+        } catch (_: Exception) {
+            // Transient Keystore failure: preserve the one-time prekey for retry.
+            return null
+        }
+        if (decrypted != null) {
+            prefs.edit().remove(prefKey).commit()
+        }
         return decrypted
     }
 
@@ -998,51 +1019,20 @@ class ChatE2EEService(
 
     fun clearAccountKeys(accountId: String) {
         if (accountId.isBlank()) return
-        val sessionPrefixes = listOf(
-            "e2e_peer_pub_",
-            "e2e_notice_",
-            "secret_auto_delete_",
-            "group_sender_key_",
-            "group_e2ee_active_",
-        )
         val editor = prefs.edit()
         prefs.all.keys.forEach { key ->
-            if (key.contains(accountId) || sessionPrefixes.any { key.startsWith(it) }) {
+            if (shouldClearAccountKey(key, accountId)) {
                 editor.remove(key)
             }
         }
-        editor.apply()
+        editor.commit()
     }
 
-    private fun encryptScopedSecret(scope: String, secret: ByteArray): String {
-        val cipher = Cipher.getInstance(KEYSTORE_TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, privateKeyEncryptionKey())
-        cipher.updateAAD("vista-e2ee-scoped-v1|$scope".toByteArray(Charsets.UTF_8))
-        val encrypted = cipher.doFinal(secret)
-        return Base64.encodeToString(
-            ByteBuffer.allocate(2 + cipher.iv.size + encrypted.size)
-                .put(PRIVATE_KEY_ENVELOPE_VERSION)
-                .put(cipher.iv.size.toByte())
-                .put(cipher.iv)
-                .put(encrypted)
-                .array(),
-            Base64.NO_WRAP,
-        )
-    }
+    private fun encryptScopedSecret(scope: String, secret: ByteArray): String =
+        secretCipher.encrypt("vista-e2ee-scoped-v1|$scope".toByteArray(Charsets.UTF_8), secret)
 
-    private fun decryptScopedSecret(scope: String, encoded: String): ByteArray {
-        val buffer = ByteBuffer.wrap(Base64.decode(encoded, Base64.NO_WRAP))
-        require(buffer.remaining() > 2) { "Malformed encrypted secret" }
-        require(buffer.get() == PRIVATE_KEY_ENVELOPE_VERSION) { "Unsupported envelope version" }
-        val ivSize = buffer.get().toInt() and 0xFF
-        require(ivSize in 12..16 && buffer.remaining() > ivSize) { "Malformed IV" }
-        val iv = ByteArray(ivSize).also(buffer::get)
-        val encrypted = ByteArray(buffer.remaining()).also(buffer::get)
-        val cipher = Cipher.getInstance(KEYSTORE_TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, privateKeyEncryptionKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
-        cipher.updateAAD("vista-e2ee-scoped-v1|$scope".toByteArray(Charsets.UTF_8))
-        return cipher.doFinal(encrypted)
-    }
+    private fun decryptScopedSecret(scope: String, encoded: String): ByteArray =
+        secretCipher.decrypt("vista-e2ee-scoped-v1|$scope".toByteArray(Charsets.UTF_8), encoded)
 
     fun generatePreKeyBundle(userId: String, oneTimeCount: Int = 20): GeneratedPreKeyBundle {
         val identity = getOrGenerateKeyPair(userId)
@@ -1050,15 +1040,17 @@ class ChatE2EEService(
         val spkId = System.currentTimeMillis() / 1000L
         val spkPriv = generateRandomClampedScalar(secureRandom)
         val spkPub = X25519.scalarMultBase(spkPriv)
-        runCatching {
+        val encSpk = try {
             encryptScopedSecret("spk|$userId|$spkId", spkPriv)
-        }.getOrNull()?.let { encSpk ->
+        } finally {
+            spkPriv.fill(0)
+        }
+        check(
             prefs.edit()
                 .putString("e2e_spk_priv_enc_${userId}_$spkId", encSpk)
                 .putLong("e2e_active_spk_id_$userId", spkId)
-                .apply()
-        }
-        spkPriv.fill(0)
+                .commit(),
+        ) { "Failed to persist signed prekey for $userId" }
 
         val prefix = "VISTA-E2EE-SPK-V1:".toByteArray(Charsets.UTF_8)
         val signedPayload = ByteArray(prefix.size + identity.publicKey.size + spkPub.size)
@@ -1073,13 +1065,15 @@ class ChatE2EEService(
             val keyId = baseOtId + idx
             val otPriv = generateRandomClampedScalar(secureRandom)
             val otPub = X25519.scalarMultBase(otPriv)
-            runCatching { encryptScopedSecret("otpk|$userId|$keyId", otPriv) }.getOrNull()?.let { encOt ->
-                otEditor.putString("e2e_otpk_priv_enc_${userId}_$keyId", encOt)
+            val encOt = try {
+                encryptScopedSecret("otpk|$userId|$keyId", otPriv)
+            } finally {
+                otPriv.fill(0)
             }
-            otPriv.fill(0)
+            otEditor.putString("e2e_otpk_priv_enc_${userId}_$keyId", encOt)
             keyId to Base64.encodeToString(otPub, Base64.NO_WRAP)
         }
-        otEditor.apply()
+        check(otEditor.commit()) { "Failed to persist one-time prekeys for $userId" }
         return GeneratedPreKeyBundle(
             identityKey = identity.publicKeyB64,
             signingKey = Base64.encodeToString(signingKeyPair.publicKey, Base64.NO_WRAP),
@@ -1105,23 +1099,36 @@ class ChatE2EEService(
             val b64 = trimmed.removePrefix(PREFIX_V2)
             val aad = binding?.toByteArray(Charsets.UTF_8) ?: ByteArray(0)
             return runCatching { decryptEnvelope(b64, sharedSecret, aad) }
+                .onFailure { logSafeDecryptFailure("VE2E2", it) }
                 .getOrDefault(encrypted)
         }
 
         if (trimmed.startsWith(PREFIX_V1)) {
             val b64 = trimmed.removePrefix(PREFIX_V1)
             return runCatching { decryptEnvelope(b64, sharedSecret, ByteArray(0)) }
+                .onFailure { logSafeDecryptFailure("VE2E1", it) }
                 .getOrDefault(encrypted)
         }
 
         if (trimmed.startsWith(PREFIX_LEGACY_V1)) {
             val b64 = trimmed.removePrefix(PREFIX_LEGACY_V1)
             return runCatching { decryptLegacyV1(b64, sharedSecret) }
+                .onFailure { logSafeDecryptFailure("e2ee:v1", it) }
                 .getOrDefault(encrypted)
         }
 
         return runCatching { decryptLegacy(trimmed, sharedSecret) }
+            .onFailure { logSafeDecryptFailure("legacy_gcm", it) }
             .getOrDefault(encrypted)
+    }
+
+    private fun logSafeDecryptFailure(envelopeFormat: String, error: Throwable) {
+        val safeReason = ir.coffevista.vista_native.core.common.RedactingLogger.redactSensitiveText(
+            error.javaClass.simpleName,
+        )
+        runCatching {
+            android.util.Log.w("ChatE2EEService", "Decrypt failed for format=$envelopeFormat reason=$safeReason")
+        }
     }
 
     private fun decryptEnvelope(
@@ -1129,35 +1136,16 @@ class ChatE2EEService(
         sharedSecret: ByteArray,
         aad: ByteArray,
     ): String {
-        val bytes = Base64.decode(b64, Base64.DEFAULT)
-        var offset = 0
-        require(bytes.size > SALT_LENGTH + 2 + 12 + 16) { "Envelope payload too short" }
+        val bytes = b64Decode(b64, Base64.DEFAULT)
+        val parsed = parseGcmEnvelope(bytes, saltLength = SALT_LENGTH, allowEmptyCipherText = true)
 
-        val salt = ByteArray(SALT_LENGTH)
-        System.arraycopy(bytes, offset, salt, 0, SALT_LENGTH)
-        offset += SALT_LENGTH
+        val cipherInput = ByteArray(parsed.cipherText.size + parsed.mac.size)
+        System.arraycopy(parsed.cipherText, 0, cipherInput, 0, parsed.cipherText.size)
+        System.arraycopy(parsed.mac, 0, cipherInput, parsed.cipherText.size, parsed.mac.size)
 
-        val nonceLength = bytes[offset++].toInt() and 0xFF
-        val nonce = ByteArray(nonceLength)
-        System.arraycopy(bytes, offset, nonce, 0, nonceLength)
-        offset += nonceLength
-
-        val macLength = bytes[offset++].toInt() and 0xFF
-        val mac = ByteArray(macLength)
-        System.arraycopy(bytes, offset, mac, 0, macLength)
-        offset += macLength
-
-        val cipherTextLength = bytes.size - offset
-        val cipherText = ByteArray(cipherTextLength)
-        System.arraycopy(bytes, offset, cipherText, 0, cipherTextLength)
-
-        val cipherInput = ByteArray(cipherText.size + mac.size)
-        System.arraycopy(cipherText, 0, cipherInput, 0, cipherText.size)
-        System.arraycopy(mac, 0, cipherInput, cipherText.size, mac.size)
-
-        val messageKey = deriveMessageKey(sharedSecret, salt)
+        val messageKey = deriveMessageKey(sharedSecret, parsed.salt)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        val spec = GCMParameterSpec(mac.size * 8, nonce)
+        val spec = GCMParameterSpec(128, parsed.nonce)
         cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(messageKey, "AES"), spec)
         if (aad.isNotEmpty()) {
             cipher.updateAAD(aad)
@@ -1167,58 +1155,20 @@ class ChatE2EEService(
     }
 
     private fun decryptLegacyV1(b64: String, sharedSecret: ByteArray): String {
-        val bytes = Base64.decode(b64, Base64.DEFAULT)
-        val nonceLength = 12
-        val macLength = 16
-        require(bytes.size > nonceLength + macLength) { "Legacy v1 payload too short" }
-
-        val nonce = ByteArray(nonceLength)
-        System.arraycopy(bytes, 0, nonce, 0, nonceLength)
-
-        val cipherTextLength = bytes.size - nonceLength - macLength
-        val cipherText = ByteArray(cipherTextLength)
-        System.arraycopy(bytes, nonceLength, cipherText, 0, cipherTextLength)
-
-        val mac = ByteArray(macLength)
-        System.arraycopy(bytes, bytes.size - macLength, mac, 0, macLength)
-
-        val cipherInput = ByteArray(cipherText.size + mac.size)
-        System.arraycopy(cipherText, 0, cipherInput, 0, cipherText.size)
-        System.arraycopy(mac, 0, cipherInput, cipherText.size, mac.size)
-
-        val cipher = Cipher.getInstance("ChaCha20-Poly1305/None/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(sharedSecret, "ChaCha20"))
-        val decrypted = cipher.doFinal(cipherInput)
-        return String(decrypted, Charsets.UTF_8)
+        val bytes = b64Decode(b64, Base64.DEFAULT)
+        return decryptChaCha20Poly1305(bytes, sharedSecret, currentSdkInt())
     }
 
     private fun decryptLegacy(b64: String, sharedSecret: ByteArray): String {
-        val bytes = Base64.decode(b64, Base64.DEFAULT)
-        var offset = 0
-        require(bytes.size > 2 + 12 + 16) { "Legacy payload too short" }
+        val bytes = b64Decode(b64, Base64.DEFAULT)
+        val parsed = parseGcmEnvelope(bytes, saltLength = 0, allowEmptyCipherText = false)
 
-        val nonceLength = bytes[offset++].toInt() and 0xFF
-        require(nonceLength in 12..16) { "Invalid legacy nonce length" }
-        val nonce = ByteArray(nonceLength)
-        System.arraycopy(bytes, offset, nonce, 0, nonceLength)
-        offset += nonceLength
-
-        val macLength = bytes[offset++].toInt() and 0xFF
-        require(macLength == 16) { "Invalid legacy mac length" }
-        val mac = ByteArray(macLength)
-        System.arraycopy(bytes, offset, mac, 0, macLength)
-        offset += macLength
-
-        val cipherTextLength = bytes.size - offset
-        val cipherText = ByteArray(cipherTextLength)
-        System.arraycopy(bytes, offset, cipherText, 0, cipherTextLength)
-
-        val cipherInput = ByteArray(cipherText.size + mac.size)
-        System.arraycopy(cipherText, 0, cipherInput, 0, cipherText.size)
-        System.arraycopy(mac, 0, cipherInput, cipherText.size, mac.size)
+        val cipherInput = ByteArray(parsed.cipherText.size + parsed.mac.size)
+        System.arraycopy(parsed.cipherText, 0, cipherInput, 0, parsed.cipherText.size)
+        System.arraycopy(parsed.mac, 0, cipherInput, parsed.cipherText.size, parsed.mac.size)
 
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        val spec = GCMParameterSpec(128, nonce)
+        val spec = GCMParameterSpec(128, parsed.nonce)
         cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(sharedSecret, "AES"), spec)
         val decrypted = cipher.doFinal(cipherInput)
         return String(decrypted, Charsets.UTF_8)
@@ -1455,6 +1405,175 @@ class ChatE2EEService(
             return okm
         }
     }
+}
+
+internal interface Base64Codec {
+    fun encodeNoWrap(bytes: ByteArray): String
+    fun decode(encoded: String, flags: Int = Base64.DEFAULT): ByteArray
+}
+
+private object AndroidBase64Codec : Base64Codec {
+    override fun encodeNoWrap(bytes: ByteArray): String = Base64.encodeToString(bytes, Base64.NO_WRAP)
+    override fun decode(encoded: String, flags: Int): ByteArray = Base64.decode(encoded, flags)
+}
+
+internal object JvmBase64Codec : Base64Codec {
+    override fun encodeNoWrap(bytes: ByteArray): String = java.util.Base64.getEncoder().encodeToString(bytes)
+    override fun decode(encoded: String, flags: Int): ByteArray = java.util.Base64.getMimeDecoder().decode(encoded)
+}
+
+internal interface ScopedSecretCipher {
+    fun encrypt(aad: ByteArray, plain: ByteArray): String
+    fun decrypt(aad: ByteArray, encoded: String): ByteArray
+}
+
+private class KeystoreScopedSecretCipher(
+    private val keySupplier: () -> SecretKey,
+) : ScopedSecretCipher {
+    override fun encrypt(aad: ByteArray, plain: ByteArray): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, keySupplier())
+        cipher.updateAAD(aad)
+        val encrypted = cipher.doFinal(plain)
+        return Base64.encodeToString(
+            ByteBuffer.allocate(2 + cipher.iv.size + encrypted.size)
+                .put(1.toByte())
+                .put(cipher.iv.size.toByte())
+                .put(cipher.iv)
+                .put(encrypted)
+                .array(),
+            Base64.NO_WRAP,
+        )
+    }
+
+    override fun decrypt(aad: ByteArray, encoded: String): ByteArray {
+        val buffer = ByteBuffer.wrap(Base64.decode(encoded, Base64.NO_WRAP))
+        require(buffer.remaining() > 2) { "Malformed encrypted secret" }
+        require(buffer.get() == 1.toByte()) { "Unsupported envelope version" }
+        val ivSize = buffer.get().toInt() and 0xFF
+        require(ivSize in 12..16 && buffer.remaining() > ivSize) { "Malformed IV" }
+        val iv = ByteArray(ivSize).also(buffer::get)
+        val encrypted = ByteArray(buffer.remaining()).also(buffer::get)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, keySupplier(), GCMParameterSpec(128, iv))
+        cipher.updateAAD(aad)
+        return cipher.doFinal(encrypted)
+    }
+}
+
+internal data class ParsedGcmEnvelope(
+    val salt: ByteArray,
+    val nonce: ByteArray,
+    val mac: ByteArray,
+    val cipherText: ByteArray,
+)
+
+internal fun parseGcmEnvelope(
+    bytes: ByteArray,
+    saltLength: Int,
+    allowEmptyCipherText: Boolean = true,
+): ParsedGcmEnvelope {
+    require(saltLength >= 0) { "Invalid salt length" }
+    val minCipherText = if (allowEmptyCipherText) 0 else 1
+    require(bytes.size >= saltLength + 1 + 12 + 1 + 16 + minCipherText) { "Envelope payload too short" }
+
+    var offset = 0
+    val salt = ByteArray(saltLength)
+    if (saltLength > 0) {
+        System.arraycopy(bytes, offset, salt, 0, saltLength)
+        offset += saltLength
+    }
+
+    require(offset < bytes.size) { "Missing nonce length" }
+    val nonceLength = bytes[offset++].toInt() and 0xFF
+    require(nonceLength in 12..16) { "Invalid nonce length: $nonceLength" }
+    require(bytes.size - offset >= nonceLength + 1 + 16 + minCipherText) { "Truncated nonce or envelope" }
+    val nonce = ByteArray(nonceLength)
+    System.arraycopy(bytes, offset, nonce, 0, nonceLength)
+    offset += nonceLength
+
+    require(offset < bytes.size) { "Missing mac length" }
+    val macLength = bytes[offset++].toInt() and 0xFF
+    require(macLength == 16) { "Invalid mac length: $macLength" }
+    require(bytes.size - offset >= macLength + minCipherText) { "Truncated mac or missing ciphertext" }
+    val mac = ByteArray(macLength)
+    System.arraycopy(bytes, offset, mac, 0, macLength)
+    offset += macLength
+
+    val cipherTextLength = bytes.size - offset
+    require(cipherTextLength >= minCipherText) { "Empty ciphertext" }
+    val cipherText = ByteArray(cipherTextLength)
+    System.arraycopy(bytes, offset, cipherText, 0, cipherTextLength)
+
+    return ParsedGcmEnvelope(salt = salt, nonce = nonce, mac = mac, cipherText = cipherText)
+}
+
+internal fun decryptChaCha20Poly1305(
+    bytes: ByteArray,
+    sharedSecret: ByteArray,
+    sdkInt: Int,
+): String {
+    if (sdkInt < Build.VERSION_CODES.P) {
+        throw UnsupportedOperationException("Legacy ChaCha20-Poly1305 requires Android API 28+")
+    }
+    require(sharedSecret.size == 32) { "Invalid legacy v1 key size" }
+    val nonceLength = 12
+    val macLength = 16
+    require(bytes.size > nonceLength + macLength) { "Legacy v1 payload too short" }
+
+    val nonce = ByteArray(nonceLength)
+    System.arraycopy(bytes, 0, nonce, 0, nonceLength)
+
+    val cipherTextLength = bytes.size - nonceLength - macLength
+    val cipherText = ByteArray(cipherTextLength)
+    System.arraycopy(bytes, nonceLength, cipherText, 0, cipherTextLength)
+
+    val mac = ByteArray(macLength)
+    System.arraycopy(bytes, bytes.size - macLength, mac, 0, macLength)
+
+    val cipherInput = ByteArray(cipherText.size + mac.size)
+    System.arraycopy(cipherText, 0, cipherInput, 0, cipherText.size)
+    System.arraycopy(mac, 0, cipherInput, cipherText.size, mac.size)
+
+    val cipher = Cipher.getInstance("ChaCha20-Poly1305/None/NoPadding")
+    cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(sharedSecret, "ChaCha20"), IvParameterSpec(nonce))
+    val decrypted = cipher.doFinal(cipherInput)
+    return String(decrypted, Charsets.UTF_8)
+}
+
+internal fun shouldClearAccountKey(key: String, accountId: String): Boolean {
+    if (accountId.isBlank()) return false
+    val exactKeys = setOf(
+        "e2e_priv_enc_$accountId",
+        "e2e_priv_$accountId",
+        "e2e_pub_$accountId",
+        "e2e_sig_priv_enc_$accountId",
+        "e2e_sig_pub_$accountId",
+        "e2e_active_spk_id_$accountId",
+    )
+    if (key in exactKeys) return true
+
+    val accountScopedPrefixes = listOf(
+        "e2e_v5_ratchet_${accountId}_",
+        "e2e_v5_peer_spk_id_${accountId}_",
+        "e2e_v5_peer_spk_pub_${accountId}_",
+        "e2e_v5_peer_opk_id_${accountId}_",
+        "e2e_v5_peer_opk_pub_${accountId}_",
+        "e2e_v5_msg_${accountId}_",
+        "e2e_spk_priv_enc_${accountId}_",
+        "e2e_otpk_priv_enc_${accountId}_",
+        "e2e_peer_sig_tofu_${accountId}_",
+    )
+    if (accountScopedPrefixes.any(key::startsWith)) return true
+
+    if (
+        (key.startsWith("group_sender_key_enc_") || key.startsWith("group_sender_key_")) &&
+        key.endsWith("_$accountId")
+    ) {
+        return true
+    }
+
+    return false
 }
 
 internal fun hasLegacyEncryptedPayloadShape(bytes: ByteArray): Boolean {

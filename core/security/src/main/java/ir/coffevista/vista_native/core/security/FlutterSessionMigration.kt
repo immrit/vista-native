@@ -2,7 +2,11 @@ package ir.coffevista.vista_native.core.security
 
 import android.content.Context
 
-/** The Flutter store stays intact for rollback; a logout tombstone prevents re-import. */
+/**
+ * One-way importer for legacy Flutter secure storage sessions.
+ * Calling [preventFutureImport] sets a logout tombstone and clears legacy Flutter
+ * SharedPreferences so logged-out sessions cannot be re-imported on restart.
+ */
 internal interface FlutterSessionMigration {
     fun importOrNull(): StoredSession?
     fun preventFutureImport(): Boolean

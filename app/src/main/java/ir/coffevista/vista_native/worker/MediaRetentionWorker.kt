@@ -10,6 +10,7 @@ import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import ir.coffevista.vista_native.features.profile.settings.datastorage.AppCacheManager
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
 
 @HiltWorker
@@ -19,10 +20,12 @@ class MediaRetentionWorker @AssistedInject constructor(
     private val cacheManager: AppCacheManager,
 ) : CoroutineWorker(appContext, params) {
 
-    override suspend fun doWork(): Result = runCatching {
+    override suspend fun doWork(): Result = try {
         cacheManager.pruneExpiredMedia()
         Result.success()
-    }.getOrElse {
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Throwable) {
         Result.retry()
     }
 

@@ -4,6 +4,7 @@ import ir.coffevista.vista_native.core.common.ApplicationScope
 import ir.coffevista.vista_native.core.common.ErrorKind
 import ir.coffevista.vista_native.core.common.Outcome
 import ir.coffevista.vista_native.core.model.auth.AuthPayload
+import ir.coffevista.vista_native.core.network.SystemGateMonitor
 import ir.coffevista.vista_native.core.security.SessionStore
 import ir.coffevista.vista_native.core.worker.AccountWorkController
 import ir.coffevista.vista_native.core.worker.NoOpAccountWorkController
@@ -14,6 +15,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -47,6 +49,7 @@ class SingleFlightSessionRefreshCoordinator @Inject constructor(
     private val inFlight = ConcurrentHashMap<String, Deferred<RefreshResolution>>()
     private val refreshMutex = Mutex()
     private val rotatedFrom = ConcurrentHashMap<String, AuthPayload>()
+    private val rotatedOrder = ConcurrentLinkedQueue<String>()
 
     @Volatile
     private var latestPayload: AuthPayload? = null
@@ -75,11 +78,18 @@ class SingleFlightSessionRefreshCoordinator @Inject constructor(
                         refreshToken = refreshToken,
                     )
                     if (resolution is RefreshResolution.Refreshed) {
-                        rotatedFrom[refreshToken] = resolution.payload
+                        if (rotatedFrom.put(refreshToken, resolution.payload) == null) {
+                            rotatedOrder.add(refreshToken)
+                        }
                         latestPayload = resolution.payload
-                        if (rotatedFrom.size > 32) {
-                            val oldestKey = rotatedFrom.keys().nextElement()
-                            if (oldestKey != refreshToken) rotatedFrom.remove(oldestKey)
+                        while (rotatedFrom.size > 32) {
+                            val oldestKey = rotatedOrder.poll() ?: break
+                            if (oldestKey != refreshToken) {
+                                rotatedFrom.remove(oldestKey)
+                            } else {
+                                rotatedOrder.add(oldestKey)
+                                break
+                            }
                         }
                     }
                     resolution
@@ -124,10 +134,13 @@ private suspend fun performRefresh(
                     RefreshResolution.TransientFailure
                 } else {
                     val accountId = currentStored?.userId
-                    runCatching(sessionStore::clear)
-                    accountId?.let { id ->
-                        runCatching { accountWorkController.cancelAccountWork(id) }
+                    // Capture accountId and signal full terminal wipe (including ChatDatabase & E2EE keys)
+                    // BEFORE clearing sessionStore so downstream wipe handlers know which account to clear.
+                    if (!accountId.isNullOrBlank()) {
+                        runCatching { accountWorkController.cancelAccountWork(accountId) }
                     }
+                    runCatching { SystemGateMonitor.reportSessionTerminated(true, accountId) }
+                    runCatching(sessionStore::clear)
                     RefreshResolution.TerminalSession
                 }
             } else {

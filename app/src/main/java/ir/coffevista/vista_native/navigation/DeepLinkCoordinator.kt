@@ -56,7 +56,7 @@ object DeepLinkParser {
                 PendingDestination(
                     kind = DeferredFeatureKind.PROFILE,
                     reference = "payment_callback",
-                    secondaryReference = uri.rawQuery,
+                    secondaryReference = sanitizePaymentCallbackQuery(uri.rawQuery),
                 ),
             )
         }
@@ -159,7 +159,7 @@ object DeepLinkParser {
                 PendingDestination(
                     kind = DeferredFeatureKind.PROFILE,
                     reference = "payment_callback",
-                    secondaryReference = uri.rawQuery,
+                    secondaryReference = sanitizePaymentCallbackQuery(uri.rawQuery),
                 ),
             )
         }
@@ -174,8 +174,16 @@ object DeepLinkParser {
                 ),
             )
         }
-        if (uri.rawQuery != null) {
+        if (!hasOnlyAllowedTrackingParams(uri.rawQuery)) {
             return DeepLinkParseResult.Rejected(DeepLinkFailureReason.UNSUPPORTED)
+        }
+        if (segments.size == 1 && firstSegment == "feed") {
+            return DeepLinkParseResult.Supported(
+                PendingDestination(
+                    kind = DeferredFeatureKind.FEED,
+                    reference = "feed",
+                ),
+            )
         }
         val kind = when (firstSegment) {
             "post" -> DeferredFeatureKind.POST
@@ -212,8 +220,53 @@ object DeepLinkParser {
         return parts[1].takeIf(REFERENCE_PATTERN::matches)
     }
 
+    private fun hasOnlyAllowedTrackingParams(rawQuery: String?): Boolean {
+        if (rawQuery.isNullOrBlank()) return true
+        for (pair in rawQuery.split('&')) {
+            if (pair.isBlank()) continue
+            val key = pair.substringBefore('=')
+            if (key.isEmpty() || key.lowercase() !in ALLOWED_TRACKING_PARAMS) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun sanitizePaymentCallbackQuery(rawQuery: String?): String? {
+        if (rawQuery.isNullOrBlank()) return null
+        val allowed = mutableListOf<String>()
+        for (pair in rawQuery.split('&')) {
+            if (pair.isBlank()) continue
+            val idx = pair.indexOf('=')
+            if (idx <= 0) continue
+            val key = pair.substring(0, idx)
+            val value = pair.substring(idx + 1)
+            if (key in ALLOWED_PAYMENT_CALLBACK_PARAMS && SAFE_PAYMENT_VALUE_PATTERN.matches(value)) {
+                allowed += "$key=$value"
+            }
+        }
+        return allowed.takeIf { it.isNotEmpty() }?.joinToString("&")
+    }
+
     private val REFERENCE_PATTERN = Regex("[A-Za-z0-9_-]{1,128}")
     private val USERNAME_REFERENCE_PATTERN = Regex("[A-Za-z0-9_.-]{1,128}")
+    private val SAFE_PAYMENT_VALUE_PATTERN = Regex("[A-Za-z0-9_-]{1,64}")
+    private val ALLOWED_TRACKING_PARAMS = setOf(
+        "utm_source",
+        "utm_medium",
+        "utm_campaign",
+        "utm_term",
+        "utm_content",
+        "ref",
+        "source",
+        "share",
+    )
+    private val ALLOWED_PAYMENT_CALLBACK_PARAMS = setOf(
+        "trackId",
+        "success",
+        "status",
+        "orderId",
+    )
     private const val SCHEME = "vista"
     private const val HTTPS_SCHEME = "https"
     private val VISTA_WEB_HOSTS = setOf(

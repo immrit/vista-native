@@ -22,7 +22,8 @@ object VistaGameUrlHelper {
         "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
     )
 
-    private val SAFE_ID_REGEX = Regex("^[A-Za-z0-9._-]{1,128}$")
+    private val SAFE_ID_REGEX = Regex("^[A-Za-z0-9_-]{1,128}$")
+    private val ENCODED_TRAVERSAL_REGEX = Regex("(?i)%(?:2e|2f|5c|00)")
 
     fun isVistaWebHost(host: String?): Boolean =
         host?.trim()?.lowercase() in VISTA_WEB_HOSTS
@@ -37,21 +38,35 @@ object VistaGameUrlHelper {
      * Validates and normalizes an internal game target path (e.g. `/game`,
      * `/game/duel/create?code=...`, `/game/match/...`, `/game/profile/...`).
      * Rejects authority tricks (`//`), backslashes, schemes (`:`), control chars,
-     * traversal (`..`), and `/game/sso` loops.
+     * traversal (`..` raw or percent-encoded), and `/game/sso` loops.
      */
     fun sanitizeGameTargetPath(rawPath: String?): String? {
         val candidate = rawPath?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         if (!candidate.startsWith("/") || candidate.startsWith("//")) return null
         if (candidate.contains('\\') || candidate.contains(':') || candidate.contains("..")) return null
+        if (ENCODED_TRAVERSAL_REGEX.containsMatchIn(candidate)) return null
         if (candidate.any { it.code in 0x00..0x1f || it.code == 0x7f }) return null
+
+        val rawPathOnly = candidate.substringBefore('?').substringBefore('#')
+        val decodedPathCheck = runCatching { URLDecoder.decode(rawPathOnly, "UTF-8") }.getOrNull() ?: return null
+        if (decodedPathCheck.contains('\\') || decodedPathCheck.contains("..") || decodedPathCheck.contains(':')) return null
+        if (decodedPathCheck.any { it.code in 0x00..0x1f || it.code == 0x7f }) return null
 
         val uri = runCatching { URI("https://cafevista.ir$candidate") }.getOrNull() ?: return null
         val normalizedPath = uri.path.orEmpty().ifBlank { return null }
+        if (normalizedPath.contains("..") || normalizedPath.contains('\\')) return null
         if (normalizedPath == "/game/sso" || normalizedPath.startsWith("/game/sso/")) return null
         if (normalizedPath != "/game" && !normalizedPath.startsWith("/game/")) return null
 
         val segments = normalizedPath.split('/').filter(String::isNotBlank)
         if (segments.isEmpty() || segments.first().lowercase() != "game") return null
+        if (segments.any { seg ->
+                val decoded = runCatching { URLDecoder.decode(seg, "UTF-8") }.getOrNull() ?: return null
+                decoded == "." || decoded == ".." || decoded.contains("..") || decoded.contains('/') || decoded.contains('\\')
+            }
+        ) {
+            return null
+        }
 
         return when (segments.size) {
             1 -> "/game"

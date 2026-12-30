@@ -3,11 +3,11 @@
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ir.coffevista.vista_native.core.designsystem.audio.VistaAudioKind
 import ir.coffevista.vista_native.core.designsystem.audio.VistaAudioPlayer
 import ir.coffevista.vista_native.core.designsystem.audio.VistaAudioTrack
@@ -101,13 +101,16 @@ fun VistaPostMusicBubble(
     }
 
     val playlist = LocalMusicPlaylist.current
-    val playerState by VistaAudioPlayer.state.collectAsState()
-    val positionMs by VistaAudioPlayer.position.collectAsState()
+    val playerState by VistaAudioPlayer.state.collectAsStateWithLifecycle()
 
     val isActive = playerState.isActive(trackId)
     val isPlaying = isActive && playerState.isPlaying
     val isBuffering = isActive && playerState.isBuffering
-    val currentPositionMs = if (isActive) positionMs else VistaAudioPlayer.savedPositionMs(trackId)
+    val currentPositionMs = if (isActive) {
+        VistaAudioPlayer.position.collectAsStateWithLifecycle().value
+    } else {
+        VistaAudioPlayer.savedPositionMs(trackId)
+    }
     val durationMs = if (isActive && playerState.durationMs > 0L) playerState.durationMs else 0L
 
     val seed = remember(cleanUrl, effectiveTitle) {

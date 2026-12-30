@@ -197,4 +197,127 @@ class ChatRealtimeTest {
 
         coordinator.stop()
     }
+
+    @Test
+    fun `session terminated coalesces target session and device ids from envelope and data`() {
+        val fromEnvelope = RealtimeEventParser.parse(
+            """{"type":"session_terminated","event_id":"st-1","target_session_id":"sess-env","target_device_id":"dev-env","data":{"session_id":"sess-data","device_id":"dev-data"}}""",
+        ) as RealtimeEvent.SessionTerminated
+        assertEquals("sess-env", fromEnvelope.sessionId)
+        assertEquals("dev-env", fromEnvelope.deviceId)
+
+        val fromTargetData = RealtimeEventParser.parse(
+            """{"type":"force_logout","event_id":"st-2","data":{"target_session_id":"sess-t","target_device_id":"dev-t"}}""",
+        ) as RealtimeEvent.SessionTerminated
+        assertEquals("sess-t", fromTargetData.sessionId)
+        assertEquals("dev-t", fromTargetData.deviceId)
+
+        val fromLegacyData = RealtimeEventParser.parse(
+            """{"type":"session_terminated","event_id":"st-3","data":{"session_id":"sess-l","device_id":"dev-l"}}""",
+        ) as RealtimeEvent.SessionTerminated
+        assertEquals("sess-l", fromLegacyData.sessionId)
+        assertEquals("dev-l", fromLegacyData.deviceId)
+    }
+
+    @Test
+    fun `kicked event parses as ConnectionEvicted distinct from SessionTerminated`() {
+        val event = RealtimeEventParser.parse(
+            """{"type":"kicked","event_id":"k-1","data":{"reason":"duplicate_connection"}}""",
+        )
+        assertTrue(event is RealtimeEvent.ConnectionEvicted)
+        val evicted = event as RealtimeEvent.ConnectionEvicted
+        assertEquals("k-1", evicted.eventId)
+        assertEquals("duplicate_connection", evicted.reason)
+    }
+
+    @Test
+    fun `group join request event and message updated is_pinned parse cleanly`() {
+        val joinReq = RealtimeEventParser.parse(
+            """{"type":"group_join_request","event_id":"gj-1","conversation_id":"grp-9","data":{"user_id":"u-42","status":"pending"}}""",
+        ) as RealtimeEvent.GroupJoinRequest
+        assertEquals("gj-1", joinReq.eventId)
+        assertEquals("grp-9", joinReq.conversationId)
+        assertEquals("u-42", joinReq.userId)
+        assertEquals("pending", joinReq.status)
+
+        val pinned = RealtimeEventParser.parse(
+            """{"type":"message_updated","event_id":"mu-1","conversation_id":"c1","data":{"id":"m1","conversation_id":"c1","sender_id":"u2","message_type":"text","content":"hi","created_at":"2026-08-06T00:00:00Z","is_pinned":true}}""",
+        ) as RealtimeEvent.MessageUpdated
+        assertTrue(pinned.message.isPinned)
+    }
+
+    @Test
+    fun `close codes 4002 and 4001 map to ConnectionEvicted and SessionTerminated respectively`() {
+        val factory = OkHttpChatWebSocketFactory(
+            callFactory = ir.coffevista.vista_native.core.network.PolicyAwareInternalCallFactory(
+                environment = ir.coffevista.vista_native.core.network.AppEnvironment(
+                    name = ir.coffevista.vista_native.core.network.EnvironmentName.BETA,
+                    internalBaseUrl = "https://api.coffevista.ir/",
+                    debugBuild = true,
+                ),
+                policyStore = ir.coffevista.vista_native.core.network.TlsPolicyStore(),
+                evaluator = ir.coffevista.vista_native.core.network.TlsPolicyEvaluator(
+                    ir.coffevista.vista_native.core.common.EpochClock { 1_800_000_000L },
+                ),
+                reporter = ir.coffevista.vista_native.core.network.TlsFailureReporter { },
+                authorizationInterceptor = ir.coffevista.vista_native.core.network.InternalAuthorizationInterceptor(
+                    environment = ir.coffevista.vista_native.core.network.AppEnvironment(
+                        name = ir.coffevista.vista_native.core.network.EnvironmentName.BETA,
+                        internalBaseUrl = "https://api.coffevista.ir/",
+                        debugBuild = true,
+                    ),
+                    accessTokenProvider = ir.coffevista.vista_native.core.common.AccessTokenProvider { null },
+                ),
+            ),
+        )
+
+        val evictedRaw = factory.syntheticEventForCloseCode(4002, "replaced")!!
+        assertTrue(RealtimeEventParser.parse(evictedRaw) is RealtimeEvent.ConnectionEvicted)
+
+        val revokedRaw = factory.syntheticEventForCloseCode(4001, "revoked")!!
+        assertTrue(RealtimeEventParser.parse(revokedRaw) is RealtimeEvent.SessionTerminated)
+
+        assertNull(factory.syntheticEventForCloseCode(1000, "normal"))
+    }
+
+    @Test
+    fun `connectWithSseFallback rethrows CancellationException without calling SSE fallback`() = runTest {
+        val factory = OkHttpChatWebSocketFactory(
+            callFactory = ir.coffevista.vista_native.core.network.PolicyAwareInternalCallFactory(
+                environment = ir.coffevista.vista_native.core.network.AppEnvironment(
+                    name = ir.coffevista.vista_native.core.network.EnvironmentName.BETA,
+                    internalBaseUrl = "https://api.coffevista.ir/",
+                    debugBuild = true,
+                ),
+                policyStore = ir.coffevista.vista_native.core.network.TlsPolicyStore(),
+                evaluator = ir.coffevista.vista_native.core.network.TlsPolicyEvaluator(
+                    ir.coffevista.vista_native.core.common.EpochClock { 1_800_000_000L },
+                ),
+                reporter = ir.coffevista.vista_native.core.network.TlsFailureReporter { },
+                authorizationInterceptor = ir.coffevista.vista_native.core.network.InternalAuthorizationInterceptor(
+                    environment = ir.coffevista.vista_native.core.network.AppEnvironment(
+                        name = ir.coffevista.vista_native.core.network.EnvironmentName.BETA,
+                        internalBaseUrl = "https://api.coffevista.ir/",
+                        debugBuild = true,
+                    ),
+                    accessTokenProvider = ir.coffevista.vista_native.core.common.AccessTokenProvider { null },
+                ),
+            ),
+        )
+        var fallbackCalled = false
+        var threwCancellation = false
+        try {
+            factory.connectWithSseFallback(
+                primary = { throw kotlinx.coroutines.CancellationException("cancelled") },
+                fallback = {
+                    fallbackCalled = true
+                    error("fallback must not be called on cancellation")
+                },
+            )
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            threwCancellation = true
+        }
+        assertTrue(threwCancellation)
+        assertTrue(!fallbackCalled)
+    }
 }

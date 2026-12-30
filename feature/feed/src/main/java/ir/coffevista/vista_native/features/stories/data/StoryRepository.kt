@@ -118,20 +118,9 @@ class StoryRepository internal constructor(
         val trimmed = location.trim()
         if (trimmed.isBlank()) return@withContext Result.success(emptyList())
 
-        val remote = try {
-            api.getStoriesByLocation(trimmed).users
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
-        }
-        if (!remote.isNullOrEmpty()) {
-            return@withContext Result.success(normalizeAndSortStoryUsers(remote, currentUserId))
-        }
-
-        val activeUsers = _activeStoryUsers.value.ifEmpty {
-            refreshActiveStories(currentUserId).getOrDefault(emptyList())
-        }
+        // AND-05: `/v1/stories/location` is disabled to avoid guaranteed-400 requests.
+        // Filter locally available active stories only.
+        val activeUsers = _activeStoryUsers.value
         val filtered = activeUsers.mapNotNull { user ->
             val matchingStories = user.stories.filter { story ->
                 LocationMatcher.matches(story.location?.name, trimmed) ||

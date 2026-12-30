@@ -62,6 +62,7 @@ object InternalNetworkModule {
         evaluator: TlsPolicyEvaluator,
         reporter: HttpTlsFailureReporter,
         authenticator: InternalAuthenticator,
+        deviceRecoveryInterceptor: DeviceIdentityRecoveryInterceptor,
     ): okhttp3.Call.Factory = PolicyAwareInternalCallFactory(
         environment = environment,
         policyStore = policyStore,
@@ -70,7 +71,17 @@ object InternalNetworkModule {
         authorizationInterceptor = authorizationInterceptor,
         authenticator = authenticator,
         httpCache = Cache(File(context.cacheDir, "vista_internal_http_cache"), 30L * 1024 * 1024),
+        deviceRecoveryInterceptor = deviceRecoveryInterceptor,
     )
+
+    @Provides
+    @Singleton
+    @AuthApi
+    fun provideAuthApiCallFactory(
+        @InternalApi internalCallFactory: okhttp3.Call.Factory,
+    ): okhttp3.Call.Factory =
+        (internalCallFactory as? PolicyAwareInternalCallFactory)?.authCallFactory
+            ?: internalCallFactory
 
     @Provides
     @Singleton
@@ -78,6 +89,19 @@ object InternalNetworkModule {
     fun provideInternalRetrofit(
         @InternalApi callFactory: okhttp3.Call.Factory,
         @InternalEnvironment environment: AppEnvironment,
+    ): Retrofit = buildInternalRetrofit(callFactory, environment)
+
+    @Provides
+    @Singleton
+    @AuthApi
+    fun provideAuthRetrofit(
+        @AuthApi callFactory: okhttp3.Call.Factory,
+        @InternalEnvironment environment: AppEnvironment,
+    ): Retrofit = buildInternalRetrofit(callFactory, environment)
+
+    private fun buildInternalRetrofit(
+        callFactory: okhttp3.Call.Factory,
+        environment: AppEnvironment,
     ): Retrofit {
         val json = Json {
             ignoreUnknownKeys = true

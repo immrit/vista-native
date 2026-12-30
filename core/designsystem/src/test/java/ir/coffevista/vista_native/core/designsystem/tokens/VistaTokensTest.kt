@@ -56,13 +56,13 @@ class VistaTokensTest {
     fun `Flutter typography mapping stays exact`() {
         assertEquals(22f, VistaTypography.headlineMedium.fontSize.value)
         assertEquals(27.5f, VistaTypography.headlineMedium.lineHeight.value)
-        assertEquals(-0.2f, VistaTypography.headlineMedium.letterSpacing.value)
+        assertEquals(0f, VistaTypography.headlineMedium.letterSpacing.value)
         assertEquals(16f, VistaTypography.bodyLarge.fontSize.value)
         assertEquals(24.8f, VistaTypography.bodyLarge.lineHeight.value)
         assertEquals(13f, VistaTypography.bodySmall.fontSize.value)
         assertEquals(14f, VistaTypography.labelLarge.fontSize.value)
         assertEquals(19.6f, VistaTypography.labelLarge.lineHeight.value)
-        assertEquals(0.2f, VistaTypography.labelMedium.letterSpacing.value)
+        assertEquals(0f, VistaTypography.labelMedium.letterSpacing.value)
     }
 
     @Test

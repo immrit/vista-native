@@ -23,6 +23,7 @@ data class UserTierCapabilities(
     val searchPriority: Int,
     val adsFree: Boolean,
     val maxGalleryImages: Int,
+    val dailyAiProfileAnalyses: Int,
 ) {
     val isTickOrPremium: Boolean
         get() = tier != UserTier.NORMAL
@@ -40,6 +41,7 @@ data class RemoteTierCapabilitiesOverride(
     val searchPriority: Int? = null,
     val adsFree: Boolean? = null,
     val maxGalleryImages: Int? = null,
+    val dailyAiProfileAnalyses: Int? = null,
 )
 
 object UserTierPolicy {
@@ -65,25 +67,36 @@ object UserTierPolicy {
         isVerified: Boolean = true,
         subscriptionPlan: String? = null,
         premiumDaysRemaining: Int? = null,
+        subscriptionExpiresAtEpochMillis: Long? = null,
+        nowEpochMillis: Long = System.currentTimeMillis(),
     ): UserTier {
         val roleToken = normalizeToken(role)
         val badgeToken = normalizeToken(verificationType)
 
+        // P1: admin/moderator OR (isVerified && blue token) -> BLUE_TICK
         if (roleToken == "admin" || roleToken == "moderator" || (isVerified && badgeToken in BLUE_TOKENS)) {
             return UserTier.BLUE_TICK
         }
+        // P2: isVerified && black token -> BLACK_TICK
         if (isVerified && badgeToken in BLACK_TOKENS) {
             return UserTier.BLACK_TICK
         }
-        val subExpired = premiumDaysRemaining != null && premiumDaysRemaining <= 0
-        val hasActiveSub = !subExpired && (
-            (premiumDaysRemaining != null && premiumDaysRemaining > 0) ||
-                !subscriptionPlan.isNullOrBlank() ||
-                roleToken == "premium"
-            )
-        if ((isVerified && badgeToken in GOLD_TOKENS && !subExpired) || hasActiveSub) {
+        // P3: non-expired AND (gold token OR role == "premium" OR (non-blank subscriptionPlan AND explicitly non-expired)) -> GOLD_TICK
+        val expiredByDays = premiumDaysRemaining != null && premiumDaysRemaining <= 0
+        val expiredByTimestamp = subscriptionExpiresAtEpochMillis != null && subscriptionExpiresAtEpochMillis <= nowEpochMillis
+        val isExpired = expiredByDays || expiredByTimestamp
+        val hasExplicitActiveExpiry = (premiumDaysRemaining != null && premiumDaysRemaining > 0) ||
+            (subscriptionExpiresAtEpochMillis != null && subscriptionExpiresAtEpochMillis > nowEpochMillis)
+
+        if (!isExpired && (
+                badgeToken in GOLD_TOKENS ||
+                    roleToken == "premium" ||
+                    (!subscriptionPlan.isNullOrBlank() && hasExplicitActiveExpiry)
+                )
+        ) {
             return UserTier.GOLD_TICK
         }
+        // P4: NORMAL
         return UserTier.NORMAL
     }
 
@@ -104,6 +117,7 @@ object UserTierPolicy {
             searchPriority = ov.searchPriority?.takeIf { it > 0 } ?: base.searchPriority,
             adsFree = ov.adsFree ?: base.adsFree,
             maxGalleryImages = ov.maxGalleryImages?.takeIf { it > 0 } ?: base.maxGalleryImages,
+            dailyAiProfileAnalyses = ov.dailyAiProfileAnalyses?.takeIf { it > 0 } ?: base.dailyAiProfileAnalyses,
         )
     }
 
@@ -122,6 +136,7 @@ object UserTierPolicy {
             searchPriority = 1,
             adsFree = true,
             maxGalleryImages = 10,
+            dailyAiProfileAnalyses = 60,
         )
         UserTier.BLACK_TICK -> UserTierCapabilities(
             tier = UserTier.BLACK_TICK,
@@ -137,6 +152,7 @@ object UserTierPolicy {
             searchPriority = 2,
             adsFree = true,
             maxGalleryImages = 10,
+            dailyAiProfileAnalyses = 40,
         )
         UserTier.GOLD_TICK -> UserTierCapabilities(
             tier = UserTier.GOLD_TICK,
@@ -152,6 +168,7 @@ object UserTierPolicy {
             searchPriority = 3,
             adsFree = true,
             maxGalleryImages = 10,
+            dailyAiProfileAnalyses = 25,
         )
         UserTier.NORMAL -> UserTierCapabilities(
             tier = UserTier.NORMAL,
@@ -167,6 +184,7 @@ object UserTierPolicy {
             searchPriority = 4,
             adsFree = false,
             maxGalleryImages = 3,
+            dailyAiProfileAnalyses = 3,
         )
     }
 
@@ -176,6 +194,8 @@ object UserTierPolicy {
         isVerified: Boolean = true,
         subscriptionPlan: String? = null,
         premiumDaysRemaining: Int? = null,
+        subscriptionExpiresAtEpochMillis: Long? = null,
+        nowEpochMillis: Long = System.currentTimeMillis(),
     ): UserTierCapabilities = capabilitiesFor(
         resolve(
             role = role,
@@ -183,6 +203,8 @@ object UserTierPolicy {
             isVerified = isVerified,
             subscriptionPlan = subscriptionPlan,
             premiumDaysRemaining = premiumDaysRemaining,
-        )
+            subscriptionExpiresAtEpochMillis = subscriptionExpiresAtEpochMillis,
+            nowEpochMillis = nowEpochMillis,
+        ),
     )
 }

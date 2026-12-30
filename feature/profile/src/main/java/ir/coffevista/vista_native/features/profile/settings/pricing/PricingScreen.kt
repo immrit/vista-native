@@ -768,12 +768,23 @@ fun PricingScreen(
                             fontSize = 13.sp,
                         )
                     } else if (uiState.errorMessage != null) {
-                        Text(
-                            text = uiState.errorMessage!!,
-                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-                            color = MaterialTheme.colorScheme.error,
-                            fontSize = 13.sp,
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                text = uiState.errorMessage!!,
+                                color = MaterialTheme.colorScheme.error,
+                                fontSize = 13.sp,
+                            )
+                            TextButton(
+                                onClick = viewModel::refresh,
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                            ) {
+                                Text("تلاش دوباره")
+                            }
+                        }
                     }
 
                     if (plans.isNotEmpty()) {
@@ -996,6 +1007,33 @@ fun PricingScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
                     VistaSettingsSection(title = "بسته‌های قابل خرید")
+
+                    if (uiState.isLoading) {
+                        Text(
+                            text = "در حال دریافت بسته‌های سکه…",
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 13.sp,
+                        )
+                    } else if (uiState.errorMessage != null && uiState.coinPackages.isEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                text = uiState.errorMessage!!,
+                                color = MaterialTheme.colorScheme.error,
+                                fontSize = 13.sp,
+                            )
+                            TextButton(
+                                onClick = viewModel::refresh,
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                            ) {
+                                Text("تلاش دوباره")
+                            }
+                        }
+                    }
 
                     VistaSettingsGroup {
                         uiState.coinPackages.forEachIndexed { index, pkg ->

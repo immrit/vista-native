@@ -51,6 +51,7 @@ interface FeedApi {
         @Query("offset") offset: Int,
     ): FeedResponseDto
 
+    @Deprecated("Disabled on client: backend endpoint returns 400 (AND-04)")
     @GET("v1/posts/location")
     suspend fun getLocationPosts(
         @Query("location") location: String,

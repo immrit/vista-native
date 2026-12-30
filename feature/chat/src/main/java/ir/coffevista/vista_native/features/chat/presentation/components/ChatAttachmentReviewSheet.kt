@@ -1870,7 +1870,7 @@ private fun AttachmentDrawStage(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(horizontal = 4.dp),
             ) {
-                items(colors.size) { idx ->
+                items(count = colors.size, key = { idx -> "draw_color_${colors[idx].value}_$idx" }) { idx ->
                     val c = colors[idx]
                     val isSelected = c == selectedColor
                     Box(

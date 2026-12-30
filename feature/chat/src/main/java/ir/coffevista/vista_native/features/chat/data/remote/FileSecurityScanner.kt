@@ -29,9 +29,9 @@ import java.util.Locale
 object FileSecurityScanner {
 
     val ALLOWED_DOCUMENT_EXTENSIONS = setOf("pdf")
-    val ALLOWED_IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif")
-    val ALLOWED_VIDEO_EXTENSIONS = setOf("mp4", "mov", "webm", "mkv", "3gp", "m4v")
-    val ALLOWED_AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "wav", "ogg", "flac")
+    val ALLOWED_IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp")
+    val ALLOWED_VIDEO_EXTENSIONS = setOf("mp4", "mov", "webm")
+    val ALLOWED_AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "wav", "ogg", "opus", "weba")
 
     val FORBIDDEN_EXECUTABLE_EXTENSIONS = setOf(
         "exe", "dll", "apk", "xapk", "bat", "cmd", "sh", "bash", "vbs", "vbe", "js", "jse",
@@ -117,14 +117,13 @@ object FileSecurityScanner {
         "wav" -> header.startsWithBytes(RIFF_MAGIC) && header.size >= 12 &&
             header[8] == 0x57.toByte() && header[9] == 0x41.toByte() &&
             header[10] == 0x56.toByte() && header[11] == 0x45.toByte()
-        "ogg" -> header.startsWithBytes(OGG_MAGIC)
-        "flac" -> header.startsWithBytes(FLAC_MAGIC)
-        "webm", "mkv" -> header.startsWithBytes(EBML_MAGIC)
+        "ogg", "opus" -> header.startsWithBytes(OGG_MAGIC)
+        "webm", "weba" -> header.startsWithBytes(EBML_MAGIC)
         "mp3" -> header.startsWithBytes(ID3_MAGIC) ||
             (header.size >= 2 && header[0] == 0xFF.toByte() && (header[1].toInt() and 0xE0) == 0xE0)
         "aac" -> (header.size >= 2 && header[0] == 0xFF.toByte() && (header[1].toInt() and 0xF6) == 0xF0) ||
             header.startsWithBytes(ID3_MAGIC) || header.hasFtypBox()
-        "mp4", "mov", "m4v", "m4a", "3gp", "heic", "heif" -> header.hasFtypBox()
+        "mp4", "mov", "m4a" -> header.hasFtypBox()
         else -> false
     }
 

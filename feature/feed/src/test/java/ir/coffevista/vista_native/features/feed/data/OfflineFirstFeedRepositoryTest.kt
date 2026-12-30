@@ -347,6 +347,34 @@ class OfflineFirstFeedRepositoryTest {
 
         assertEquals(listOf("local-new"), snapshot.posts.map(FeedPost::id))
         assertEquals("آبادان، خوزستان", snapshot.posts.single().location)
+        assertEquals(0, api.locationPostsCallCount)
+    }
+
+    @Test
+    fun toggleLikeAndSaveRollBackWhenCancelled() = runTest {
+        dao.insertPosts(listOf(entity(accountId = "account-a", id = "post-cancel")))
+        api.failure = kotlinx.coroutines.CancellationException("cancelled mid-flight")
+
+        var cancelledLike = false
+        try {
+            repository.toggleLike("account-a", "post-cancel", "author", isLiked = true, newLikeCount = 1L)
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            cancelledLike = true
+        }
+        assertTrue(cancelledLike)
+        val afterLike = dao.findPostByIdInAccount("account-a", "account-a\u001F", "post-cancel")!!
+        assertFalse(afterLike.isLiked)
+        assertEquals(0L, afterLike.likeCount)
+
+        var cancelledSave = false
+        try {
+            repository.toggleSave("account-a", "post-cancel", isSaved = true)
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            cancelledSave = true
+        }
+        assertTrue(cancelledSave)
+        val afterSave = dao.findPostByIdInAccount("account-a", "account-a\u001F", "post-cancel")!!
+        assertFalse(afterSave.isSaved)
     }
 
     private fun response(
@@ -483,7 +511,7 @@ private class FakeFeedApi : FeedApi {
     var topicsResponse = FeedTopicsResponseDto(emptyList())
     var askResponse: retrofit2.Response<SocialPostAskResponseDto>? = null
     var postSprintResponse: retrofit2.Response<PostSprintRoomDto>? = null
-    var failure: IOException? = null
+    var failure: Throwable? = null
     var handler: (suspend (Int, Int) -> FeedResponseDto)? = null
     val calls = mutableListOf<Pair<Int, Int>>()
     val filterCalls = mutableListOf<Triple<String?, String?, String?>>()
@@ -543,7 +571,11 @@ private class FakeFeedApi : FeedApi {
 
     override suspend fun getHashtagPosts(tag: String, limit: Int, offset: Int): FeedResponseDto = response
 
-    override suspend fun getLocationPosts(location: String, limit: Int, offset: Int): FeedResponseDto = response
+    var locationPostsCallCount: Int = 0
+    override suspend fun getLocationPosts(location: String, limit: Int, offset: Int): FeedResponseDto {
+        locationPostsCallCount++
+        return response
+    }
 
     override suspend fun getTrendingHashtags(limit: Int, days: Int): HashtagSuggestionsResponseDto =
         HashtagSuggestionsResponseDto()

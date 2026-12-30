@@ -10,6 +10,7 @@ import ir.coffevista.vista_native.core.common.StoreChannel
 import ir.coffevista.vista_native.core.network.InternalApi
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -84,6 +85,7 @@ class VistaUpdateManager @Inject constructor(
                     )
                 }
             }.getOrElse { e ->
+                if (e is CancellationException) throw e
                 Log.w(TAG, "Failed to check for updates", e)
                 UpdateCheckResult(updateAvailable = false)
             }

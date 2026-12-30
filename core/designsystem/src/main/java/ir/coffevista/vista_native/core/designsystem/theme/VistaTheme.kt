@@ -119,12 +119,12 @@ private fun vistaTextStyle(
 )
 
 internal val VistaTypography = Typography(
-    displayLarge = vistaTextStyle(32, FontWeight.ExtraBold, 1.15f, -0.4f),
-    displayMedium = vistaTextStyle(32, FontWeight.ExtraBold, 1.15f, -0.4f),
-    displaySmall = vistaTextStyle(26, FontWeight.ExtraBold, 1.2f, -0.4f),
-    headlineLarge = vistaTextStyle(26, FontWeight.ExtraBold, 1.2f, -0.4f),
-    headlineMedium = vistaTextStyle(22, FontWeight.Bold, 1.25f, -0.2f),
-    headlineSmall = vistaTextStyle(18, FontWeight.SemiBold, 1.3f, -0.2f),
+    displayLarge = vistaTextStyle(32, FontWeight.ExtraBold, 1.15f, 0f),
+    displayMedium = vistaTextStyle(32, FontWeight.ExtraBold, 1.15f, 0f),
+    displaySmall = vistaTextStyle(26, FontWeight.ExtraBold, 1.2f, 0f),
+    headlineLarge = vistaTextStyle(26, FontWeight.ExtraBold, 1.2f, 0f),
+    headlineMedium = vistaTextStyle(22, FontWeight.Bold, 1.25f, 0f),
+    headlineSmall = vistaTextStyle(18, FontWeight.SemiBold, 1.3f, 0f),
     titleLarge = vistaTextStyle(18, FontWeight.Bold, 1.3f),
     titleMedium = vistaTextStyle(16, FontWeight.SemiBold, 1.35f),
     titleSmall = vistaTextStyle(14, FontWeight.SemiBold, 1.4f),
@@ -132,8 +132,8 @@ internal val VistaTypography = Typography(
     bodyMedium = vistaTextStyle(14, FontWeight.Normal, 1.5f),
     bodySmall = vistaTextStyle(13, FontWeight.Normal, 1.45f),
     labelLarge = vistaTextStyle(14, FontWeight.SemiBold, 1.4f),
-    labelMedium = vistaTextStyle(12, FontWeight.Medium, 1.4f, 0.2f),
-    labelSmall = vistaTextStyle(11, FontWeight.Medium, 1.4f, 0.2f),
+    labelMedium = vistaTextStyle(12, FontWeight.Medium, 1.4f, 0f),
+    labelSmall = vistaTextStyle(11, FontWeight.Medium, 1.4f, 0f),
 )
 
 @Immutable
