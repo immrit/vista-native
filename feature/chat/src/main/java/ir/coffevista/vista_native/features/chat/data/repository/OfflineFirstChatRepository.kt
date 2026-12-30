@@ -3205,10 +3205,13 @@ class OfflineFirstChatRepository(
     ): ChatResult<Message> {
         val generation = sessionGeneration.snapshot()
         var uploadedObjectKey: String? = null
+        var shouldDeleteUploadedOnFailure = false
         return remoteCall(
         onFailure = {
-            uploadedObjectKey?.let { key ->
-                runCatching { mediaUploader.deleteUploadedObject(key) }
+            if (shouldDeleteUploadedOnFailure || cancelledTransfers.contains(local.clientId)) {
+                uploadedObjectKey?.let { key ->
+                    runCatching { mediaUploader.deleteUploadedObject(key) }
+                }
             }
             if (!sessionGeneration.isCurrent(generation)) return@remoteCall
             val latestProgress = dao.transfer(local.accountId, local.clientId)?.progress
@@ -3310,24 +3313,31 @@ class OfflineFirstChatRepository(
         }
         val waveformToSend = draft.waveform
             ?: if (draft.kind == AttachmentKind.VOICE && draft.caption.startsWith("wf:")) draft.caption else null
-        val dto = api.sendMessage(
-            local.conversationId,
-            SendMessageRequest(
-                id = local.clientId,
-                content = contentToSend,
-                messageType = draft.kind.wireName,
-                mediaUrl = uploaded.objectUrl,
-                attachmentFileName = if (isSecretUploadConv) "secret.bin" else draft.fileName,
-                attachmentMimeType = draft.mimeType,
-                attachmentSizeBytes = draft.sizeBytes,
-                duration = draft.durationSeconds,
-                audioTitle = if (isSecretUploadConv) null else draft.audioTitle,
-                audioArtist = if (isSecretUploadConv) null else draft.audioArtist,
-                audioAlbum = waveformToSend,
-                mediaGroupId = draft.mediaGroupId,
-                ttlSeconds = secretTtlSeconds,
-            ),
-        )
+        val dto = try {
+            api.sendMessage(
+                local.conversationId,
+                SendMessageRequest(
+                    id = local.clientId,
+                    content = contentToSend,
+                    messageType = draft.kind.wireName,
+                    mediaUrl = uploaded.objectUrl,
+                    attachmentFileName = if (isSecretUploadConv) "secret.bin" else draft.fileName,
+                    attachmentMimeType = draft.mimeType,
+                    attachmentSizeBytes = draft.sizeBytes,
+                    duration = draft.durationSeconds,
+                    audioTitle = if (isSecretUploadConv) null else draft.audioTitle,
+                    audioArtist = if (isSecretUploadConv) null else draft.audioArtist,
+                    audioAlbum = waveformToSend,
+                    mediaGroupId = draft.mediaGroupId,
+                    ttlSeconds = secretTtlSeconds,
+                ),
+            )
+        } catch (err: HttpException) {
+            if (err.code() in 400..499 && err.code() != 408 && err.code() != 429) {
+                shouldDeleteUploadedOnFailure = true
+            }
+            throw err
+        }
         check(sessionGeneration.isCurrent(generation)) { "نشست کاربر تغییر کرده است" }
         val server = decryptAndMapMessageDto(dto, local.accountId).copy(isMine = true)
         val isSecretConversation = dao.conversation(local.accountId, local.conversationId)?.type == ConversationType.SECRET.name

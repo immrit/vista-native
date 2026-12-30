@@ -927,7 +927,10 @@ class MessagesViewModel @Inject constructor(
     fun sendAttachment(draft: ChatAttachmentDraft) {
         val conversationId = mutableState.value.conversationId ?: return
         viewModelScope.launch {
-            repository.sendAttachment(conversationId, draft)
+            when (val result = repository.sendAttachment(conversationId, draft)) {
+                is ChatResult.Success -> Unit
+                is ChatResult.Failure -> mutableState.update { it.copy(error = result.message) }
+            }
         }
     }
 

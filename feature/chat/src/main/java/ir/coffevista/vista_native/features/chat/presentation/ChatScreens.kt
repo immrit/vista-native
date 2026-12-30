@@ -7065,6 +7065,8 @@ private fun AttachmentBubble(
     } == true
     val usableLocalUri = rawLocalUri?.takeUnless { it.isBlank() || isEncryptedLocalFile }
     var localLoadFailed by remember(usableLocalUri) { mutableStateOf(false) }
+    var remoteLoadFailed by remember(attachment.remoteUrl) { mutableStateOf(false) }
+    var imageRetryNonce by remember(attachment.remoteUrl) { mutableStateOf(0) }
     val remoteUrl = attachment.remoteUrl?.takeIf { it.isNotBlank() }
     val activeLocalUri = usableLocalUri?.takeUnless {
         localLoadFailed && !isSecretConversation && remoteUrl != null
@@ -7081,6 +7083,14 @@ private fun AttachmentBubble(
         shouldAllowRemoteAttachmentPreview(attachment, settingsPreferences, connectionTransport)
     val mediaModel = effectiveLocalUri?.takeIf { it.isNotBlank() }
         ?: if (isSecretConversation || !allowRemotePreview) null else remoteUrl
+    val retryableMediaModel = remember(mediaModel, imageRetryNonce) {
+        if (mediaModel != null && imageRetryNonce > 0 && mediaModel.startsWith("http")) {
+            val sep = if ('?' in mediaModel) '&' else '?'
+            "$mediaModel${sep}retry=$imageRetryNonce"
+        } else {
+            mediaModel
+        }
+    }
 
     val isActiveUpload = attachment.transferState == TransferState.UPLOADING ||
         attachment.transferState == TransferState.QUEUED
@@ -7089,7 +7099,7 @@ private fun AttachmentBubble(
         when (attachment.kind) {
             AttachmentKind.IMAGE, AttachmentKind.GIF -> {
                 val scrimAlpha by animateFloatAsState(
-                    targetValue = if (isDownloaded) 0f else 0.40f,
+                    targetValue = if (isDownloaded && !remoteLoadFailed) 0f else 0.40f,
                     label = "chat_image_scrim_alpha",
                 )
                 val supportsStaticBlur = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
@@ -7098,8 +7108,13 @@ private fun AttachmentBubble(
                         .fillMaxWidth()
                         .heightIn(min = 140.dp, max = 280.dp)
                         .clip(mediaClipShape)
+                        .background(Color(0xFF1A1D22))
                         .clickable {
                             when {
+                                remoteLoadFailed && !remoteUrl.isNullOrBlank() -> {
+                                    remoteLoadFailed = false
+                                    imageRetryNonce += 1
+                                }
                                 isDownloaded -> onAttachmentClick(attachment.copy(localUri = effectiveLocalUri))
                                 isDownloading -> downloadTask?.let { onCancelDownload(it.messageId) }
                                 isFailed -> downloadTask?.let { onResumeDownload(it.messageId) } ?: onStartDownload()
@@ -7109,12 +7124,15 @@ private fun AttachmentBubble(
                     contentAlignment = Alignment.Center,
                 ) {
                     AsyncImage(
-                        model = mediaModel,
+                        model = retryableMediaModel,
                         contentDescription = attachment.fileName ?: "تصویر پیوست",
                         contentScale = ContentScale.Crop,
+                        onSuccess = { remoteLoadFailed = false },
                         onError = {
                             if (!usableLocalUri.isNullOrBlank() && mediaModel == usableLocalUri && remoteUrl != null) {
                                 localLoadFailed = true
+                            } else if (mediaModel == remoteUrl) {
+                                remoteLoadFailed = true
                             }
                         },
                         modifier = Modifier
@@ -7136,7 +7154,33 @@ private fun AttachmentBubble(
                         )
                     }
 
-                    if (!isDownloaded) {
+                    if (remoteLoadFailed) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .background(Color.Black.copy(alpha = 0.65f), CircleShape)
+                                    .border(1.5.dp, Color.White.copy(alpha = 0.4f), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Default.Refresh,
+                                    contentDescription = "تلاش مجدد برای بارگذاری تصویر",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            Text(
+                                text = "خطا در بارگذاری تصویر",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    } else if (!isDownloaded) {
                         Box(
                             modifier = Modifier
                                 .size(54.dp)
@@ -8725,7 +8769,7 @@ private fun formatBytes(bytes: Long?): String = when {
 private fun android.content.ContentResolver.toChatAttachmentDraft(
     uri: android.net.Uri,
 ): ChatAttachmentDraft? {
-    val mimeType = getType(uri)?.trim()?.takeIf(String::isNotEmpty) ?: "application/octet-stream"
+    val rawMimeType = getType(uri)?.trim()?.takeIf(String::isNotEmpty) ?: "application/octet-stream"
     var fileName: String? = null
     var sizeBytes: Long? = null
     query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
@@ -8738,16 +8782,57 @@ private fun android.content.ContentResolver.toChatAttachmentDraft(
     }
     val resolvedSize = sizeBytes?.takeIf { it > 0 } ?: runCatching {
         openAssetFileDescriptor(uri, "r")?.use { it.length }
+    }.getOrNull()?.takeIf { it > 0 } ?: runCatching {
+        openFileDescriptor(uri, "r")?.use { it.statSize }
     }.getOrNull()?.takeIf { it > 0 } ?: return null
-    val resolvedName = fileName?.trim()?.takeIf(String::isNotEmpty) ?: "attachment"
-    val lowerName = resolvedName.lowercase(Locale.US)
-    val audioExtensions = setOf(".mp3", ".m4a", ".aac", ".wav", ".ogg", ".flac")
+    val rawName = fileName?.trim()?.takeIf(String::isNotEmpty) ?: "attachment"
+    val lowerName = rawName.lowercase(Locale.US)
+    val imageExtensions = setOf(".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".bmp", ".avif")
+    val videoExtensions = setOf(".mp4", ".mov", ".webm", ".mkv")
+    val audioExtensions = setOf(".mp3", ".m4a", ".aac", ".wav", ".ogg", ".opus", ".flac", ".weba")
     val kind = when {
-        mimeType.equals("image/gif", true) || lowerName.endsWith(".gif") -> AttachmentKind.GIF
-        mimeType.startsWith("image/") -> AttachmentKind.IMAGE
-        mimeType.startsWith("video/") -> AttachmentKind.VIDEO
-        mimeType.startsWith("audio/") || audioExtensions.any(lowerName::endsWith) -> AttachmentKind.AUDIO
+        rawMimeType.equals("image/gif", true) || lowerName.endsWith(".gif") -> AttachmentKind.GIF
+        rawMimeType.startsWith("image/") || imageExtensions.any(lowerName::endsWith) -> AttachmentKind.IMAGE
+        rawMimeType.startsWith("video/") || videoExtensions.any(lowerName::endsWith) -> AttachmentKind.VIDEO
+        rawMimeType.startsWith("audio/") || audioExtensions.any(lowerName::endsWith) -> AttachmentKind.AUDIO
         else -> AttachmentKind.DOCUMENT
+    }
+    val mimeType = if (rawMimeType == "application/octet-stream") {
+        when (kind) {
+            AttachmentKind.GIF -> "image/gif"
+            AttachmentKind.IMAGE -> when {
+                lowerName.endsWith(".png") -> "image/png"
+                lowerName.endsWith(".webp") -> "image/webp"
+                lowerName.endsWith(".heic") -> "image/heic"
+                lowerName.endsWith(".heif") -> "image/heif"
+                else -> "image/jpeg"
+            }
+            AttachmentKind.VIDEO -> "video/mp4"
+            AttachmentKind.AUDIO -> "audio/mpeg"
+            else -> rawMimeType
+        }
+    } else {
+        rawMimeType
+    }
+    val resolvedName = if ('.' !in rawName) {
+        val ext = when {
+            mimeType.equals("image/png", true) -> "png"
+            mimeType.equals("image/webp", true) -> "webp"
+            mimeType.equals("image/gif", true) -> "gif"
+            mimeType.startsWith("image/", true) -> "jpg"
+            mimeType.equals("video/webm", true) -> "webm"
+            mimeType.equals("video/quicktime", true) -> "mov"
+            mimeType.startsWith("video/", true) -> "mp4"
+            mimeType.equals("audio/mp4", true) -> "m4a"
+            mimeType.equals("audio/ogg", true) -> "ogg"
+            mimeType.equals("audio/wav", true) -> "wav"
+            mimeType.startsWith("audio/", true) -> "mp3"
+            mimeType.equals("application/pdf", true) -> "pdf"
+            else -> ""
+        }
+        if (ext.isNotEmpty()) "$rawName.$ext" else rawName
+    } else {
+        rawName
     }
     var durationSeconds: Int? = null
     var audioTitle: String? = null

@@ -155,24 +155,32 @@ class ChatMediaUploader(
         if (!validateContent || draft.kind != AttachmentKind.IMAGE) return draft
         if (draft.mimeType.equals("image/gif", ignoreCase = true)) return draft
         val uri = Uri.parse(draft.uri)
-        return runCatching {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            openStream(resolver, uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: return draft
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return draft
+        val header = runCatching { readHeader(uri) }.getOrNull() ?: byteArrayOf()
+        val sniffedFormat = sniffStandardImageFormat(header)
+        if (sniffedFormat?.first == "gif") {
+            val baseName = draft.fileName.substringBeforeLast('.').ifBlank { "animation" }
+            return draft.copy(
+                fileName = "$baseName.gif",
+                mimeType = "image/gif",
+                kind = AttachmentKind.GIF,
+            )
+        }
+        val currentExt = draft.fileName.substringAfterLast('.', "").lowercase()
+        val declaredMime = draft.mimeType.trim().lowercase()
+        val hasMatchingStandardFormat = sniffedFormat != null &&
+            currentExt == sniffedFormat.first &&
+            declaredMime == sniffedFormat.second
+        val isAllowedExtForSniffed = sniffedFormat != null && (
+            (sniffedFormat.first == "jpg" && (currentExt == "jpg" || currentExt == "jpeg")) ||
+                currentExt == sniffedFormat.first
+            )
+        val mustNormalizeOrTranscode = !isAllowedExtForSniffed ||
+            declaredMime !in setOf("image/jpeg", "image/jpg", "image/png", "image/webp")
 
-            var sampleSize = 1
-            var w = bounds.outWidth
-            var h = bounds.outHeight
-            while (w > preset.maxDimension || h > preset.maxDimension) {
-                sampleSize *= 2
-                w /= 2
-                h /= 2
-            }
-            val decoded = openStream(resolver, uri)?.use {
-                BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sampleSize })
-            } ?: return draft
-
-            val scaled = if (decoded.width > preset.maxDimension || decoded.height > preset.maxDimension) {
+        val compressedResult = runCatching {
+            val decoded = decodeSampledBitmap(resolver, uri, preset.maxDimension) ?: return@runCatching null
+            val wasOversized = decoded.width > preset.maxDimension || decoded.height > preset.maxDimension
+            val scaled = if (wasOversized) {
                 val ratio = decoded.width.toFloat() / decoded.height.toFloat()
                 val targetW = if (ratio > 1f) preset.maxDimension else (preset.maxDimension * ratio).toInt().coerceAtLeast(1)
                 val targetH = if (ratio > 1f) (preset.maxDimension / ratio).toInt().coerceAtLeast(1) else preset.maxDimension
@@ -191,20 +199,96 @@ class ChatMediaUploader(
             } finally {
                 scaled.recycle()
             }
-            // Only replace when compressed output is valid and avoids inflating tiny originals.
             val compressedSize = outFile.length()
-            if (compressedSize <= 0L || (compressedSize >= draft.sizeBytes && bounds.outWidth <= preset.maxDimension && bounds.outHeight <= preset.maxDimension)) {
+            val shouldKeepCompressed = compressedSize > 0L && (
+                mustNormalizeOrTranscode ||
+                    compressedSize < draft.sizeBytes ||
+                    wasOversized
+                )
+            if (!shouldKeepCompressed) {
                 outFile.delete()
-                return draft
+                return@runCatching null
             }
-            val jpegName = draft.fileName.substringBeforeLast('.') + ".jpg"
+            val baseName = draft.fileName.substringBeforeLast('.').ifBlank { "image" }
             draft.copy(
                 uri = Uri.fromFile(outFile).toString(),
-                fileName = jpegName,
+                fileName = "$baseName.jpg",
                 mimeType = "image/jpeg",
                 sizeBytes = compressedSize,
             )
-        }.getOrDefault(draft)
+        }.getOrNull()
+
+        if (compressedResult != null) return compressedResult
+
+        // Fallback: if the image bytes are already a standard allowed format (JPEG/PNG/WebP/GIF)
+        // but the filename/MIME was missing or mismatched (e.g. "attachment" or JPEG named ".png"),
+        // canonicalize the metadata so security/upload validation succeeds cleanly.
+        if (sniffedFormat != null && !hasMatchingStandardFormat) {
+            val baseName = draft.fileName.substringBeforeLast('.').ifBlank { "image" }
+            return draft.copy(
+                fileName = "$baseName.${sniffedFormat.first}",
+                mimeType = sniffedFormat.second,
+            )
+        }
+        return draft
+    }
+
+    private fun decodeSampledBitmap(resolver: ContentResolver, uri: Uri, maxDimension: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        openStream(resolver, uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            var sampleSize = 1
+            var w = bounds.outWidth
+            var h = bounds.outHeight
+            while (w > maxDimension || h > maxDimension) {
+                sampleSize *= 2
+                w /= 2
+                h /= 2
+            }
+            val decoded = openStream(resolver, uri)?.use {
+                BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sampleSize })
+            }
+            if (decoded != null) return decoded
+        }
+        // Fallback for HEIC/HEIF/AVIF on Android 9+ where BitmapFactory may fail on content streams.
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            return runCatching {
+                val source = android.graphics.ImageDecoder.createSource(resolver, uri)
+                android.graphics.ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    val w = info.size.width
+                    val h = info.size.height
+                    if (w > maxDimension || h > maxDimension) {
+                        val scale = maxDimension.toFloat() / maxOf(w, h).toFloat()
+                        decoder.setTargetSize(
+                            (w * scale).toInt().coerceAtLeast(1),
+                            (h * scale).toInt().coerceAtLeast(1),
+                        )
+                    }
+                    decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                }
+            }.getOrNull()
+        }
+        return null
+    }
+
+    private fun sniffStandardImageFormat(header: ByteArray): Pair<String, String>? = when {
+        header.size >= 3 &&
+            header[0] == 0xFF.toByte() &&
+            header[1] == 0xD8.toByte() &&
+            header[2] == 0xFF.toByte() -> "jpg" to "image/jpeg"
+        header.size >= 8 &&
+            header[0] == 0x89.toByte() &&
+            header[1] == 0x50.toByte() &&
+            header[2] == 0x4E.toByte() &&
+            header[3] == 0x47.toByte() -> "png" to "image/png"
+        header.size >= 6 &&
+            header[0] == 0x47.toByte() &&
+            header[1] == 0x49.toByte() &&
+            header[2] == 0x46.toByte() -> "gif" to "image/gif"
+        header.size >= 12 &&
+            header.copyOfRange(0, 4).decodeToString() == "RIFF" &&
+            header.copyOfRange(8, 12).decodeToString() == "WEBP" -> "webp" to "image/webp"
+        else -> null
     }
 
     private fun buildObjectKey(
